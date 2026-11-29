@@ -126,6 +126,8 @@ enum LiveShareIntervals {
 /// Thread-safe, persistence-backed accumulator for active Live Share spans during a ride.
 /// Survives app backgrounding/restarts via UserDefaults keyed by active ride UUID.
 final class LiveShareIntervalTracker {
+    nonisolated deinit {}
+
     private let defaults: UserDefaults
     private static let rideIdKey = "live_share_active_ride_id"
     private static let intervalsKey = "live_share_recorded_intervals_json"

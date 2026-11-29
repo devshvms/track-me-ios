@@ -79,6 +79,8 @@ public struct DwellEvaluationResult: Equatable {
 }
 
 public final class DwellDetector {
+    nonisolated deinit {}
+
     public var isAutoTripChainingEnabled: Bool
     public var autoEndDwellMinutes: Int
     public var isAutoEndCropDwellEnabled: Bool

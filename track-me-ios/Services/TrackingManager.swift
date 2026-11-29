@@ -478,16 +478,18 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
         if enforceStandbyExpiryIfNeeded() { return }
         guard Self.shouldRearmOnInvoluntaryPause(state: state) else { return }
-        let isStationary = isAutoPaused || motionSensor.isDeviceStationary()
-        if !HandsFreeReliabilityPolicy.shouldSuppressGpsLost(
-            isGpsThrottled: isGpsThrottled,
-            isStationary: isStationary
+        if HandsFreeReliabilityPolicy.shouldWaitForMotionAfterPause(
+            autoPaused: isAutoPaused, motionStationary: motionSensor.isDeviceStationary(),
+            hasSample: motionSensor.currentEnergy != nil
         ) {
-            let now = Date()
-            if now.timeIntervalSince(lastGpsPauseTelemetryDate) >= Self.gpsPauseTelemetryDebounce {
-                lastGpsPauseTelemetryDate = now
-                TelemetryManager.shared.trackLocationUpdatesPaused()
-            }
+            // Arm the existing motion wake path even when the OS pauses before throttling.
+            setStationaryThrottled(true)
+            return
+        }
+        let now = Date()
+        if HandsFreeReliabilityPolicy.shouldReportGpsPause(now: now, previous: lastGpsPauseTelemetryDate) {
+            lastGpsPauseTelemetryDate = now
+            TelemetryManager.shared.trackLocationUpdatesPaused()
         }
         manager.startUpdatingLocation()
     }
@@ -533,6 +535,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
         locationManager.activityType = Self.activityType(for: selectedPersona)
         let rideStartTime = Date()
+        lastGpsPauseTelemetryDate = .distantPast
         let newRide = Ride(
             startTime: rideStartTime,
             title: RideTitleGenerator.make(
@@ -768,7 +771,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
                         if self.timeSinceLastGps > timeout {
                             self.state = .gpsLost
                             if previous == .tracking {
-                                if now.timeIntervalSince(self.lastGpsPauseTelemetryDate) >= Self.gpsPauseTelemetryDebounce {
+                                if HandsFreeReliabilityPolicy.shouldReportGpsPause(now: now, previous: self.lastGpsPauseTelemetryDate) {
                                     self.lastGpsPauseTelemetryDate = now
                                     TelemetryManager.shared.trackLocationUpdatesPaused()
                                 }

@@ -111,6 +111,8 @@ enum TemplateRenderer {
 }
 
 private final class TemplateDrawScope {
+    // Drawing is synchronous. Avoid the back-deployed main-actor teardown on iOS 26.3.
+    nonisolated deinit {}
     enum Align { case left, center, right }
 
     let context: CGContext

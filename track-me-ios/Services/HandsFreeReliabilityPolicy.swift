@@ -15,6 +15,13 @@ import Foundation
  *     while the app is backgrounded).
  */
 enum HandsFreeReliabilityPolicy {
+    static func shouldReportGpsPause(now: Date, previous: Date) -> Bool {
+        now.timeIntervalSince(previous) >= 15 * 60
+    }
+
+    static func shouldWaitForMotionAfterPause(autoPaused: Bool, motionStationary: Bool, hasSample: Bool) -> Bool {
+        hasSample ? motionStationary : autoPaused
+    }
     static let standbyTimeoutMinutes: Int = 120
     static let standbyExpiresAtKey: String = "handsFreeStandbyExpiresAt"
 
