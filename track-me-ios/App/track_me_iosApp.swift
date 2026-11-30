@@ -8,6 +8,7 @@
 import SwiftUI
 import SwiftData
 import FirebaseCore
+import FirebaseFirestore
 import FirebaseMessaging
 import FirebaseAuth
 import GoogleSignIn
@@ -50,6 +51,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             if let failure = ModelContainerDiagnostics.shared.takeFailure() {
                 CrashlyticsErrorLogger.shared.log("ModelContainer fell back to in-memory storage")
                 CrashlyticsErrorLogger.shared.recordError(failure)
+            }
+            if FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+                isProtectedDataAvailable: application.isProtectedDataAvailable,
+                isUsingInMemorySwiftDataFallback: ModelContainerDiagnostics.shared.isUsingInMemoryFallback,
+                isUnitTesting: AppLaunchEnvironment.isUnitTesting
+            ) {
+                let db = Firestore.firestore()
+                let settings = db.settings
+                settings.cacheSettings = MemoryCacheSettings()
+                db.settings = settings
             }
             _ = Auth.auth().addStateDidChangeListener { _, user in
                 CrashlyticsErrorLogger.shared.setUserId(user?.uid)

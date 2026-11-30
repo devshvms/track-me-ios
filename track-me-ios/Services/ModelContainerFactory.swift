@@ -111,3 +111,15 @@ nonisolated final class ModelContainerDiagnostics: @unchecked Sendable {
         return taken
     }
 }
+
+/// Prevents Firestore's C++ LevelDB persistence layer from asserting (`NSInternalInconsistencyException`)
+/// when the app launches into locked/unwritable storage alongside a SwiftData fallback or unit tests.
+enum FirestoreLaunchPersistencePolicy {
+    static func shouldUseMemoryOnlyCache(
+        isProtectedDataAvailable: Bool,
+        isUsingInMemorySwiftDataFallback: Bool,
+        isUnitTesting: Bool
+    ) -> Bool {
+        isUnitTesting || isUsingInMemorySwiftDataFallback || !isProtectedDataAvailable
+    }
+}

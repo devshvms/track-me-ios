@@ -198,4 +198,67 @@ final class ModelContainerUpgradeTests: XCTestCase {
             "reporting the error must not reopen volatile recording paths"
         )
     }
+
+    func testFirestoreLaunchPersistencePolicyFallsBackToMemoryWhenStorageUnavailable() {
+        XCTAssertTrue(
+            FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+                isProtectedDataAvailable: false,
+                isUsingInMemorySwiftDataFallback: false,
+                isUnitTesting: false
+            )
+        )
+        XCTAssertTrue(
+            FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+                isProtectedDataAvailable: true,
+                isUsingInMemorySwiftDataFallback: true,
+                isUnitTesting: false
+            )
+        )
+        XCTAssertTrue(
+            FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+                isProtectedDataAvailable: true,
+                isUsingInMemorySwiftDataFallback: false,
+                isUnitTesting: true
+            )
+        )
+        XCTAssertFalse(
+            FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+                isProtectedDataAvailable: true,
+                isUsingInMemorySwiftDataFallback: false,
+                isUnitTesting: false
+            )
+        )
+    }
+
+    func testCombinedMetricChartPolicyRejectsDegenerateAndNonFiniteInputs() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertFalse(CombinedMetricChartPolicy.buildSeries(from: []).isPlottable)
+
+        let single = [GPSPoint(latitude: 37.3, longitude: -122.0, altitude: 10, accuracy: 5, speed: 5, timestamp: base)]
+        XCTAssertFalse(CombinedMetricChartPolicy.buildSeries(from: single).isPlottable)
+
+        let sameTime = [
+            GPSPoint(latitude: 37.3, longitude: -122.0, altitude: 10, accuracy: 5, speed: 5, timestamp: base),
+            GPSPoint(latitude: 37.301, longitude: -122.001, altitude: 12, accuracy: 5, speed: 6, timestamp: base)
+        ]
+        XCTAssertFalse(CombinedMetricChartPolicy.buildSeries(from: sameTime).isPlottable)
+
+        let validWithCorrupt = [
+            GPSPoint(latitude: 37.3, longitude: -122.0, altitude: .nan, accuracy: 5, speed: 5, timestamp: base),
+            GPSPoint(latitude: 37.301, longitude: -122.001, altitude: 10, accuracy: 5, speed: -1.0, timestamp: base.addingTimeInterval(5)),
+            GPSPoint(latitude: 37.302, longitude: -122.002, altitude: 20, accuracy: 5, speed: .infinity, timestamp: base.addingTimeInterval(10)),
+            GPSPoint(latitude: 37.303, longitude: -122.003, altitude: 14, accuracy: 5, speed: 4.5, timestamp: base.addingTimeInterval(15))
+        ]
+        let series = CombinedMetricChartPolicy.buildSeries(from: validWithCorrupt)
+        XCTAssertTrue(series.isPlottable)
+        XCTAssertEqual(series.normalizedPoints.count, 2)
+        XCTAssertEqual(series.normalizedPoints.first?.rawSpeedMetersPerSecond, 0.0)
+        for point in series.normalizedPoints {
+            XCTAssertGreaterThanOrEqual(point.speedNormalized, 0.0)
+            XCTAssertLessThanOrEqual(point.speedNormalized, 1.0)
+            XCTAssertGreaterThanOrEqual(point.altitudeNormalized, 0.0)
+            XCTAssertLessThanOrEqual(point.altitudeNormalized, 1.0)
+        }
+    }
 }
