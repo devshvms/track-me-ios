@@ -1,0 +1,4 @@
+TrackMe 1.9.5
+• Pick Drive, Moto, Walk, Bike, or Run in one tap before you start.
+• See first-trip insights and share Route Cards right from Home after your first rides.
+• Let selected Trusted Watchers know when you confirm ending a Live Share trip, plus cleaner interrupted-ride recovery and background GPS stability.
