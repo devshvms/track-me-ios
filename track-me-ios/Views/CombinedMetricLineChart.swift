@@ -25,14 +25,15 @@ struct CombinedMetricChartSeries: Equatable {
 /// metrics) that trap inside `_Charts_getAxisMarkWitnessTable` (`EXC_BREAKPOINT`).
 enum CombinedMetricChartPolicy {
     static func buildSeries(from points: [GPSPoint]) -> CombinedMetricChartSeries {
-        let sorted = points
-            .filter {
-                $0.timestamp.timeIntervalSince1970.isFinite &&
-                    $0.speed.isFinite &&
-                    $0.altitude.isFinite
-            }
-            .sorted { $0.timestamp < $1.timestamp }
-
+        // Keep the index used by RideDetailView's map and trip summary when dropping bad points.
+        let indexedPoints = points.sorted { lhs, rhs in
+            guard lhs.timestamp.timeIntervalSince1970.isFinite else { return false }
+            return !rhs.timestamp.timeIntervalSince1970.isFinite || lhs.timestamp < rhs.timestamp
+        }.enumerated().filter {
+            $0.element.timestamp.timeIntervalSince1970.isFinite &&
+                $0.element.speed.isFinite && $0.element.altitude.isFinite
+        }
+        let sorted = indexedPoints.map(\.element)
         guard let first = sorted.first?.timestamp,
               let last = sorted.last?.timestamp,
               sorted.count >= 2,
@@ -65,7 +66,7 @@ enum CombinedMetricChartPolicy {
             let aNorm = (altitudes[index] - minAltitude) / altitudeDenom
             guard sNorm.isFinite, aNorm.isFinite else { return nil }
             return NormalizedMetricPoint(
-                id: index,
+                id: indexedPoints[index].offset,
                 timestamp: point.timestamp,
                 speedNormalized: min(1.0, max(0.0, sNorm)),
                 altitudeNormalized: min(1.0, max(0.0, aNorm)),
@@ -106,28 +107,6 @@ struct CombinedMetricLineChart: View {
 
     @ObservedObject private var unitSettings = UnitSettings.shared
 
-    private var chartSeries: CombinedMetricChartSeries {
-        CombinedMetricChartPolicy.buildSeries(from: points)
-    }
-
-    private var sortedPoints: [GPSPoint] {
-        chartSeries.validPoints
-    }
-
-    private var normalizedPoints: [NormalizedMetricPoint] {
-        chartSeries.normalizedPoints
-    }
-
-    private var chartSamples: [ChartSample] {
-        sortedPoints.map {
-            ChartSample(
-                timestamp: $0.timestamp,
-                speedMetersPerSecond: max(0.0, $0.speed),
-                altitudeMeters: $0.altitude
-            )
-        }
-    }
-
     private var liveCyan: Color {
         Color(red: 6.0 / 255.0, green: 182.0 / 255.0, blue: 212.0 / 255.0)
     }
@@ -150,10 +129,12 @@ struct CombinedMetricLineChart: View {
     }
 
     var body: some View {
-        let series = chartSeries
+        let series = CombinedMetricChartPolicy.buildSeries(from: points)
         let normalizedPoints = series.normalizedPoints
         let gaps = series.isPlottable
-            ? ChartAccessibility.signalGaps(for: chartSamples).filter { $0.start < $0.end }
+            ? ChartAccessibility.signalGaps(for: series.validPoints.map {
+                ChartSample(timestamp: $0.timestamp, speedMetersPerSecond: max(0, $0.speed), altitudeMeters: $0.altitude)
+            }).filter { $0.start < $0.end }
             : []
         let liveWindows = series.isPlottable ? clippedLiveShareWindows(for: normalizedPoints) : []
 
@@ -203,8 +184,7 @@ struct CombinedMetricLineChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 2))
                 }
 
-                if let index = scrubIndex, normalizedPoints.indices.contains(index) {
-                    let point = normalizedPoints[index]
+                if let point = normalizedPoints.first(where: { $0.id == scrubIndex }) {
                     RuleMark(x: .value("Selected", point.timestamp))
                         .foregroundStyle(Color.gray.opacity(0.8))
                         .lineStyle(StrokeStyle(lineWidth: 2, dash: [5]))
@@ -264,11 +244,11 @@ struct CombinedMetricLineChart: View {
                         let frame = geometry[plotFrame]
                         Rectangle().fill(.clear).contentShape(Rectangle())
                             .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                                select(at: value.location.x - frame.minX, proxy: proxy)
+                                select(at: value.location.x - frame.minX, proxy: proxy, points: normalizedPoints)
                             })
                             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
                                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                                select(at: value.location.x - frame.minX, proxy: proxy)
+                                select(at: value.location.x - frame.minX, proxy: proxy, points: normalizedPoints)
                             })
                     }
                 }
@@ -280,17 +260,18 @@ struct CombinedMetricLineChart: View {
             // speak a single summary sentence instead.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                ChartAccessibility.description(points: sortedPoints, unit: unitSettings.unit)
+                ChartAccessibility.description(points: series.validPoints, unit: unitSettings.unit)
             )
-            .accessibilityValue(selectionDescription)
+            .accessibilityValue(selectionDescription(in: normalizedPoints))
             .accessibilityAdjustableAction { direction in
-                guard !sortedPoints.isEmpty else { return }
-                let index = scrubIndex ?? sortedPoints.count - 1
+                let selected = scrubIndex ?? normalizedPoints.last?.id ?? 0
+                let next: NormalizedMetricPoint?
                 switch direction {
-                case .increment: onScrub?(min(sortedPoints.count - 1, index + 1))
-                case .decrement: onScrub?(max(0, index - 1))
-                @unknown default: break
+                case .increment: next = normalizedPoints.first { $0.id > selected }
+                case .decrement: next = normalizedPoints.last { $0.id < selected }
+                @unknown default: next = nil
                 }
+                if let next { onScrub?(next.id) }
             }
         } else {
             VStack(spacing: 6) {
@@ -309,25 +290,22 @@ struct CombinedMetricLineChart: View {
             .cornerRadius(12)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                ChartAccessibility.description(points: sortedPoints, unit: unitSettings.unit)
+                ChartAccessibility.description(points: series.validPoints, unit: unitSettings.unit)
             )
         }
     }
 
-    private func select(at x: CGFloat, proxy: ChartProxy) {
+    private func select(at x: CGFloat, proxy: ChartProxy, points: [NormalizedMetricPoint]) {
         guard let date: Date = proxy.value(atX: max(0, min(proxy.plotSize.width, x))),
-              let index = sortedPoints.indices.min(by: {
-                  abs(sortedPoints[$0].timestamp.timeIntervalSince(date)) <
-                    abs(sortedPoints[$1].timestamp.timeIntervalSince(date))
+              let point = points.min(by: {
+                  abs($0.timestamp.timeIntervalSince(date)) < abs($1.timestamp.timeIntervalSince(date))
               }) else { return }
-        onScrub?(index)
+        onScrub?(point.id)
     }
 
-    private var selectionDescription: String {
-        guard !sortedPoints.isEmpty else { return "" }
-        let index = min(sortedPoints.count - 1, max(0, scrubIndex ?? sortedPoints.count - 1))
-        let point = sortedPoints[index]
+    private func selectionDescription(in points: [NormalizedMetricPoint]) -> String {
+        guard let point = scrubIndex.flatMap({ index in points.first { $0.id == index } }) ?? points.last else { return "" }
         return point.timestamp.formatted(date: .omitted, time: .standard) + " · " +
-            UnitFormatter.speed(mps: point.speed, unit: unitSettings.unit)
+            UnitFormatter.speed(mps: point.rawSpeedMetersPerSecond, unit: unitSettings.unit)
     }
 }

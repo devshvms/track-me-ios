@@ -176,7 +176,7 @@ class TelemetryManager {
     }
     
     // MARK: - PostHog Setup
-    func initializePostHog() {
+    func initializePostHog(deferRemoteConfig: Bool = false) {
         // TASK-250: a build that may not deliver does not start the SDK at all.
         //
         // Opting out would already stop capture, and every event below checks the same flag — but
@@ -194,17 +194,19 @@ class TelemetryManager {
         let configuration = PostHogConfig(projectToken: "phc_ohRdDdd3VeXqFJPWefGv8vF3ogo4cUHaw9hrMLvDmP8k", host: "https://eu.i.posthog.com")
         // PostHog handles standard properties automatically (OS Version, Screen Dimensions, etc)
         // Opt out automatically if telemetry is disabled
+        if deferRemoteConfig { remoteAllowed = false }
         configuration.optOut = !effectiveState.isEnabled
         PostHogSDK.shared.setup(configuration)
         isInitialized = true
 
-        startRemoteConfigListener()
+        if !deferRemoteConfig { startRemoteConfigListener() }
     }
 
     /// Listens for the shvm-controlled Firestore emergency kill switch.
     /// Missing documents/fields fail open to the local consent state; an explicit
     /// false can only force everyone off and can never opt anyone in.
-    private func startRemoteConfigListener() {
+    func startRemoteConfigListener() {
+        guard isInitialized, TelemetryEnvironment.allowsDelivery, configListener == nil else { return }
         configListener = Firestore.firestore()
             .collection("config")
             .document("telemetry_settings")

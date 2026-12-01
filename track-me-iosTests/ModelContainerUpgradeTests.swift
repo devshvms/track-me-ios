@@ -253,6 +253,7 @@ final class ModelContainerUpgradeTests: XCTestCase {
         let series = CombinedMetricChartPolicy.buildSeries(from: validWithCorrupt)
         XCTAssertTrue(series.isPlottable)
         XCTAssertEqual(series.normalizedPoints.count, 2)
+        XCTAssertEqual(series.normalizedPoints.map(\.id), [1, 3])
         XCTAssertEqual(series.normalizedPoints.first?.rawSpeedMetersPerSecond, 0.0)
         for point in series.normalizedPoints {
             XCTAssertGreaterThanOrEqual(point.speedNormalized, 0.0)

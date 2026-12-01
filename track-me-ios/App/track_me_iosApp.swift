@@ -43,6 +43,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // defaults, which would make a fresh install indistinguishable from an upgrade.
         OnboardingGate.resolveAtLaunch()
         AppLaunchEnvironment.configureFirebase()
+        if FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
+            isProtectedDataAvailable: application.isProtectedDataAvailable,
+            isUsingInMemorySwiftDataFallback: ModelContainerDiagnostics.shared.isUsingInMemoryFallback,
+            isUnitTesting: AppLaunchEnvironment.isUnitTesting
+        ) {
+            let db = Firestore.firestore()
+            let settings = db.settings
+            settings.cacheSettings = MemoryCacheSettings()
+            db.settings = settings
+        }
         if !AppLaunchEnvironment.isUnitTesting {
             CrashlyticsErrorLogger.shared.initialize()
             // The store is opened before Firebase exists, so a failure there cannot report itself.
@@ -52,21 +62,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 CrashlyticsErrorLogger.shared.log("ModelContainer fell back to in-memory storage")
                 CrashlyticsErrorLogger.shared.recordError(failure)
             }
-            if FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
-                isProtectedDataAvailable: application.isProtectedDataAvailable,
-                isUsingInMemorySwiftDataFallback: ModelContainerDiagnostics.shared.isUsingInMemoryFallback,
-                isUnitTesting: AppLaunchEnvironment.isUnitTesting
-            ) {
-                let db = Firestore.firestore()
-                let settings = db.settings
-                settings.cacheSettings = MemoryCacheSettings()
-                db.settings = settings
-            }
             _ = Auth.auth().addStateDidChangeListener { _, user in
                 CrashlyticsErrorLogger.shared.setUserId(user?.uid)
             }
             TrustedWatchersManager.shared.bindToAuth()
-            TelemetryManager.shared.initializePostHog()
+            TelemetryManager.shared.initializePostHog(deferRemoteConfig: !application.isProtectedDataAvailable)
         }
         UNUserNotificationCenter.current().delegate = self
         Messaging.messaging().delegate = self
@@ -90,6 +90,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // The age-range request is started from ContentView, where SwiftUI supplies the
         // presentation-bound requestAgeRange action required by DeclaredAgeRange.
         return true
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        TelemetryManager.shared.startRemoteConfigListener()
     }
 
     func application(
