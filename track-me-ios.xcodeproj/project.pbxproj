@@ -715,7 +715,7 @@
 			repositoryURL = "https://github.com/PostHog/posthog-ios";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.0.0;
+				minimumVersion = 4.2.8;
 			};
 		};
 		B5A0DAEEA01AC80476D73CDC /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
