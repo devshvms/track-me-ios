@@ -212,6 +212,39 @@ final class GroupWireTests: XCTestCase {
         XCTAssertNil(clear["status"])
     }
 
+    func testRateLimitHttpErrorsReturnCalmLocalizedDescriptions() {
+        let prevLang = UserDefaults.standard.string(forKey: "appLanguage")
+        UserDefaults.standard.set("en", forKey: "appLanguage")
+        defer {
+            if let prevLang {
+                UserDefaults.standard.set(prevLang, forKey: "appLanguage")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "appLanguage")
+            }
+        }
+
+        XCTAssertEqual(
+            LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 240),
+            "Too many live share links created recently. Please wait a few minutes and try again."
+        )
+        XCTAssertEqual(
+            LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 7200),
+            "You've reached the daily live share limit. Please try again later."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 429, code: "RATE_LIMITED", retryAfter: 300).errorDescription,
+            "Too many group requests recently. Please wait a few minutes and try again."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 429, code: nil, retryAfter: 7200).errorDescription,
+            "You've reached the daily group limit. Please try again later."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 500, code: nil, retryAfter: nil).errorDescription,
+            "The group request could not be completed. Please try again."
+        )
+    }
+
     private func syncRevParameter(for state: GroupSessionState) -> Int {
         state.roster.isEmpty ? -1 : state.rev
     }

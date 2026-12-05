@@ -18,11 +18,22 @@ struct GroupHttpError: LocalizedError, Equatable {
             LocalizationHelper.localized("This group could not be found.")
         case "JOIN_RATE_LIMITED":
             LocalizationHelper.localized("Too many join attempts. Please wait and try again.")
+        case "RATE_LIMITED":
+            rateLimitDescription
         case "GROUP_OF_ONE":
             LocalizationHelper.localized("Invite at least one other person before starting the group.")
         default:
-            LocalizationHelper.localized("The group request could not be completed. Please try again.")
+            statusCode == 429
+                ? rateLimitDescription
+                : LocalizationHelper.localized("The group request could not be completed. Please try again.")
         }
+    }
+
+    private var rateLimitDescription: String {
+        if let retryAfter, retryAfter >= 3600 {
+            return LocalizationHelper.localized("You've reached the daily group limit. Please try again later.")
+        }
+        return LocalizationHelper.localized("Too many group requests recently. Please wait a few minutes and try again.")
     }
 }
 
