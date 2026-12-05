@@ -69,6 +69,9 @@ struct HomeView: View {
     @Environment(\.requestReview) private var requestReview
 
     @State private var rideStartLaunch = RideStartLaunchState()
+    @State private var isRadialInteractionActive = false
+    @State private var isModeStripExpanded = false
+    @State private var didInteractWithModeStripThisSession = false
     @State private var showDiscardRideDialog = false
     @State private var showFullRideHudForPrimaryShare = false
     @State private var pendingDirectShareDuration: Int?
@@ -643,6 +646,16 @@ struct HomeView: View {
         .onChange(of: dashboard.summary, initial: true) { _, summary in
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
+            if let summary,
+               QuickActivityModePolicy.shouldAutoExpand(
+                   isSummaryResolved: true,
+                   lifetimeActivityCount: summary.lifetimeActivityCount,
+                   selectedPersona: selectedDashboardPersona,
+                   hasInteractedThisSession: didInteractWithModeStripThisSession
+               )
+            {
+                isModeStripExpanded = true
+            }
         }
         .onChange(of: presentationMode) { _, _ in
             trackDashboardEntryIfNeeded()
@@ -1170,44 +1183,83 @@ struct HomeView: View {
 
     @ViewBuilder
     private var idleControlsView: some View {
-        if let minutes = minutesUntilSunset {
-            Text(LocalizationHelper.formatted("Sunset in %@ min", String(minutes)))
-                .font(.caption.weight(.medium))
-                .foregroundColor(.secondary)
-        }
-        if let proximity = startProximity {
-            Text(LocalizationHelper.formatted(
-                "This one takes you past %@.", proximity.levelName
-            ))
-            .font(.caption.weight(.medium))
-            .foregroundColor(.secondary)
-        }
-        QuickActivityModeStrip(selectedPersona: selectedDashboardPersona) { persona in
-            if let next = QuickActivityModePolicy.resolveTap(current: selectedDashboardPersona, tapped: persona) {
-                let previous = selectedDashboardPersona
-                selectDashboardPersona(next)
-                TelemetryManager.shared.trackActivityModeChipSelected(persona: next, previousPersona: previous)
+        ZStack(alignment: .bottom) {
+            RadialStartTrackingControl(
+                launchState: $rideStartLaunch,
+                preselectedPersona: selectedDashboardPersona,
+                showEmbeddedPersonaButton: false,
+                onOpenAllPersonas: { showDashboardPersonaPicker = true },
+                onAbort: { method in
+                    TelemetryManager.shared.trackRideStartAborted(method: method)
+                },
+                onInteractionActiveChange: { active in
+                    isRadialInteractionActive = active
+                    if active {
+                        isModeStripExpanded = false
+                        didInteractWithModeStripThisSession = true
+                    }
+                }
+            ) { persona in
+                legacyStartHintSeen = true
+                let method = dashboardSelectionCameFromPicker || persona != selectedDashboardPersona
+                    ? "persona_picker"
+                    : "primary"
+                selectedDashboardPersona = persona
+                TelemetryManager.shared.trackActivityStartCTATapped(
+                    persona: persona,
+                    method: method
+                )
+                dashboardSelectionCameFromPicker = false
+                trackingManager.startTracking(persona: persona)
             }
-        }
-        RadialStartTrackingControl(
-            launchState: $rideStartLaunch,
-            preselectedPersona: selectedDashboardPersona,
-            onOpenAllPersonas: { showDashboardPersonaPicker = true },
-            onAbort: { method in
-                TelemetryManager.shared.trackRideStartAborted(method: method)
+
+            if !isRadialInteractionActive {
+                VStack(spacing: 8) {
+                    if let minutes = minutesUntilSunset {
+                        Text(LocalizationHelper.formatted("Sunset in %@ min", String(minutes)))
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.secondary)
+                    }
+                    if let proximity = startProximity {
+                        Text(LocalizationHelper.formatted(
+                            "This one takes you past %@.", proximity.levelName
+                        ))
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(.secondary)
+                    }
+                    QuickActivityModeStrip(
+                        selectedPersona: selectedDashboardPersona,
+                        isExpanded: isModeStripExpanded,
+                        onToggleExpanded: {
+                            didInteractWithModeStripThisSession = true
+                            if reduceMotion {
+                                isModeStripExpanded.toggle()
+                            } else {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    isModeStripExpanded.toggle()
+                                }
+                            }
+                        },
+                        onSelectPersona: { persona in
+                            if let next = QuickActivityModePolicy.resolveTap(current: selectedDashboardPersona, tapped: persona) {
+                                let previous = selectedDashboardPersona
+                                selectDashboardPersona(next)
+                                TelemetryManager.shared.trackActivityModeChipSelected(persona: next, previousPersona: previous)
+                            }
+                            didInteractWithModeStripThisSession = true
+                            if reduceMotion {
+                                isModeStripExpanded = false
+                            } else {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    isModeStripExpanded = false
+                                }
+                            }
+                        }
+                    )
+                }
+                .padding(.bottom, 108)
+                .transition(.opacity)
             }
-        ) { persona in
-            legacyStartHintSeen = true
-            let method = dashboardSelectionCameFromPicker || persona != selectedDashboardPersona
-                ? "persona_picker"
-                : "primary"
-            selectedDashboardPersona = persona
-            TelemetryManager.shared.trackActivityStartCTATapped(
-                persona: persona,
-                method: method
-            )
-            dashboardSelectionCameFromPicker = false
-            trackingManager.startTracking(persona: persona)
         }
     }
 
@@ -2448,49 +2500,104 @@ nonisolated enum QuickActivityModePolicy {
     static func resolveTap(current: RidePersona, tapped: RidePersona) -> RidePersona? {
         tapped != current ? tapped : nil
     }
+
+    static func shouldAutoExpand(
+        isSummaryResolved: Bool,
+        lifetimeActivityCount: Int,
+        selectedPersona: RidePersona,
+        hasInteractedThisSession: Bool
+    ) -> Bool {
+        isSummaryResolved && lifetimeActivityCount == 0 && selectedPersona == .auto && !hasInteractedThisSession
+    }
 }
 
 private struct QuickActivityModeStrip: View {
     let selectedPersona: RidePersona
+    var isExpanded: Bool = true
+    var onToggleExpanded: () -> Void = {}
     let onSelectPersona: (RidePersona) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(QuickActivityModePolicy.orderedPersonas, id: \.self) { persona in
-                    let isSelected = persona == selectedPersona
-                    Button {
-                        onSelectPersona(persona)
-                    } label: {
-                        Label(
-                            LocalizationHelper.localized(persona.displayName),
-                            systemImage: persona.systemImage
-                        )
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(
-                            isSelected
-                                ? BrandColor.primaryFill
-                                : Color(uiColor: .secondarySystemGroupedBackground),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    isSelected ? Color.clear : Color.primary.opacity(0.12),
-                                    lineWidth: 1
-                                )
-                        )
-                        .foregroundStyle(isSelected ? BrandColor.onPrimary : .primary)
+        Group {
+            if !isExpanded {
+                Button(action: onToggleExpanded) {
+                    HStack(spacing: 6) {
+                        Image(systemName: selectedPersona.systemImage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(BrandColor.primaryFill)
+                        Text(LocalizationHelper.localized(selectedPersona.displayName))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(LocalizationHelper.localized(selectedPersona.displayName))
+                .accessibilityHint(LocalizationHelper.localized("Change activity"))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(QuickActivityModePolicy.orderedPersonas, id: \.self) { persona in
+                            let isSelected = persona == selectedPersona
+                            Button {
+                                onSelectPersona(persona)
+                            } label: {
+                                Label(
+                                    LocalizationHelper.localized(persona.displayName),
+                                    systemImage: persona.systemImage
+                                )
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .background(
+                                    isSelected
+                                        ? BrandColor.primaryFill
+                                        : Color(uiColor: .tertiarySystemGroupedBackground),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            isSelected ? Color.clear : Color.primary.opacity(0.12),
+                                            lineWidth: 1
+                                        )
+                                )
+                                .foregroundStyle(isSelected ? BrandColor.onPrimary : .primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 16)
         }
         .frame(maxWidth: .infinity)
     }
@@ -2511,11 +2618,13 @@ nonisolated enum RadialStartPersonaPolicy {
 struct RadialStartTrackingControl: View {
     @Binding var launchState: RideStartLaunchState
     var preselectedPersona: RidePersona = .auto
+    var showEmbeddedPersonaButton: Bool = true
     var onOpenAllPersonas: () -> Void = {}
     /// The drag path's undo. `4dd9d41` restored the abort *behaviour* here — a centre press inside
     /// the 420 ms non-persona-choice window cancels — but not the callback it reports through, so
     /// the file has not compiled since. Same defect the Android side carried, and the same fix.
     var onAbort: (RideStartAbortMethod) -> Void = { _ in }
+    var onInteractionActiveChange: (Bool) -> Void = { _ in }
     var onCommit: (RidePersona) -> Void
 
     @State private var isExpanded = false
@@ -2535,7 +2644,7 @@ struct RadialStartTrackingControl: View {
             let showPersonas = isExpanded || launchState.isPending
 
             ZStack {
-                if !showPersonas {
+                if showEmbeddedPersonaButton && !showPersonas {
                     Button(action: onOpenAllPersonas) {
                         Label(LocalizationHelper.localized(preselectedPersona.displayName),
                             systemImage: "chevron.down")
@@ -2638,6 +2747,9 @@ struct RadialStartTrackingControl: View {
             .coordinateSpace(name: "radialStart")
         }
         .frame(width: 300, height: 260)
+        .onChange(of: isExpanded || launchState.isPending, initial: true) { _, active in
+            onInteractionActiveChange(active)
+        }
         .task(id: launchState.pendingToken) {
             guard let token = launchState.pendingToken else { return }
             let persona = pendingPersona

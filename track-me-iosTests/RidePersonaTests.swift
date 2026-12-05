@@ -28,4 +28,47 @@ final class RidePersonaTests: XCTestCase {
         )
         XCTAssertEqual(props, ["persona": "BIKE_DRIVE", "previous_persona": "AUTO"])
     }
+
+    func testTask396AutoExpandOnlyForZeroRideAutoBeforeInteraction() {
+        XCTAssertTrue(
+            QuickActivityModePolicy.shouldAutoExpand(
+                isSummaryResolved: true,
+                lifetimeActivityCount: 0,
+                selectedPersona: .auto,
+                hasInteractedThisSession: false
+            )
+        )
+        XCTAssertFalse(
+            QuickActivityModePolicy.shouldAutoExpand(
+                isSummaryResolved: false,
+                lifetimeActivityCount: 0,
+                selectedPersona: .auto,
+                hasInteractedThisSession: false
+            )
+        )
+        XCTAssertFalse(
+            QuickActivityModePolicy.shouldAutoExpand(
+                isSummaryResolved: true,
+                lifetimeActivityCount: 9,
+                selectedPersona: .auto,
+                hasInteractedThisSession: false
+            )
+        )
+        XCTAssertFalse(
+            QuickActivityModePolicy.shouldAutoExpand(
+                isSummaryResolved: true,
+                lifetimeActivityCount: 0,
+                selectedPersona: .bikeDrive,
+                hasInteractedThisSession: false
+            )
+        )
+        XCTAssertFalse(
+            QuickActivityModePolicy.shouldAutoExpand(
+                isSummaryResolved: true,
+                lifetimeActivityCount: 0,
+                selectedPersona: .auto,
+                hasInteractedThisSession: true
+            )
+        )
+    }
 }
