@@ -31320,6 +31320,53 @@
         }
       }
     },
+    "Too many group requests recently. Please wait a few minutes and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Gruppenanfragen in kurzer Zeit. Bitte warte ein paar Minuten und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many group requests recently. Please wait a few minutes and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiadas solicitudes de grupo recientemente. Espera unos minutos y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop de demandes de groupe récemment. Patientez quelques minutes et réessayez."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "हाल ही में बहुत ज़्यादा ग्रुप अनुरोध किए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短時間にグループのリクエストが多すぎます。数分待ってからもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近群组请求过多。请等待几分钟后再试。"
+          }
+        }
+      }
+    },
     "Too many join attempts. Please wait and try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -31363,6 +31410,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入尝试次数过多。请稍后重试。"
+          }
+        }
+      }
+    },
+    "Too many live share links created recently. Please wait a few minutes and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Live-Freigabelinks in kurzer Zeit erstellt. Bitte warte ein paar Minuten und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many live share links created recently. Please wait a few minutes and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se han creado demasiados enlaces en vivo recientemente. Espera unos minutos y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop de liens de partage en direct créés récemment. Patientez quelques minutes et réessayez."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "हाल ही में बहुत ज़्यादा लाइव शेयर लिंक बनाए गए हैं। कृपया कुछ मिनट रुकें और फिर से कोशिश करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短時間にライブ共有リンクを作成しすぎました。数分待ってからもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近创建的实时分享链接过多。请等待几分钟后再试。"
           }
         }
       }
@@ -35013,6 +35107,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You're up to date"
+          }
+        }
+      }
+    },
+    "You've reached the daily group limit. Please try again later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast das tägliche Gruppenlimit erreicht. Bitte versuche es später erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've reached the daily group limit. Please try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has alcanzado el límite diario de grupos. Vuelve a intentarlo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez atteint la limite quotidienne de groupes. Veuillez réessayer plus tard."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपने दैनिक ग्रुप सीमा पार कर ली है। कृपया बाद में फिर से कोशिश करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1日のグループ上限に達しました。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您已达到每日群组上限。请稍后再试。"
+          }
+        }
+      }
+    },
+    "You've reached the daily live share limit. Please try again later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast das tägliche Limit für Live-Freigaben erreicht. Bitte versuche es später erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've reached the daily live share limit. Please try again later."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has alcanzado el límite diario de enlaces en vivo. Vuelve a intentarlo más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez atteint la limite quotidienne de partage en direct. Veuillez réessayer plus tard."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपने दैनिक लाइव शेयर सीमा पार कर ली है। कृपया बाद में फिर से कोशिश करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1日のライブ共有の上限に達しました。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您已达到每日实时分享上限。请稍后再试。"
           }
         }
       }

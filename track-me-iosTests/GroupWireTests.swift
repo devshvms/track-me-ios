@@ -212,6 +212,74 @@ final class GroupWireTests: XCTestCase {
         XCTAssertNil(clear["status"])
     }
 
+    func testRateLimitHttpErrorsReturnCalmLocalizedDescriptions() {
+        let prevLang = UserDefaults.standard.string(forKey: "appLanguage")
+        UserDefaults.standard.set("en", forKey: "appLanguage")
+        defer {
+            if let prevLang {
+                UserDefaults.standard.set(prevLang, forKey: "appLanguage")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "appLanguage")
+            }
+        }
+
+        XCTAssertEqual(
+            LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 240),
+            "Too many live share links created recently. Please wait a few minutes and try again."
+        )
+        XCTAssertEqual(
+            LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 7200),
+            "You've reached the daily live share limit. Please try again later."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 429, code: "RATE_LIMITED", retryAfter: 300).errorDescription,
+            "Too many group requests recently. Please wait a few minutes and try again."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 429, code: nil, retryAfter: 7200).errorDescription,
+            "You've reached the daily group limit. Please try again later."
+        )
+        XCTAssertEqual(
+            GroupHttpError(statusCode: 500, code: nil, retryAfter: nil).errorDescription,
+            "The group request could not be completed. Please try again."
+        )
+
+        let englishShortLive = LocalizationHelper.localized(
+            "Too many live share links created recently. Please wait a few minutes and try again.",
+            localeCode: "en"
+        )
+        let englishDailyLive = LocalizationHelper.localized(
+            "You've reached the daily live share limit. Please try again later.",
+            localeCode: "en"
+        )
+        let englishShortGroup = LocalizationHelper.localized(
+            "Too many group requests recently. Please wait a few minutes and try again.",
+            localeCode: "en"
+        )
+        let englishDailyGroup = LocalizationHelper.localized(
+            "You've reached the daily group limit. Please try again later.",
+            localeCode: "en"
+        )
+
+        for lang in ["es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            UserDefaults.standard.set(lang, forKey: "appLanguage")
+            let liveShort = LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 240)
+            let liveDaily = LiveShareError.message(statusCode: 429, error: nil, retryAfterSeconds: 7200)
+            let groupShort = GroupHttpError(statusCode: 429, code: "RATE_LIMITED", retryAfter: 300).errorDescription ?? ""
+            let groupDaily = GroupHttpError(statusCode: 429, code: nil, retryAfter: 7200).errorDescription ?? ""
+
+            XCTAssertFalse(liveShort.isEmpty, "liveShort empty for \(lang)")
+            XCTAssertFalse(liveDaily.isEmpty, "liveDaily empty for \(lang)")
+            XCTAssertFalse(groupShort.isEmpty, "groupShort empty for \(lang)")
+            XCTAssertFalse(groupDaily.isEmpty, "groupDaily empty for \(lang)")
+
+            XCTAssertNotEqual(liveShort, englishShortLive, "liveShort untranslated for \(lang)")
+            XCTAssertNotEqual(liveDaily, englishDailyLive, "liveDaily untranslated for \(lang)")
+            XCTAssertNotEqual(groupShort, englishShortGroup, "groupShort untranslated for \(lang)")
+            XCTAssertNotEqual(groupDaily, englishDailyGroup, "groupDaily untranslated for \(lang)")
+        }
+    }
+
     private func syncRevParameter(for state: GroupSessionState) -> Int {
         state.roster.isEmpty ? -1 : state.rev
     }

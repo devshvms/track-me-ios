@@ -304,7 +304,8 @@ class LiveSharingManager {
             URLSession.shared.dataTask(with: authenticatedRequest) { [weak self] data, response, error in
                 guard let self = self else { return }
 
-                let code = (response as? HTTPURLResponse)?.statusCode
+                let httpResponse = response as? HTTPURLResponse
+                let code = httpResponse?.statusCode
 
                 if let error = error {
                     self.errorLogger.log("Failed to start live-share session")
@@ -327,11 +328,26 @@ class LiveSharingManager {
                 }
 
                 if statusCode != 200 {
+                    let headerRetryAfter = httpResponse?.value(forHTTPHeaderField: "Retry-After")
+                        .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    let bodyRetryAfter: TimeInterval? = {
+                        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              let raw = json["retryAfterSec"] as? NSNumber else { return nil }
+                        return raw.doubleValue
+                    }()
+                    let retryAfter = headerRetryAfter ?? bodyRetryAfter
                     DispatchQueue.main.async {
                         self.isStarting = false
                         self.isLiveSharePrimary = false
-                        if statusCode == 401 || statusCode == 403 {
-                            ToastManager.shared.show(message: LiveShareError.message(statusCode: statusCode, error: nil), style: .error)
+                        if statusCode == 401 || statusCode == 403 || statusCode == 429 {
+                            ToastManager.shared.show(
+                                message: LiveShareError.message(
+                                    statusCode: statusCode,
+                                    error: nil,
+                                    retryAfterSeconds: retryAfter
+                                ),
+                                style: .error
+                            )
                         } else {
                             self.handleHTTPError(statusCode)
                         }
@@ -805,7 +821,8 @@ class LiveSharingManager {
             URLSession.shared.dataTask(with: authenticatedRequest) { [weak self] data, response, error in
                 guard let self = self else { return }
 
-                let code = (response as? HTTPURLResponse)?.statusCode
+                let httpResponse = response as? HTTPURLResponse
+                let code = httpResponse?.statusCode
 
                 DispatchQueue.main.async {
                     if let error = error {
@@ -898,9 +915,15 @@ struct ZeroViewerHibernationEvaluation: Equatable {
 
 enum LiveShareError {
     /// Mirrors Android LiveShareManager.formatGracefulError.
-    static func message(statusCode: Int?, error: Error?) -> String {
+    static func message(statusCode: Int?, error: Error?, retryAfterSeconds: TimeInterval? = nil) -> String {
         if statusCode == 401 || statusCode == 403 {
             return LocalizationHelper.localized("Your sign-in expired. Please sign in again to share your location.")
+        }
+        if statusCode == 429 {
+            if let retryAfterSeconds, retryAfterSeconds >= 3600 {
+                return LocalizationHelper.localized("You've reached the daily live share limit. Please try again later.")
+            }
+            return LocalizationHelper.localized("Too many live share links created recently. Please wait a few minutes and try again.")
         }
         if let code = statusCode, [404, 500, 502, 503].contains(code) {
             return LocalizationHelper.localized("Live sharing service is temporarily unavailable. Please try again later.")
