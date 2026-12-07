@@ -8,8 +8,7 @@ struct WeeklyRecapView: View {
     let recap: WeeklyRecap
     let onDismiss: () -> Void
     @ObservedObject private var unitSettings = UnitSettings.shared
-    @State private var shareItems: [Any] = []
-    @State private var isShowingShareSheet = false
+    @State private var sharePayload: ShareSheetPayload?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -40,8 +39,7 @@ struct WeeklyRecapView: View {
 
             Button {
                 let cardImage = Self.renderRecapCard(recap: recap, unit: unitSettings.unit, streakLine: streakLine)
-                shareItems = [cardImage, shareText]
-                isShowingShareSheet = true
+                sharePayload = ShareSheetPayload(activityItems: [cardImage, shareText], artifactKind: "weekly_recap")
             } label: {
                 Label(LocalizationHelper.localized("Share Recap Card"), systemImage: "square.and.arrow.up")
                     .font(.headline)
@@ -64,9 +62,9 @@ struct WeeklyRecapView: View {
         .frame(maxWidth: .infinity)
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
-        .sheet(isPresented: $isShowingShareSheet) {
+        .sheet(item: $sharePayload) { payload in
             ShareSheet(
-                activityItems: shareItems,
+                activityItems: payload.activityItems,
                 onActivityCompletion: { activityType, completed, _ in
                     guard completed else { return }
                     let channel = TelemetryManager.resolveShareChannel(activityType?.rawValue)

@@ -1,5 +1,16 @@
 import SwiftUI
 
+struct ShareSheetPayload: Identifiable {
+    let id = UUID()
+    let activityItems: [Any]
+    let artifactKind: String?
+
+    init(activityItems: [Any], artifactKind: String? = nil) {
+        self.activityItems = activityItems
+        self.artifactKind = artifactKind
+    }
+}
+
 struct ShareSheet: UIViewControllerRepresentable {
     var activityItems: [Any]
     var applicationActivities: [UIActivity]? = nil

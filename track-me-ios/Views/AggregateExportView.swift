@@ -14,16 +14,13 @@ struct AggregateExportView: View {
 
     @State private var ratio: ExportPreviewView.ExportRatio = .story
     @State private var privacyTrim = true
-    @State private var shareItems: [Any] = []
-    @State private var isShowingShareSheet = false
-    @State private var sharedArtifactKind: String?
+    @State private var sharePayload: ShareSheetPayload?
 
     var body: some View {
         NavigationStack {
             AggregateTemplatePanel(rides: rides, ratio: $ratio, privacyTrim: $privacyTrim) { url, template in
-                sharedArtifactKind = template == .sticker ? "sticker" : "image"
-                shareItems = [url]
-                isShowingShareSheet = true
+                let kind = template == .sticker ? "sticker" : "image"
+                sharePayload = ShareSheetPayload(activityItems: [url], artifactKind: kind)
             }
             .navigationTitle(LocalizationHelper.localized("Aggregate rides"))
             .navigationBarTitleDisplayMode(.inline)
@@ -34,13 +31,13 @@ struct AggregateExportView: View {
             }
             .background(Color(UIColor.systemGroupedBackground))
             .task { TelemetryManager.shared.trackExportPreviewOpened(surface: "multi_ride_compare") }
-            .sheet(isPresented: $isShowingShareSheet) {
+            .sheet(item: $sharePayload) { payload in
                 // ShareSheet rather than ActivityView: it is the one that reports completion, which
                 // is what separates "shared" from "opened the sheet and backed out" (TASK-289).
                 ShareSheet(
-                    activityItems: shareItems,
+                    activityItems: payload.activityItems,
                     onActivityCompletion: { activityType, completed, _ in
-                        guard let kind = sharedArtifactKind else { return }
+                        guard let kind = payload.artifactKind else { return }
                         if activityType == .saveToCameraRoll {
                             TelemetryManager.shared.trackExportSavedToGallery(kind: kind, success: completed)
                         } else if completed {

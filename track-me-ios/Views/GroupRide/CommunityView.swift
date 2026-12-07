@@ -30,7 +30,7 @@ struct CommunityView: View {
     @State private var showEditSheet = false
     @State private var memberToRemove: String?
     @State private var showCalendarSheet = false
-    @State private var showInviteShareSheet = false
+    @State private var inviteSharePayload: ShareSheetPayload?
     @State private var showStatusPicker = false
     @State private var directionsTarget: GroupDirectionsTarget?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -70,12 +70,12 @@ struct CommunityView: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        if inviteShareMessage != nil {
+                        if let message = inviteShareMessage {
                             Button {
                                 // TASK-289: no telemetry here. It used to fire on presentation,
                                 // which counted sheet openings rather than sends — see the
                                 // onCompletion handler on the sheet itself.
-                                showInviteShareSheet = true
+                                inviteSharePayload = ShareSheetPayload(activityItems: [message])
                             } label: {
                                 Image(systemName: "square.and.arrow.up")
                             }
@@ -149,21 +149,19 @@ struct CommunityView: View {
             .sheet(isPresented: $showEditSheet) {
                 GroupEditView(groupRide: groupRide)
             }
-            .sheet(isPresented: $showInviteShareSheet) {
-                if let inviteShareMessage {
-                    // TASK-289: `completed` is UIActivityViewController's own report that the share
-                    // actually went through, so group_invite_sent counts sends rather than sheet
-                    // presentations. Cancelling reports false and records nothing — which is the
-                    // outcome the previous placement got wrong, and the reason
-                    // group_invite_sent / group_created could not tell "nobody shared" apart from
-                    // "everybody opened the sheet and backed out".
-                    ShareSheet(
-                        activityItems: [inviteShareMessage],
-                        onCompletion: { completed in
-                            if completed { TelemetryManager.shared.trackGroupInviteSent() }
-                        }
-                    )
-                }
+            .sheet(item: $inviteSharePayload) { payload in
+                // TASK-289: `completed` is UIActivityViewController's own report that the share
+                // actually went through, so group_invite_sent counts sends rather than sheet
+                // presentations. Cancelling reports false and records nothing — which is the
+                // outcome the previous placement got wrong, and the reason
+                // group_invite_sent / group_created could not tell "nobody shared" apart from
+                // "everybody opened the sheet and backed out".
+                ShareSheet(
+                    activityItems: payload.activityItems,
+                    onCompletion: { completed in
+                        if completed { TelemetryManager.shared.trackGroupInviteSent() }
+                    }
+                )
             }
             .sheet(isPresented: $showStatusPicker) {
                 GroupStatusPicker(
@@ -310,7 +308,9 @@ struct CommunityView: View {
                     // and the roster's invite prompt remains the way back.
                     Task {
                         let created = await run { try await groupRide.createGroup(groupName: groupName) }
-                        if created, inviteShareMessage != nil { showInviteShareSheet = true }
+                        if created, let message = inviteShareMessage {
+                            inviteSharePayload = ShareSheetPayload(activityItems: [message])
+                        }
                     }
                 } label: {
                     Label(LocalizationHelper.localized("Create group"), systemImage: "plus.circle.fill")
@@ -390,7 +390,9 @@ struct CommunityView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Button {
-                        showInviteShareSheet = true
+                        if let message = inviteShareMessage {
+                            inviteSharePayload = ShareSheetPayload(activityItems: [message])
+                        }
                     } label: {
                         Label(LocalizationHelper.localized("Share group invite"), systemImage: "square.and.arrow.up")
                     }

@@ -24,14 +24,27 @@ class GPXExporter {
         gpx += "  </trk>\n"
         gpx += "</gpx>"
         
-        let safeTitle = (ride.title ?? "TrackMe_Ride").replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-")
+        let safeTitle = sanitizedFileStem(from: ride.title)
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let tempURL = cacheDir.appendingPathComponent("\(safeTitle).gpx")
         do {
+            try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
             try gpx.write(to: tempURL, atomically: true, encoding: .utf8)
             return tempURL
         } catch {
             return nil
         }
+    }
+
+    static func sanitizedFileStem(from rawTitle: String?) -> String {
+        let trimmed = (rawTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let replaced = trimmed
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: " ", with: "_")
+            .drop(while: { $0 == "." })
+        let cleaned = String(replaced).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "TrackMe_Ride" : cleaned
     }
 }
