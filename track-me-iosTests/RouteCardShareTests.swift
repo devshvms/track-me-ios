@@ -26,4 +26,60 @@ final class RouteCardShareTests: XCTestCase {
         XCTAssertFalse(ReplayDeepLink.isTrackMeLink("https://trackme.shvms.in/r/"))
         XCTAssertFalse(ReplayDeepLink.isTrackMeLink("https://example.com/r/abc12345"))
     }
+
+    @MainActor
+    func testWeeklyRecapCardRendersValid1080Png() {
+        let recap = WeeklyRecap(
+            weekKey: "2026-W50",
+            weekStartEpochDay: 20795,
+            rideCount: 4,
+            distanceMeters: 28_400,
+            streakWeeks: 2
+        )
+        let image = WeeklyRecapView.renderRecapCard(
+            recap: recap,
+            unit: .metric,
+            streakLine: "2 weeks active in a row"
+        )
+        XCTAssertEqual(Int(image.size.width), 1080)
+        XCTAssertEqual(Int(image.size.height), 1080)
+        let data = image.pngData()
+        XCTAssertNotNil(data)
+        XCTAssertGreaterThan(data?.count ?? 0, 1000)
+    }
+
+    func testShareSheetPayloadCarriesItemsKindAndUniqueIdentity() {
+        let payloadA = ShareSheetPayload(activityItems: ["card", "caption"], artifactKind: "weekly_recap")
+        let payloadB = ShareSheetPayload(activityItems: ["card", "caption"], artifactKind: "weekly_recap")
+
+        XCTAssertNotEqual(payloadA.id, payloadB.id)
+        XCTAssertEqual(payloadA.artifactKind, "weekly_recap")
+        XCTAssertEqual(payloadA.activityItems.count, 2)
+    }
+
+    func testGPXExporterSanitizesUnsafeAndEmptyTitles() {
+        let cases: [(title: String?, expectedFileName: String)] = [
+            ("Morning Loop", "Morning_Loop.gpx"),
+            ("   ", "TrackMe_Ride.gpx"),
+            (nil, "TrackMe_Ride.gpx"),
+            ("../Morning / Ride: 1", "-Morning_-_Ride-_1.gpx"),
+        ]
+
+        var generatedURLs: [URL] = []
+        defer {
+            generatedURLs.forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+
+        for testCase in cases {
+            let ride = Ride(startTime: Date(), title: testCase.title)
+            let url = GPXExporter.generateGPX(from: ride)
+            XCTAssertNotNil(url)
+            if let url {
+                generatedURLs.append(url)
+                XCTAssertEqual(url.lastPathComponent, testCase.expectedFileName)
+                XCTAssertFalse(url.lastPathComponent.hasPrefix("."))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+            }
+        }
+    }
 }

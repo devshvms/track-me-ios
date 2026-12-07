@@ -19,10 +19,7 @@ struct ExportPreviewView: View {
     @State private var isRendering = false
     @State private var ratioDebounce: DispatchWorkItem?
     
-    @State private var isShowingShareSheet = false
-    @State private var shareItems: [Any] = []
-    /// Which artifact the open sheet is sharing, so the completion handler can name it.
-    @State private var sharedArtifactKind: String?
+    @State private var sharePayload: ShareSheetPayload?
     @State private var isExportingVideo = false
     @State private var videoExportProgress: Float = 0
     @State private var videoExportTask: Task<Void, Never>?
@@ -94,13 +91,13 @@ struct ExportPreviewView: View {
         .onChange(of: selectedRatio) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "ratio") }
         .onChange(of: mode) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "mode") }
         .background(Color(UIColor.systemGroupedBackground))
-        .sheet(isPresented: $isShowingShareSheet) {
+        .sheet(item: $sharePayload) { payload in
             // ShareSheet rather than ActivityView: it is the one that reports completion, which is
             // what separates "shared" from "opened the sheet and backed out" (TASK-289).
             ShareSheet(
-                activityItems: shareItems,
+                activityItems: payload.activityItems,
                 onActivityCompletion: { activityType, completed, _ in
-                    guard let kind = sharedArtifactKind else { return }
+                    guard let kind = payload.artifactKind else { return }
                     if activityType == .saveToCameraRoll {
                         TelemetryManager.shared.trackExportSavedToGallery(kind: kind, success: completed)
                     } else if completed {
@@ -328,19 +325,18 @@ struct ExportPreviewView: View {
             TelemetryManager.shared.trackExportRendered(
                 kind: "image", success: true, durationMillis: elapsedMillis()
             )
-            shareItems = [uiImage]
-            sharedArtifactKind = "image"
             TelemetryManager.shared.trackExportShareSheetOpened(kind: "image")
-            isShowingShareSheet = true
+            sharePayload = ShareSheetPayload(activityItems: [uiImage], artifactKind: "image")
         } else {
-            // ImageRenderer returning nil is silent today: no toast, no log, nothing. It is the
-            // one image-export failure mode we have never been able to see.
+            // ImageRenderer returning nil previously had no toast. Surface the error so the user
+            // isn't left wondering why the Share button did nothing.
             TelemetryManager.shared.trackExportRendered(
                 kind: "image",
                 success: false,
                 durationMillis: elapsedMillis(),
                 failureReason: "image_renderer_nil"
             )
+            ToastManager.shared.show(message: LocalizationHelper.localized("Couldn't create the image. Try again."), style: .error)
         }
     }
 
@@ -350,10 +346,8 @@ struct ExportPreviewView: View {
     @MainActor
     private func shareTemplate(url: URL, template: ExportTemplateID) {
         let kind = template == .sticker ? "sticker" : "image"
-        shareItems = [url]
-        sharedArtifactKind = kind
         TelemetryManager.shared.trackExportShareSheetOpened(kind: kind)
-        isShowingShareSheet = true
+        sharePayload = ShareSheetPayload(activityItems: [url], artifactKind: kind)
     }
 
     @MainActor
@@ -426,10 +420,8 @@ struct ExportPreviewView: View {
                 TelemetryManager.shared.trackExportRendered(
                     kind: "video", success: true, durationMillis: elapsedMillis()
                 )
-                self.shareItems = [url]
-                self.sharedArtifactKind = "video"
                 TelemetryManager.shared.trackExportShareSheetOpened(kind: "video")
-                self.isShowingShareSheet = true
+                self.sharePayload = ShareSheetPayload(activityItems: [url], artifactKind: "video")
             } catch is CancellationError {
                 // User dismissed the sheet or tapped the action while encoding. A cancel is not a
                 // failure: recording it as one would make the failure rate a measure of how often
