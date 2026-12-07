@@ -56,4 +56,16 @@ final class LocalizationBundleTests: XCTestCase {
         XCTAssertEqual(bundle.bundlePath, Bundle.main.bundlePath)
         XCTAssertFalse(LocalizationHelper.localized("Distance", localeCode: "xx").isEmpty)
     }
+
+    func testImageExportErrorKeyResolvesInAllShippedLanguages() {
+        let key = "Couldn't create the image. Try again."
+        let english = LocalizationHelper.localized(key, localeCode: "en")
+        XCTAssertEqual(english, key)
+
+        for code in ["es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let localized = LocalizationHelper.localized(key, localeCode: code)
+            XCTAssertFalse(localized.isEmpty, "\(code) returned empty translation for \(key)")
+            XCTAssertNotEqual(localized, english, "\(code) fell back to English for \(key)")
+        }
+    }
 }
