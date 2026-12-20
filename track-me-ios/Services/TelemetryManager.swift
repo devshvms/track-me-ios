@@ -625,6 +625,32 @@ class TelemetryManager {
         PostHogSDK.shared.capture("help_opened")
     }
 
+    /// TASK-419 / SCOPE_1.9.6 §6 — coarse UI surface only; zero location/route data.
+    nonisolated static func rideDetailExpandedProperties(surface: String) -> [String: Any] {
+        ["surface": surface == "map" ? "map" : "chart"]
+    }
+
+    func trackRideDetailExpanded(surface: String) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(
+            "ride_detail_expanded",
+            properties: Self.rideDetailExpandedProperties(surface: surface)
+        )
+    }
+
+    /// TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data.
+    nonisolated static func autoPauseToggledProperties(shown: Bool) -> [String: Any] {
+        ["shown": shown]
+    }
+
+    func trackAutoPauseToggled(shown: Bool) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(
+            "auto_pause_toggled",
+            properties: Self.autoPauseToggledProperties(shown: shown)
+        )
+    }
+
     func trackSupportContactStarted(faqExpandedCount: Int) {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture("support_contact_started", properties: [

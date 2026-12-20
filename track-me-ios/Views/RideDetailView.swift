@@ -28,6 +28,17 @@ struct RideDetailView: View {
     /// TASK-253: lets the rider put the hidden tail back. Not persisted — it is a way of looking at
     /// one ride, not a preference about all of them.
     @State private var showFullRecording = false
+
+    // TASK-419: G1/G2 Ride Details inspection state (gated by rx_ride_inspection)
+    @State private var rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+    @State private var chartReadModel: RideChartReadModel = .empty
+    @State private var chartViewport: RideChartViewport = .full
+    @State private var showAutoPauses = true
+    @State private var expandedChart = false
+    @State private var expandedMap = false
+    @State private var savedMapRegion: MKCoordinateRegion? = nil
+    @State private var compactMapPosition: MapCameraPosition = .automatic
+    @State private var didSeedMapPosition = false
     
     /// Everything the device recorded, in order.
     private var allPoints: [GPSPoint] {
@@ -176,38 +187,102 @@ struct RideDetailView: View {
                         }
 
                         let liveIntervals = liveShareIntervals
-                        CombinedMetricLineChart(
-                            points: sortedPoints,
-                            scrubIndex: scrubIndex ?? (sortedPoints.count - 1),
-                            onScrub: { scrubIndex = $0 },
-                            liveShareIntervals: liveIntervals
-                        )
-                            .padding(.horizontal)
-                            .padding(.top, 16)
-                        
-                        // Scrubber Details
                         let index = min(sortedPoints.count - 1, max(0, scrubIndex ?? (sortedPoints.count - 1)))
                         let elapsed = sortedPoints[index].timestamp.timeIntervalSince(ride.startTime)
                         let inLiveWindow = LiveShareIntervals.containsDate(
                             liveIntervals,
                             date: sortedPoints[index].timestamp
                         )
-                        HStack(spacing: 8) {
-                            Text(LocalizationHelper.formatted(
-                                "Time: %@  |  Dist: %@",
-                                formatDuration(elapsed),
-                                UnitFormatter.distance(meters: cumulativeDistances[index], unit: unitSettings.unit)
-                            ))
-                                .font(.system(.subheadline, design: .default, weight: .bold))
-                                .foregroundColor(.secondary)
+                        let distAtIndex: (Int) -> String = { idx in
+                            let safe = min(max(idx, 0), max(0, cumulativeDistances.count - 1))
+                            return UnitFormatter.distance(meters: cumulativeDistances.isEmpty ? 0 : cumulativeDistances[safe], unit: unitSettings.unit)
+                        }
 
-                            if inLiveWindow {
-                                Label(LocalizationHelper.localized("Live Share"), systemImage: "antenna.radiowaves.left.and.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(liveCyan.opacity(0.18), in: Capsule())
-                                    .foregroundStyle(liveCyan)
+                        if rideInspectionEnabled, chartReadModel.isPlottable {
+                            RideChartControlsBar(
+                                viewport: chartViewport,
+                                showAutoPauses: showAutoPauses,
+                                hasAutoPauses: !chartReadModel.autoPauseIntervals.isEmpty,
+                                onToggleAutoPauses: {
+                                    showAutoPauses.toggle()
+                                    TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
+                                },
+                                onZoomIn: {
+                                    chartViewport = chartViewport.zoomIn(anchorFraction: chartReadModel.fraction(forRawIndex: index))
+                                },
+                                onZoomOut: {
+                                    chartViewport = chartViewport.zoomOut(anchorFraction: chartReadModel.fraction(forRawIndex: index))
+                                },
+                                onReset: { chartViewport = .full },
+                                onExpand: {
+                                    TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
+                                    expandedChart = true
+                                }
+                            )
+                            .padding(.horizontal)
+                            .padding(.top, 12)
+
+                            RideBoundedInspectionChart(
+                                points: sortedPoints,
+                                readModel: chartReadModel,
+                                viewport: $chartViewport,
+                                showAutoPauses: showAutoPauses,
+                                scrubIndex: index,
+                                onScrub: { scrubIndex = $0 },
+                                liveShareIntervals: liveIntervals
+                            )
+                            .padding(.horizontal)
+
+                            RideInspectorSummaryRow(
+                                readModel: chartReadModel,
+                                scrubIndex: index,
+                                distanceText: distAtIndex(index),
+                                isLiveWindow: inLiveWindow,
+                                showAutoPauses: showAutoPauses
+                            )
+                            .padding(.horizontal)
+                            .fullScreenCover(isPresented: $expandedChart) {
+                                ExpandedRideChartSheet(
+                                    points: sortedPoints,
+                                    readModel: chartReadModel,
+                                    viewport: $chartViewport,
+                                    showAutoPauses: showAutoPauses,
+                                    onToggleAutoPauses: {
+                                        showAutoPauses.toggle()
+                                        TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
+                                    },
+                                    scrubIndex: $scrubIndex,
+                                    distanceTextAt: distAtIndex,
+                                    liveShareIntervals: liveIntervals
+                                )
+                            }
+                        } else {
+                            CombinedMetricLineChart(
+                                points: sortedPoints,
+                                scrubIndex: scrubIndex ?? (sortedPoints.count - 1),
+                                onScrub: { scrubIndex = $0 },
+                                liveShareIntervals: liveIntervals
+                            )
+                                .padding(.horizontal)
+                                .padding(.top, 16)
+
+                            HStack(spacing: 8) {
+                                Text(LocalizationHelper.formatted(
+                                    "Time: %@  |  Dist: %@",
+                                    formatDuration(elapsed),
+                                    UnitFormatter.distance(meters: cumulativeDistances[index], unit: unitSettings.unit)
+                                ))
+                                    .font(.system(.subheadline, design: .default, weight: .bold))
+                                    .foregroundColor(.secondary)
+
+                                if inLiveWindow {
+                                    Label(LocalizationHelper.localized("Live Share"), systemImage: "antenna.radiowaves.left.and.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(liveCyan.opacity(0.18), in: Capsule())
+                                        .foregroundStyle(liveCyan)
+                                }
                             }
                         }
 
@@ -288,6 +363,8 @@ struct RideDetailView: View {
         }
         .background(Color(UIColor.systemBackground).edgesIgnoringSafeArea(.all))
         .onAppear {
+            rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+            rebuildChartReadModel()
             if snapshotImage == nil {
                 ImageExporter.generateSnapshot(for: ride) { img in
                     self.snapshotImage = img
@@ -296,6 +373,9 @@ struct RideDetailView: View {
             if gpxURL == nil {
                 gpxURL = GPXExporter.generateGPX(from: ride)
             }
+        }
+        .onChange(of: showFullRecording) { _, _ in
+            rebuildChartReadModel()
         }
         .trackScreen("ride_detail")
         .alert(isPresented: $showDeleteConfirm) {
@@ -411,7 +491,7 @@ struct RideDetailView: View {
                 )
             )
 
-            Map(initialPosition: .region(MKCoordinateRegion(center: center, span: span)), bounds: cameraBounds) {
+            Map(position: $compactMapPosition, bounds: cameraBounds) {
                 // TASK-257, shvm: a solid line asserts "this is where you went". Across a stretch
                 // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
                 // rode, straight through buildings. Recorded runs stay solid; the joins between them
@@ -459,6 +539,53 @@ struct RideDetailView: View {
                         .shadow(radius: 4)
                 }
                 .padding()
+            }
+            .onMapCameraChange { context in
+                savedMapRegion = context.region
+            }
+            .onAppear {
+                if !didSeedMapPosition {
+                    didSeedMapPosition = true
+                    compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
+                }
+            }
+            .onChange(of: expandedMap) { _, isOpen in
+                if !isOpen, let region = savedMapRegion {
+                    compactMapPosition = .region(region)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if rideInspectionEnabled {
+                    Button(action: {
+                        TelemetryManager.shared.trackRideDetailExpanded(surface: "map")
+                        expandedMap = true
+                    }) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.primary)
+                            .padding(10)
+                            .background(.regularMaterial, in: Circle())
+                            .shadow(radius: 3)
+                    }
+                    .accessibilityLabel(LocalizationHelper.localized("Expand map"))
+                    .padding(12)
+                }
+            }
+            .fullScreenCover(isPresented: $expandedMap) {
+                let defaultRegion = MKCoordinateRegion(center: center, span: span)
+                ExpandedRideMapSheet(
+                    recordedRuns: recordedRuns,
+                    gapJoins: gapJoins,
+                    coordinates: coordinates,
+                    bounds: cameraBounds,
+                    cameraRegion: Binding(
+                        get: { savedMapRegion ?? defaultRegion },
+                        set: { savedMapRegion = $0 }
+                    ),
+                    mapStyle: $mapStyle,
+                    scrubIndex: scrubIndex,
+                    onResetCamera: { defaultRegion }
+                )
             }
         } else {
             Rectangle()
@@ -704,6 +831,24 @@ struct RideDetailView: View {
         .accessibilityLabel(LocalizationHelper.localized(text))
     }
     
+    private func rebuildChartReadModel() {
+        guard rideInspectionEnabled else {
+            chartReadModel = .empty
+            return
+        }
+        let samples = RideChartReadModel.snapshotSamples(from: sortedPoints)
+        if samples.count <= 512 {
+            chartReadModel = RideChartReadModel.build(samples: samples)
+        } else {
+            Task.detached(priority: .userInitiated) {
+                let built = RideChartReadModel.build(samples: samples)
+                await MainActor.run {
+                    chartReadModel = built
+                }
+            }
+        }
+    }
+
     private func formatDuration(_ timeInterval: TimeInterval) -> String {
         let totalSeconds = Int(timeInterval)
         let hours = totalSeconds / 3600
