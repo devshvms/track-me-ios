@@ -10,7 +10,8 @@ nonisolated enum AchievementCodec {
 
     static let schemaVersion = 1
 
-    /// Awards this build understands, in presentation order. Anything unreadable is left out.
+    /// Awards this build understands, in presentation order. Anything unreadable is left out. Includes
+    /// types that are switched off; a surface shows only those in `AchievementType.evaluated`.
     static func decode(_ json: String?) -> [EarnedAchievement] {
         guard let root = parse(json), let version = root[Key.version] as? Int,
               (1...schemaVersion).contains(version) else { return [] }
@@ -23,20 +24,27 @@ nonisolated enum AchievementCodec {
 
     /// The payload to store for `awards`, or nil when there is nothing to store.
     ///
-    /// `existingJson` is what the row holds now. Award types and fields written by another version are
-    /// carried over, so an older build that re-evaluates a ride cannot erase what a newer one saved.
-    static func encode(_ awards: [EarnedAchievement], existingJson: String? = nil) -> String? {
+    /// `existingJson` is what the row holds now. Only the `evaluated` types are replaced. Everything
+    /// else is carried over untouched: types that are switched off, and types and fields written by a
+    /// newer build. So neither a switch nor an older app can erase an award the rider has earned.
+    static func encode(
+        _ awards: [EarnedAchievement],
+        evaluated: Set<AchievementType>,
+        existingJson: String? = nil
+    ) -> String? {
         var root = parse(existingJson) ?? [:]
         if let version = root[Key.version] as? Int, version > schemaVersion { return existingJson }
 
         let existing = awardObjects(root)
         var payload = awards
+            .filter { evaluated.contains($0.type) }
             .sorted { $0.type.presentationOrder < $1.type.presentationOrder }
             .map { award in
                 encodeAward(award, into: existing.first { $0[Key.type] as? String == award.type.rawValue } ?? [:])
             }
         payload += existing.filter { item in
-            (item[Key.type] as? String).flatMap(AchievementType.init(rawValue:)) == nil
+            guard let type = (item[Key.type] as? String).flatMap(AchievementType.init(rawValue:)) else { return true }
+            return !evaluated.contains(type)
         }
 
         root[Key.version] = schemaVersion

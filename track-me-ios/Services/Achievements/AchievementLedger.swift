@@ -14,6 +14,13 @@ nonisolated struct AchievementBook: Equatable, Sendable {
     let earnedByRide: [String: [EarnedAchievement]]
     /// For My Progress. Includes a baseline nobody has beaten yet, which earns no award.
     let currentHolders: [AchievementHolder]
+    /// The types this book speaks for. It says nothing about any other.
+    let evaluated: Set<AchievementType>
+
+    /// What to store for `rideKey`, given what its row holds now. Nil when there is nothing to store.
+    func storedJson(for rideKey: String, existingJson: String?) -> String? {
+        AchievementCodec.encode(earnedByRide[rideKey] ?? [], evaluated: evaluated, existingJson: existingJson)
+    }
 }
 
 /// TASK-422: replays a rider's Run and Walk history in order and works out what each activity earned.
@@ -33,7 +40,10 @@ nonisolated enum AchievementLedger {
         let type: AchievementType
     }
 
-    static func derive(_ rides: [AchievementRide]) -> AchievementBook {
+    /// `fastestSplits` is `rx_fastest_splits`. Off, fastest efforts are neither earned nor rewritten.
+    static func derive(_ rides: [AchievementRide], fastestSplits: Bool) -> AchievementBook {
+        let evaluated = AchievementType.evaluated(fastestSplits: fastestSplits)
+        let types = AchievementType.allCases.filter(evaluated.contains)
         var holders: [Slot: AchievementHolder] = [:]
         var earned: [String: [EarnedAchievement]] = [:]
         var seen = Set<String>()
@@ -42,7 +52,7 @@ nonisolated enum AchievementLedger {
             .filter { $0.isEligible && seen.insert($0.rideKey).inserted }
             .sorted { ($0.startedAtEpochMillis, $0.rideKey) < ($1.startedAtEpochMillis, $1.rideKey) }
         for ride in ordered {
-            let awards = AchievementType.allCases.compactMap { fold(ride, $0, &holders) }
+            let awards = types.compactMap { fold(ride, $0, &holders) }
             if !awards.isEmpty { earned[ride.rideKey] = awards }
         }
 
@@ -56,8 +66,9 @@ nonisolated enum AchievementLedger {
                 })
             }),
             currentHolders: RidePersona.allCases.flatMap { persona in
-                AchievementType.allCases.compactMap { holders[Slot(persona: persona, type: $0)] }
-            }
+                types.compactMap { holders[Slot(persona: persona, type: $0)] }
+            },
+            evaluated: evaluated
         )
     }
 

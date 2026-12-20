@@ -19,6 +19,15 @@ nonisolated enum AchievementType: String, CaseIterable, Sendable {
     /// A record can be beaten later; a first 5 km or 10 km cannot.
     var isRecord: Bool { self != .first5K && self != .first10K }
 
+    private var isFastestEffort: Bool { self == .fastest5K || self == .fastest1K }
+
+    /// The types that may be earned, rewritten and shown while `rx_fastest_splits` is in this
+    /// position. A type left out was **not looked at**, which is not the same as not earned: its
+    /// stored awards stay exactly as they are until the switch is on again.
+    static func evaluated(fastestSplits: Bool) -> Set<AchievementType> {
+        Set(allCases.filter { fastestSplits || !$0.isFastestEffort })
+    }
+
     var presentationOrder: Int { Self.allCases.firstIndex(of: self) ?? Self.allCases.count }
 
     /// Strict, so a tie leaves the record with whoever set it first.
@@ -33,8 +42,8 @@ nonisolated enum AchievementType: String, CaseIterable, Sendable {
 /// The stored facts of one activity. Distances are final, unrounded metres: a ride shown as "5.0 km"
 /// that measured 4,996 m has not reached 5 km.
 ///
-/// The caller supplies joined activities as their original legs, so nothing is counted twice, and
-/// leaves the fastest efforts nil while `rx_fastest_splits` is off.
+/// The caller supplies joined activities as their original legs, so nothing is counted twice. It may
+/// skip timing the fastest efforts while `rx_fastest_splits` is off; they are ignored then.
 nonisolated struct AchievementRide: Equatable, Sendable {
     /// Unique among the rides passed together. Only decides order when two rides start together.
     var rideKey: String
