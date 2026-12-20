@@ -624,6 +624,7 @@ struct ExpandedRideMapSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .annotationTitles(.hidden)
                 }
                 ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
                     MapPolyline(coordinates: join)
@@ -709,11 +710,9 @@ struct ExpandedRideMapSheet: View {
     }
 }
 
-private func cardinalDirection(_ bearingDegrees: Double) -> String {
-    let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+private func formatBearingDegrees(_ bearingDegrees: Double) -> String {
     let normalized = (bearingDegrees.truncatingRemainder(dividingBy: 360.0) + 360.0).truncatingRemainder(dividingBy: 360.0)
-    let idx = Int((normalized + 22.5) / 45.0) % dirs.count
-    return dirs[idx]
+    return "\(Int(normalized.rounded()) % 360)°"
 }
 
 /// TASK-420 (R2): upright white numeral on contrasting route shield for completed km/mi.
@@ -765,9 +764,19 @@ struct RoutePassPickerSheet: View {
                     dismiss()
                 } label: {
                     HStack {
-                        Text("\(marker.unitNumber) \(unit == .imperial ? "mi" : "km") · \(cardinalDirection(marker.bearingDegrees))")
-                            .font(.headline)
-                            .foregroundColor(.primary)
+                        HStack(spacing: 6) {
+                            Text("\(marker.unitNumber) \(unit == .imperial ? "mi" : "km")")
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                            Image(systemName: "arrow.up")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(.secondary)
+                                .rotationEffect(.degrees(marker.bearingDegrees))
+                                .accessibilityHidden(true)
+                            Text(formatBearingDegrees(marker.bearingDegrees))
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
                         Spacer()
                         Text("\(LocalizationHelper.localized("Elapsed")) \(formatInspectionDuration(elapsedMs))")
                             .font(.subheadline)

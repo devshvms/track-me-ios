@@ -558,6 +558,7 @@ struct RideDetailView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .annotationTitles(.hidden)
                 }
                 ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
                     MapPolyline(coordinates: join)
@@ -598,7 +599,7 @@ struct RideDetailView: View {
                 .padding()
             }
             .onMapCameraChange { context in
-                if rideInspectionEnabled {
+                if rideInspectionEnabled || (routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)) {
                     savedMapRegion = context.region
                 }
             }
