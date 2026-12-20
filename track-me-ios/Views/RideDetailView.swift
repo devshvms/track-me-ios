@@ -603,7 +603,7 @@ struct RideDetailView: View {
                 }
             }
             .onAppear {
-                if rideInspectionEnabled, !didSeedMapPosition {
+                if !didSeedMapPosition {
                     didSeedMapPosition = true
                     compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
                 }
