@@ -1,7 +1,7 @@
 import Foundation
 
 /// TASK-422: the rides as `AchievementRecorder` reads and writes them.
-protocol AchievementStore {
+nonisolated protocol AchievementStore {
     /// Every Run and Walk on the device, including ones waiting to be deleted.
     func runsAndWalks() -> [AchievementRecorder.StoredRide]
     /// The ride's points for timing, oldest first. Only read while `rx_fastest_splits` is on.
@@ -22,7 +22,9 @@ protocol AchievementStore {
 /// device can repeat, and beating a record changes the older ride's current-record marker, which must
 /// not re-upload that ride. The ride being saved is uploaded by its own save path, so it carries its
 /// awards when the refresh runs before that upload.
-struct AchievementRecorder {
+///
+/// Nonisolated so it can run in a background `ModelContext`: it reads every eligible ride's points.
+nonisolated struct AchievementRecorder {
 
     /// One stored Run or Walk, as its row reads now. Efforts are timed here, not by the store.
     struct StoredRide: Equatable {

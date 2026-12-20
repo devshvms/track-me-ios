@@ -3,7 +3,7 @@ import SwiftData
 
 /// TASK-422: the SwiftData rides as `AchievementRecorder` reads and writes them. The twin of
 /// Android's `RoomAchievementStore`.
-final class SwiftDataAchievementStore: AchievementStore {
+nonisolated final class SwiftDataAchievementStore: AchievementStore {
     private let context: ModelContext
     private var ridesByKey: [String: Ride] = [:]
 
