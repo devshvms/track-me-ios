@@ -530,3 +530,65 @@ struct ExpandedRideMapSheet: View {
         }
     }
 }
+
+/// TASK-420 (R2): upright white numeral on contrasting route shield for completed km/mi.
+struct RouteDistanceShieldView: View {
+    let label: String
+    let highlighted: Bool
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.bold())
+            .foregroundColor(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                highlighted
+                    ? Color(red: 8.0 / 255.0, green: 145.0 / 255.0, blue: 178.0 / 255.0)
+                    : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0),
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(Color.white, lineWidth: 1.5))
+            .shadow(radius: 2)
+    }
+}
+
+/// TASK-420 (R2): time-ordered pass picker for colliding lap markers (e.g. `"2 · 5"`).
+struct RoutePassPickerSheet: View {
+    let cluster: RouteMarkerCluster
+    let rideStartDate: Date
+    let unit: UnitSystem
+    let onSelectRawIndex: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(cluster.markers) { marker in
+                let startMs = Int64((rideStartDate.timeIntervalSince1970 * 1_000.0).rounded())
+                let elapsedMs = max(0, marker.timestampMillis - startMs)
+                Button {
+                    onSelectRawIndex(marker.rawIndex)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text("\(marker.unitNumber) \(unit == .imperial ? "mi" : "km")")
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text("\(LocalizationHelper.localized("Elapsed")) \(formatInspectionDuration(elapsedMs))")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(LocalizationHelper.localized("Select pass"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(LocalizationHelper.localized("Cancel")) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}

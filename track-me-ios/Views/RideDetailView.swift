@@ -31,6 +31,9 @@ struct RideDetailView: View {
 
     // TASK-419: G1/G2 Ride Details inspection state (gated by rx_ride_inspection)
     @State private var rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+    @State private var routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
+    @State private var pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
+    @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
     @State private var chartViewport: RideChartViewport = .full
     @State private var showAutoPauses = true
@@ -364,6 +367,8 @@ struct RideDetailView: View {
         .background(Color(UIColor.systemBackground).edgesIgnoringSafeArea(.all))
         .onAppear {
             rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+            routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
+            pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
             rebuildChartReadModel()
             if snapshotImage == nil {
                 ImageExporter.generateSnapshot(for: ride) { img in
@@ -496,10 +501,53 @@ struct RideDetailView: View {
                 // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
                 // rode, straight through buildings. Recorded runs stay solid; the joins between them
                 // are dashed, which reads as "we do not know" rather than as a road.
+                let showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
+                let isOverviewScale: Bool = {
+                    guard let region = savedMapRegion else { return true }
+                    return max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+                }()
+                let runStrokeWidth = showRunWalkOverlay
+                    ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
+                    : 5.0
+                let distanceClusters: [RouteMarkerCluster] = showRunWalkOverlay
+                    ? RunWalkRouteOverlay.clusterMarkers(
+                        RunWalkRouteOverlay.buildDistanceMarkers(
+                            samples: RunWalkRouteOverlay.snapshotSamples(from: sortedPoints),
+                            imperial: unitSettings.unit == .imperial
+                        ),
+                        overviewScale: isOverviewScale
+                    )
+                    : []
+
                 ForEach(Array(recordedRuns.enumerated()), id: \.offset) { _, run in
                     if run.count >= 2 {
-                        MapPolyline(coordinates: run.map(\.coordinate))
-                            .stroke(BrandColor.primary, lineWidth: 5)
+                        let rawCoords = run.map(\.coordinate)
+                        let displayCoords = showRunWalkOverlay
+                            ? RunWalkRouteOverlay.resolveDisplayPath(
+                                recordedCoordinates: RunWalkRouteOverlay.dejitterDisplayCoordinates(rawCoords),
+                                persona: ridePersona,
+                                isPathMatchingEnabled: pathMatchingEnabled
+                            )
+                            : rawCoords
+                        MapPolyline(coordinates: displayCoords)
+                            .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
+                    }
+                }
+                ForEach(distanceClusters) { cluster in
+                    Annotation(cluster.label, coordinate: cluster.coordinate) {
+                        Button {
+                            if cluster.isMultiPass {
+                                activePassCluster = cluster
+                            } else if let first = cluster.markers.first {
+                                scrubIndex = min(max(first.rawIndex, 0), max(0, sortedPoints.count - 1))
+                            }
+                        } label: {
+                            RouteDistanceShieldView(
+                                label: cluster.label,
+                                highlighted: scrubIndex.map { idx in cluster.markers.contains { $0.rawIndex == idx } } ?? false
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
@@ -585,6 +633,16 @@ struct RideDetailView: View {
                     mapStyle: $mapStyle,
                     scrubIndex: scrubIndex,
                     onResetCamera: { defaultRegion }
+                )
+            }
+            .sheet(item: $activePassCluster) { cluster in
+                RoutePassPickerSheet(
+                    cluster: cluster,
+                    rideStartDate: ride.startTime,
+                    unit: unitSettings.unit,
+                    onSelectRawIndex: { selectedIdx in
+                        scrubIndex = min(max(selectedIdx, 0), max(0, sortedPoints.count - 1))
+                    }
                 )
             }
         } else {
