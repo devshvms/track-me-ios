@@ -1,0 +1,60 @@
+import Foundation
+import SwiftData
+
+/// TASK-422: the SwiftData rides as `AchievementRecorder` reads and writes them. The twin of
+/// Android's `RoomAchievementStore`.
+final class SwiftDataAchievementStore: AchievementStore {
+    private let context: ModelContext
+    private var ridesByKey: [String: Ride] = [:]
+
+    init(context: ModelContext) {
+        self.context = context
+    }
+
+    func runsAndWalks() -> [AchievementRecorder.StoredRide] {
+        let run = RidePersona.run.rawValue
+        let walk = RidePersona.walk.rawValue
+        let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.persona == run || $0.persona == walk })
+        let rides = (try? context.fetch(descriptor)) ?? []
+        ridesByKey = Dictionary(rides.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        return rides.map { AchievementRecorder.StoredRide(facts: Self.facts(for: $0), earnedJson: $0.earnedAchievementsJson) }
+    }
+
+    func effortSamples(rideKey: String) -> [EffortSample] {
+        guard let ride = ridesByKey[rideKey] else { return [] }
+        return (ride.points ?? []).sorted { $0.timestamp < $1.timestamp }.map(Self.sample)
+    }
+
+    func saveEarned(rideKey: String, json: String?) {
+        guard let ride = ridesByKey[rideKey] else { return }
+        ride.earnedAchievementsJson = json
+        try? context.save()
+    }
+
+    /// The stored facts the ledger compares: the same figures The Award re-checks
+    /// (`ExportTemplateBuilder`), so a claim never rests on a figure the ride no longer shows.
+    static func facts(for ride: Ride) -> AchievementRide {
+        let aggregate = ride.aggregateSnapshot
+        var facts = AchievementRide(
+            rideKey: ride.id.uuidString,
+            startedAtEpochMillis: Int64((ride.startTime.timeIntervalSince1970 * 1_000).rounded()),
+            persona: RidePersona(rawValue: ride.persona) ?? .auto,
+            source: ride.source,
+            distanceMeters: aggregate.distanceMeters,
+            movingMillis: aggregate.movingDurationMillis
+        )
+        facts.qualifiesForStats = ride.qualifiesForStats
+        facts.isSample = ride.isSample
+        facts.pendingDelete = ride.pendingDelete
+        return facts
+    }
+
+    /// Any pause marker ends a timed stretch: time across it was not observed.
+    static func sample(_ point: GPSPoint) -> EffortSample {
+        EffortSample(
+            timestampMillis: Int64((point.timestamp.timeIntervalSince1970 * 1_000).rounded()),
+            cumulativeDistanceMeters: point.cumulativeDistanceMeters,
+            isPauseBoundary: point.isPaused || point.pauseOrigin != nil
+        )
+    }
+}
