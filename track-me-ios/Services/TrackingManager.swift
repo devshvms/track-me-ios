@@ -1248,6 +1248,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             spd: 0,
             ts: Date(),
             paused: true,
+            pauseOrigin: PauseOriginWire.manual,
             displayLat: display?.latitude,
             displayLng: display?.longitude,
             checkpoint: trackingAlgorithmVersion == 2 ? RideAggregateSnapshot.live(
@@ -1501,7 +1502,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
                 acc: smoothedLocation.horizontalAccuracy,
                 spd: effectiveSpeed,
                 ts: smoothedLocation.timestamp,
-                paused: isPaused
+                paused: isPaused,
+                pauseOrigin: isPaused ? PauseOriginWire.auto : nil
             )
 
             // 6. Push to Live Sharing Manager
@@ -1610,6 +1612,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             lat: location.coordinate.latitude, lng: location.coordinate.longitude,
             alt: location.altitude, acc: location.horizontalAccuracy, spd: currentSpeed,
             ts: location.timestamp, paused: isAutoPaused,
+            pauseOrigin: isAutoPaused ? PauseOriginWire.auto : nil,
             displayLat: displayCoordinate.latitude,
             displayLng: displayCoordinate.longitude,
             checkpoint: checkpoint)

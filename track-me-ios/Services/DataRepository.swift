@@ -116,6 +116,7 @@ final class DataRepository {
         spd: Double,
         ts: Date,
         paused: Bool,
+        pauseOrigin: String? = nil,
         displayLat: Double? = nil,
         displayLng: Double? = nil,
         checkpoint: RideAggregateSnapshot? = nil
@@ -140,6 +141,7 @@ final class DataRepository {
                     speed: spd,
                     timestamp: ts,
                     isPaused: paused,
+                    pauseOrigin: paused ? PauseOriginWire.normalize(pauseOrigin) : nil,
                     displayLatitude: displayLat,
                     displayLongitude: displayLng
                 )
@@ -161,6 +163,10 @@ final class DataRepository {
                 }
             }
         }
+    }
+
+    func flushPendingPointWrites() async {
+        await pointWriteChain?.value
     }
 
     /// Detects out-of-space failures (Cocoa `NSFileWriteOutOfSpaceError` or

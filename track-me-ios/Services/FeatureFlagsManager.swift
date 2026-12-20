@@ -86,17 +86,21 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
         let registration = db
             .collection(Self.configCollection)
             .document(Self.flagsDocument)
-            .addSnapshotListener { [weak self] snapshot, error in
+            .addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
                 guard let self else { return }
                 if let error {
                     NSLog("FeatureFlagsManager: listen failed; retaining cached values: %@", error.localizedDescription)
                     return
                 }
-                if let snapshot, snapshot.exists {
-                    self.applyRemoteDocument(snapshot.data())
-                } else {
-                    self.clearRemoteOverrides()
+                guard let snapshot else {
+                    NSLog("FeatureFlagsManager: snapshot was nil; retaining cached values")
+                    return
                 }
+                self.handleSnapshot(
+                    exists: snapshot.exists,
+                    isFromCache: snapshot.metadata.isFromCache,
+                    data: snapshot.data()
+                )
             }
 
         lock.lock()
@@ -112,7 +116,17 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
         reg?.remove()
     }
 
-    func applyRemoteDocument(_ raw: [String: Any]?) {
+    func handleSnapshot(exists: Bool, isFromCache: Bool, data: [String: Any]?) {
+        if exists {
+            applyRemoteDocument(data, recordSyncTimestamp: !isFromCache)
+        } else if !isFromCache {
+            clearRemoteOverrides()
+        } else {
+            NSLog("FeatureFlagsManager: ignoring cache-only missing snapshot; retaining persisted overrides")
+        }
+    }
+
+    func applyRemoteDocument(_ raw: [String: Any]?, recordSyncTimestamp: Bool = true) {
         let resolved = Self.parsePayload(raw)
         if let defaults {
             for flag in FeatureFlag.allCases {
@@ -122,7 +136,9 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
                     defaults.removeObject(forKey: flag.key)
                 }
             }
-            defaults.set(Double(clockMillis()), forKey: Self.lastSyncKey)
+            if recordSyncTimestamp {
+                defaults.set(Double(clockMillis()), forKey: Self.lastSyncKey)
+            }
         }
         lock.lock()
         currentFlags = resolved

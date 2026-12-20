@@ -71,6 +71,47 @@ final class FeatureFlagsManagerTests: XCTestCase {
         XCTAssertFalse(restarted.isEnabled(.rxShareStudio))
     }
 
+    func testOfflineRelaunchWithPersistedOverrideIgnoresEmptyCacheAndClearsOnServerDeletion() {
+        let standardBefore = UserDefaults.standard.dictionaryRepresentation()
+        let first = FeatureFlagsManager(defaults: suiteDefaults, clockMillis: { 1_700_000_000_000 })
+        first.handleSnapshot(
+            exists: true,
+            isFromCache: false,
+            data: [
+                FeatureFlag.rxJoinRides.key: NSNumber(value: true),
+                FeatureFlag.rxRideInspection.key: NSNumber(value: true)
+            ]
+        )
+        XCTAssertTrue(first.isEnabled(.rxJoinRides))
+        XCTAssertTrue(first.isEnabled(.rxRideInspection))
+        XCTAssertEqual(first.lastRemoteSyncEpochMillis(), 1_700_000_000_000)
+
+        let restarted = FeatureFlagsManager(defaults: suiteDefaults, clockMillis: { 1_700_000_005_000 })
+        XCTAssertTrue(restarted.isEnabled(.rxJoinRides))
+        XCTAssertTrue(restarted.isEnabled(.rxRideInspection))
+
+        restarted.handleSnapshot(exists: false, isFromCache: true, data: nil)
+        XCTAssertTrue(restarted.isEnabled(.rxJoinRides))
+        XCTAssertTrue(restarted.isEnabled(.rxRideInspection))
+        XCTAssertEqual(restarted.lastRemoteSyncEpochMillis(), 1_700_000_000_000)
+
+        let afterCacheMissRestart = FeatureFlagsManager(defaults: suiteDefaults, clockMillis: { 1_700_000_006_000 })
+        XCTAssertTrue(afterCacheMissRestart.isEnabled(.rxJoinRides))
+        XCTAssertTrue(afterCacheMissRestart.isEnabled(.rxRideInspection))
+
+        restarted.handleSnapshot(exists: false, isFromCache: false, data: nil)
+        XCTAssertFalse(restarted.isEnabled(.rxJoinRides))
+        XCTAssertFalse(restarted.isEnabled(.rxRideInspection))
+        XCTAssertEqual(restarted.lastRemoteSyncEpochMillis(), 1_700_000_005_000)
+
+        let afterServerDeleteRestart = FeatureFlagsManager(defaults: suiteDefaults, clockMillis: { 1_700_000_010_000 })
+        XCTAssertFalse(afterServerDeleteRestart.isEnabled(.rxJoinRides))
+        XCTAssertFalse(afterServerDeleteRestart.isEnabled(.rxRideInspection))
+
+        let standardAfter = UserDefaults.standard.dictionaryRepresentation()
+        XCTAssertEqual(Set(standardBefore.keys), Set(standardAfter.keys))
+    }
+
     func testFeatureFlagsRemainDecoupledFromTelemetrySuppression() {
         XCTAssertFalse(TelemetryEnvironment.allowsDelivery, "Unit test environment suppresses telemetry")
         let manager = FeatureFlagsManager(defaults: suiteDefaults)

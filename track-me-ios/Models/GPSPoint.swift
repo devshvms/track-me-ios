@@ -9,10 +9,7 @@ nonisolated enum PauseOriginWire {
     static let manual = "MANUAL"
 
     static func normalize(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        switch trimmed {
+        switch raw {
         case auto: return auto
         case manual: return manual
         default: return nil
@@ -51,6 +48,11 @@ final class GPSPoint {
     /// TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §1 — `"AUTO"`, `"MANUAL"`, or `nil` (legacy unknown).
     var pauseOrigin: String? = nil
     var cumulativeDistanceMeters: Double? = nil
+
+    var normalizedPauseOrigin: String? { PauseOriginWire.normalize(pauseOrigin) }
+    var isConfirmedAutoPause: Bool { isPaused && normalizedPauseOrigin == PauseOriginWire.auto }
+    var isUnknownPauseOrigin: Bool { isPaused && normalizedPauseOrigin == nil }
+    var isManualPauseBoundary: Bool { normalizedPauseOrigin == PauseOriginWire.manual }
     
     var ride: Ride?
     
