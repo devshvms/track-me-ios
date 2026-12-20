@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import track_me_ios
 
@@ -62,5 +63,14 @@ final class RoutePrivacyTrimTests: XCTestCase {
         XCTAssertEqual(ExportPreviewView.snapshotPoints(shortRoute, privacyTrim: false)?.map(\.id), shortRoute.map(\.id))
         XCTAssertFalse(ExportPreviewView.shouldClearSnapshot(shortRoute, privacyTrim: false))
         XCTAssertTrue(ExportPreviewView.canExportVideo(shortRoute, privacyTrim: false))
+    }
+
+    func testCustomExportNeverSeedsUntrimmedSnapshotOrSharesWhileRendering() {
+        let placeholder = UIImage()
+        XCTAssertNil(ExportPreviewView.initialSnapshot(placeholder, demoMode: false))
+        XCTAssertNotNil(ExportPreviewView.initialSnapshot(placeholder, demoMode: true))
+        XCTAssertFalse(ExportPreviewView.canShareCustomImage(hasImage: true, isRendering: true))
+        XCTAssertFalse(ExportPreviewView.canShareCustomImage(hasImage: false, isRendering: false))
+        XCTAssertTrue(ExportPreviewView.canShareCustomImage(hasImage: true, isRendering: false))
     }
 }
