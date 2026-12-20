@@ -47,13 +47,21 @@ struct ExportPreviewView: View {
         self.demoMode = demoMode
         self.onDemoSave = onDemoSave
         _renderedImage = State(
-            initialValue: (!demoMode && Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: true))
-                ? nil
-                : snapshotImage
+            initialValue: Self.initialSnapshot(snapshotImage, demoMode: demoMode)
         )
     }
 
     @State private var snapshotGeneration = 0
+
+    /// Non-demo previews start empty so the untrimmed ride-detail snapshot can never be shown or
+    /// shared before the trimmed render finishes (TASK-431 follow-up).
+    static func initialSnapshot(_ snapshotImage: UIImage?, demoMode: Bool) -> UIImage? {
+        demoMode ? snapshotImage : nil
+    }
+
+    static func canShareCustomImage(hasImage: Bool, isRendering: Bool) -> Bool {
+        hasImage && !isRendering
+    }
 
     /// Pure seam shared by image and video export so the toggle cannot drift
     /// between the two presentation paths.
@@ -146,12 +154,15 @@ struct ExportPreviewView: View {
         .onChange(of: privacyTrim) { _, newValue in
             guard !demoMode else { return }
             ratioDebounce?.cancel()
-            if Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: newValue) {
+            if newValue {
                 snapshotGeneration += 1
                 renderedImage = nil
+            }
+            if Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: newValue) {
                 isRendering = false
                 return
             }
+            isRendering = true
             let work = DispatchWorkItem { regenerateSnapshot(for: selectedRatio) }
             ratioDebounce = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
@@ -208,10 +219,14 @@ struct ExportPreviewView: View {
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
                 .padding()
-                .background(renderedImage != nil ? BrandColor.primaryFill : BrandColor.primaryFill.opacity(0.4))
+                .background(
+                    Self.canShareCustomImage(hasImage: renderedImage != nil, isRendering: isRendering)
+                        ? BrandColor.primaryFill
+                        : BrandColor.primaryFill.opacity(0.4)
+                )
                 .cornerRadius(12)
             }
-            .disabled(renderedImage == nil)
+            .disabled(!Self.canShareCustomImage(hasImage: renderedImage != nil, isRendering: isRendering))
             .padding(.horizontal)
 
             if !demoMode {
@@ -355,7 +370,7 @@ struct ExportPreviewView: View {
         ImageExporter.generateSnapshot(points: renderPoints, size: ratio.snapshotSize) { image in
             Task { @MainActor in
                 guard generation == snapshotGeneration else { return }
-                if let image { renderedImage = image }
+                renderedImage = image
                 isRendering = false
             }
         }
