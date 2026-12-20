@@ -66,6 +66,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 CrashlyticsErrorLogger.shared.setUserId(user?.uid)
             }
             TrustedWatchersManager.shared.bindToAuth()
+            // TASK-418: read config/feature_flags strictly after OnboardingGate.resolveAtLaunch()
+            // and independently of telemetry delivery / consent.
+            FeatureFlagsManager.shared.startRemoteSync()
             TelemetryManager.shared.initializePostHog(deferRemoteConfig: !application.isProtectedDataAvailable)
         }
         UNUserNotificationCenter.current().delegate = self

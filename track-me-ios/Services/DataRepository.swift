@@ -76,12 +76,14 @@ final class DataRepository {
             ride.isBroadcasted = d.isBroadcasted || (d.liveShareMode != nil)
             ride.liveShareMode = d.liveShareMode
             ride.liveShareIntervalsJson = d.liveShareIntervalsJson
+            ride.earnedAchievementsJson = d.earnedAchievementsJson
             ctx.insert(ride)
             var importedPoints: [GPSPoint] = []
             for p in d.points {
                 let point = GPSPoint(latitude: p.latitude, longitude: p.longitude,
                                      altitude: p.altitude, accuracy: p.accuracy,
                                      speed: p.speed, timestamp: p.timestamp, isPaused: p.isPaused,
+                                     pauseOrigin: p.pauseOrigin,
                                      displayLatitude: p.displayLatitude,
                                      displayLongitude: p.displayLongitude)
                 point.cumulativeDistanceMeters = p.cumulativeDistanceMeters
@@ -114,6 +116,7 @@ final class DataRepository {
         spd: Double,
         ts: Date,
         paused: Bool,
+        pauseOrigin: String? = nil,
         displayLat: Double? = nil,
         displayLng: Double? = nil,
         checkpoint: RideAggregateSnapshot? = nil
@@ -138,6 +141,7 @@ final class DataRepository {
                     speed: spd,
                     timestamp: ts,
                     isPaused: paused,
+                    pauseOrigin: paused ? PauseOriginWire.normalize(pauseOrigin) : nil,
                     displayLatitude: displayLat,
                     displayLongitude: displayLng
                 )
@@ -159,6 +163,10 @@ final class DataRepository {
                 }
             }
         }
+    }
+
+    func flushPendingPointWrites() async {
+        await pointWriteChain?.value
     }
 
     /// Detects out-of-space failures (Cocoa `NSFileWriteOutOfSpaceError` or
