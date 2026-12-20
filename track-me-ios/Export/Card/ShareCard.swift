@@ -33,7 +33,10 @@ nonisolated struct ShareCardChoices: Equatable {
     var place: PlaceReference = .off
     var showDate = true
     var showBadge = true
-    /// Which award, when an activity earned several. Nil means the leading one.
+    /// The rider's own words about the conditions. Separate from every other choice.
+    var showCondition = true
+    /// Which award, when an activity earned several. Nil means the leading one. A chosen award that
+    /// the activity no longer holds shows no badge, never a different one the rider did not pick.
     var badgeKey: String?
     /// In the rider's order.
     var fields: [ShareCardField] = [.distance, .movingTime, .effort]
@@ -72,6 +75,8 @@ nonisolated struct ShareCardFacts {
     var dateLine: String
     /// Only awards the stored activity still supports, leading one first.
     var badges: [ShareCardBadge]
+    /// What the rider wrote about the conditions, such as "Rainy". Never inferred, nil when they didn't.
+    var riderCondition: String?
     var elevation: TemplateAnalytics.ElevationProfile?
     var splits: [TemplateAnalytics.SplitBar]
     /// `ReplayDeepLink.forRide(ride)`. Identifies the activity, so it travels only with the route.
@@ -93,6 +98,8 @@ nonisolated struct ShareCardContent: Equatable {
     let placeLine: String?
     let dateLine: String?
     let badge: ShareCardBadge?
+    /// To be labelled as the rider's observation, not as a measurement.
+    let conditionLine: String?
     let elevation: TemplateAnalytics.ElevationProfile?
     let splits: [TemplateAnalytics.SplitBar]
     let link: String
@@ -111,8 +118,10 @@ nonisolated struct ShareCardContent: Equatable {
         placeLine = PlaceLabelPolicy.line(choices.place, start: facts.placeStart, finish: facts.placeFinish)
         dateLine = choices.showDate ? facts.dateLine : nil
         badge = choices.showBadge
-            ? facts.badges.first { $0.key == choices.badgeKey } ?? facts.badges.first
+            ? facts.badges.first { choices.badgeKey == nil || $0.key == choices.badgeKey }
             : nil
+        let condition = facts.riderCondition?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        conditionLine = choices.showCondition && !condition.isEmpty ? condition : nil
         elevation = facts.elevation
         splits = facts.splits
         link = ShareCardLink.make(rideLink: route == nil ? nil : facts.rideLink)
