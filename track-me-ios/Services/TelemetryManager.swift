@@ -295,18 +295,54 @@ class TelemetryManager {
         PostHogSDK.shared.capture("ride_started")
     }
 
-    static func rideCompletedProperties(durationSeconds: Int64, distanceKm: Double) -> [String: Any] {
+    /// TASK-418: normalizes coarse persona & source kind with zero coordinates, place names, or route data.
+    nonisolated static func normalizeRidePersona(_ raw: String?) -> String {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "WALK": return "walk"
+        case "RUN": return "run"
+        case "CYCLING": return "cycling"
+        case "BIKE_DRIVE": return "bike_drive"
+        case "CAR_DRIVE": return "car_drive"
+        default: return "auto"
+        }
+    }
+
+    nonisolated static func normalizeRideSourceKind(_ raw: String?) -> String {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "IMPORTED": return "imported"
+        default: return "recorded"
+        }
+    }
+
+    static func rideCompletedProperties(
+        durationSeconds: Int64,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded"
+    ) -> [String: Any] {
         [
             "duration_seconds": durationSeconds,
-            "distance_km": distanceKm
+            "distance_km": distanceKm,
+            "persona": normalizeRidePersona(persona),
+            "source_kind": normalizeRideSourceKind(sourceKind)
         ]
     }
 
-    func trackRideCompleted(durationSeconds: Int64, distanceKm: Double) {
+    func trackRideCompleted(
+        durationSeconds: Int64,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded"
+    ) {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture(
             "ride_completed",
-            properties: Self.rideCompletedProperties(durationSeconds: durationSeconds, distanceKm: distanceKm)
+            properties: Self.rideCompletedProperties(
+                durationSeconds: durationSeconds,
+                distanceKm: distanceKm,
+                persona: persona,
+                sourceKind: sourceKind
+            )
         )
     }
 

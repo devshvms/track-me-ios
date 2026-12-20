@@ -26,6 +26,7 @@ struct DownloadedRide: Equatable {
     var isBroadcasted: Bool = false
     var liveShareMode: String? = nil
     var liveShareIntervalsJson: String? = nil
+    var earnedAchievementsJson: String? = nil
 
     var persistedAggregate: RideAggregateSnapshot? {
         guard let distanceMeters,
@@ -62,6 +63,7 @@ struct DownloadedPoint: Equatable {
     let latitude, longitude, altitude, accuracy, speed: Double
     let timestamp: Date
     let isPaused: Bool
+    var pauseOrigin: String? = nil
     var cumulativeDistanceMeters: Double? = nil
     var displayLatitude: Double? = nil
     var displayLongitude: Double? = nil
@@ -144,7 +146,8 @@ extension FirestoreSyncManager {
             revealMilestoneCount: decodeInt64(data["revealMilestoneCount"]).map(Int.init),
             isBroadcasted: (data["isBroadcasted"] as? Bool) ?? ((data["liveShareMode"] as? String) != nil),
             liveShareMode: data["liveShareMode"] as? String,
-            liveShareIntervalsJson: data["liveShareIntervalsJson"] as? String
+            liveShareIntervalsJson: data["liveShareIntervalsJson"] as? String,
+            earnedAchievementsJson: data["earnedAchievementsJson"] as? String
         )
     }
 }

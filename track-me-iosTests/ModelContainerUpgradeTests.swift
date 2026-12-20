@@ -128,6 +128,17 @@ final class ModelContainerUpgradeTests: XCTestCase {
         let migratedRide = rides.first(where: { $0.id == survivingRideId })
         XCTAssertEqual(migratedRide?.distanceMeters, 12_345)
         XCTAssertNil(migratedRide?.liveShareMode)
+        XCTAssertNil(migratedRide?.earnedAchievementsJson)
+        let migratedPoints = try upgraded.mainContext.fetch(FetchDescriptor<GPSPoint>())
+        XCTAssertNil(migratedPoints.first?.pauseOrigin)
+
+        let group = RideGroup(groupId: "grp-1", persona: "RUN")
+        let leg1 = RideGroupLeg(sourceRideId: survivingRideId.uuidString, groupId: "grp-1", legOrder: 0)
+        upgraded.mainContext.insert(group)
+        upgraded.mainContext.insert(leg1)
+        try upgraded.mainContext.save()
+        XCTAssertEqual(try upgraded.mainContext.fetch(FetchDescriptor<RideGroup>()).count, 1)
+        XCTAssertEqual(try upgraded.mainContext.fetch(FetchDescriptor<RideGroupLeg>()).count, 1)
         XCTAssertNil(migratedRide?.liveShareIntervalsJson)
         XCTAssertEqual(try upgraded.mainContext.fetch(FetchDescriptor<GPSPoint>()).count, 2)
 
@@ -168,7 +179,7 @@ final class ModelContainerUpgradeTests: XCTestCase {
         let names = Set(ModelContainerFactory.schema.entities.map(\.name))
         XCTAssertFalse(names.contains("EmergencyContact"))
         XCTAssertFalse(names.contains("EmergencySettings"))
-        XCTAssertEqual(names, ["Ride", "GPSPoint", "HomeDashboardIndex"])
+        XCTAssertEqual(names, ["Ride", "GPSPoint", "HomeDashboardIndex", "RideGroup", "RideGroupLeg"])
     }
 
     // MARK: - The fallback, for when the migration does not go to plan
@@ -177,7 +188,7 @@ final class ModelContainerUpgradeTests: XCTestCase {
         // `make()` degrades to this instead of trapping. If this could fail there would be no
         // fallback to degrade *to*, and the ladder would be one rung of nothing.
         let container = ModelContainerFactory.makeInMemory()
-        XCTAssertEqual(container.schema.entities.count, 3)
+        XCTAssertEqual(container.schema.entities.count, 5)
     }
 
     func testAStoreFailureIsRememberedForCrashlyticsAndReportedOnlyOnce() {

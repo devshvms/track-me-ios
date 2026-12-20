@@ -2,6 +2,24 @@ import Foundation
 import SwiftData
 import CoreLocation
 
+/// TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §1 — strict 3-way pause origin wire contract.
+/// Only `"AUTO"` and `"MANUAL"` are persisted/synced; legacy or unrecognized values stay `nil` (`UNKNOWN`).
+nonisolated enum PauseOriginWire {
+    static let auto = "AUTO"
+    static let manual = "MANUAL"
+
+    static func normalize(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        switch trimmed {
+        case auto: return auto
+        case manual: return manual
+        default: return nil
+        }
+    }
+}
+
 @Model
 final class GPSPoint {
     @Attribute(.unique) var id: UUID
@@ -30,6 +48,8 @@ final class GPSPoint {
     var speed: Double
     var timestamp: Date
     var isPaused: Bool
+    /// TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §1 — `"AUTO"`, `"MANUAL"`, or `nil` (legacy unknown).
+    var pauseOrigin: String? = nil
     var cumulativeDistanceMeters: Double? = nil
     
     var ride: Ride?
@@ -43,6 +63,7 @@ final class GPSPoint {
         speed: Double,
         timestamp: Date,
         isPaused: Bool = false,
+        pauseOrigin: String? = nil,
         displayLatitude: Double? = nil,
         displayLongitude: Double? = nil,
         ride: Ride? = nil
@@ -57,6 +78,7 @@ final class GPSPoint {
         self.speed = speed
         self.timestamp = timestamp
         self.isPaused = isPaused
+        self.pauseOrigin = PauseOriginWire.normalize(pauseOrigin)
         self.ride = ride
     }
 }

@@ -82,7 +82,27 @@ final class TelemetryConsentStateTests: XCTestCase {
         let props = TelemetryManager.rideCompletedProperties(durationSeconds: 1845, distanceKm: 12.34)
         XCTAssertEqual(props["duration_seconds"] as? Int64, 1845)
         XCTAssertEqual(props["distance_km"] as? Double, 12.34)
+        XCTAssertEqual(props["persona"] as? String, "auto")
+        XCTAssertEqual(props["source_kind"] as? String, "recorded")
         XCTAssertNil(props["ride_id"], "ride_id must remain omitted per Scope 1.7.3 §0.8")
+
+        let walkImported = TelemetryManager.rideCompletedProperties(
+            durationSeconds: 900,
+            distanceKm: 1.5,
+            persona: "WALK",
+            sourceKind: "IMPORTED"
+        )
+        XCTAssertEqual(walkImported["persona"] as? String, "walk")
+        XCTAssertEqual(walkImported["source_kind"] as? String, "imported")
+
+        let fallback = TelemetryManager.rideCompletedProperties(
+            durationSeconds: 100,
+            distanceKm: 0.4,
+            persona: "INVALID",
+            sourceKind: "OTHER"
+        )
+        XCTAssertEqual(fallback["persona"] as? String, "auto")
+        XCTAssertEqual(fallback["source_kind"] as? String, "recorded")
     }
 
     func testCrashlyticsErrorLoggerFiltersExpectedFirestoreAndCancellationErrors() {

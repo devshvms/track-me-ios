@@ -1636,7 +1636,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         )
         TelemetryManager.shared.trackRideCompleted(
             durationSeconds: Int64(durationInMillis / 1000),
-            distanceKm: totalDistance / 1000.0
+            distanceKm: totalDistance / 1000.0,
+            persona: selectedPersona.rawValue,
+            sourceKind: RideSource.recorded
         )
 
         let isJunk = totalDistance < 10.0 && durationInMillis < 2 * 60 * 1000

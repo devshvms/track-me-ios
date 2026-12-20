@@ -90,6 +90,7 @@ nonisolated func parseFirestorePoints(_ value: Any?) -> [DownloadedPoint] {
             speed: decodeFirestoreDouble(p["speed"]) ?? 0,
             timestamp: ts,
             isPaused: (p["isPaused"] as? Bool) ?? false,
+            pauseOrigin: PauseOriginWire.normalize(p["pauseOrigin"] as? String),
             cumulativeDistanceMeters: decodeFirestoreDouble(p["cumulativeDistanceMeters"]),
             displayLatitude: decodeFirestoreDouble(p["displayLat"]),
             displayLongitude: decodeFirestoreDouble(p["displayLng"])
@@ -174,6 +175,7 @@ class FirestoreSyncManager {
             "isBroadcasted": ride.isBroadcasted,
             "liveShareMode": ride.liveShareMode ?? NSNull(),
             "liveShareIntervalsJson": ride.liveShareIntervalsJson ?? NSNull(),
+            "earnedAchievementsJson": ride.earnedAchievementsJson ?? NSNull(),
             RideChunkingContract.chunkCountField: chunkCount,
             "contentHash": Self.contentHash(points)
         ]
@@ -265,6 +267,9 @@ class FirestoreSyncManager {
             "timestamp": point.timestamp,
             "isPaused": point.isPaused
         ]
+        if let origin = PauseOriginWire.normalize(point.pauseOrigin) {
+            payload["pauseOrigin"] = origin
+        }
         if let distance = point.cumulativeDistanceMeters {
             payload["cumulativeDistanceMeters"] = distance
         }

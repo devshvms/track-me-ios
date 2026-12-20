@@ -76,12 +76,14 @@ final class DataRepository {
             ride.isBroadcasted = d.isBroadcasted || (d.liveShareMode != nil)
             ride.liveShareMode = d.liveShareMode
             ride.liveShareIntervalsJson = d.liveShareIntervalsJson
+            ride.earnedAchievementsJson = d.earnedAchievementsJson
             ctx.insert(ride)
             var importedPoints: [GPSPoint] = []
             for p in d.points {
                 let point = GPSPoint(latitude: p.latitude, longitude: p.longitude,
                                      altitude: p.altitude, accuracy: p.accuracy,
                                      speed: p.speed, timestamp: p.timestamp, isPaused: p.isPaused,
+                                     pauseOrigin: p.pauseOrigin,
                                      displayLatitude: p.displayLatitude,
                                      displayLongitude: p.displayLongitude)
                 point.cumulativeDistanceMeters = p.cumulativeDistanceMeters
