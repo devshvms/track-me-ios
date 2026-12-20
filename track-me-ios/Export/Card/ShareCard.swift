@@ -59,8 +59,8 @@ nonisolated struct ShareCardRoute: Equatable {
     var joins: [[TemplateCoordinate]]
     var runIntensities: [[Float]]?
     var fastestSegment: [TemplateCoordinate]?
-    /// Whether both ends were really cut back. `RoutePrivacyTrim.trim` returns a route of 400 m or
-    /// less **unchanged**, which would print the rider's exact start and finish.
+    /// Whether both ends were really cut back. When trim is on, `RoutePrivacyTrim.trim` returns
+    /// empty points for a route of 400 m or less (and sets `hiddenTooShortToTrim`).
     var endsTrimmed: Bool
 }
 

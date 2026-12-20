@@ -46,8 +46,14 @@ struct ExportPreviewView: View {
         self.snapshotImage = snapshotImage
         self.demoMode = demoMode
         self.onDemoSave = onDemoSave
-        _renderedImage = State(initialValue: snapshotImage)
+        _renderedImage = State(
+            initialValue: (!demoMode && Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: true))
+                ? nil
+                : snapshotImage
+        )
     }
+
+    @State private var snapshotGeneration = 0
 
     /// Pure seam shared by image and video export so the toggle cannot drift
     /// between the two presentation paths.
@@ -60,6 +66,22 @@ struct ExportPreviewView: View {
 
     static func renderPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint] {
         renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters).points
+    }
+
+    /// Pure decision for Custom snapshot rendering: returns `nil` when trim hides the route so
+    /// the caller clears any previously rendered (or untrimmed initial) image without calling MapKit.
+    static func snapshotPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint]? {
+        let outcome = renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters)
+        return outcome.hiddenTooShortToTrim ? nil : outcome.points
+    }
+
+    static func shouldClearSnapshot(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> Bool {
+        privacyTrim && renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters).hiddenTooShortToTrim
+    }
+
+    static func canExportVideo(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> Bool {
+        let outcome = renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters)
+        return !outcome.hiddenTooShortToTrim && outcome.points.count >= 2
     }
     
     var body: some View {
@@ -121,9 +143,15 @@ struct ExportPreviewView: View {
             ratioDebounce = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
         }
-        .onChange(of: privacyTrim) { _, _ in
+        .onChange(of: privacyTrim) { _, newValue in
             guard !demoMode else { return }
             ratioDebounce?.cancel()
+            if Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: newValue) {
+                snapshotGeneration += 1
+                renderedImage = nil
+                isRendering = false
+                return
+            }
             let work = DispatchWorkItem { regenerateSnapshot(for: selectedRatio) }
             ratioDebounce = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
@@ -210,7 +238,11 @@ struct ExportPreviewView: View {
                 .disabled(!hasEnoughPointsForVideo)
                 .padding(.horizontal)
                 if !hasEnoughPointsForVideo {
-                    Text(LocalizationHelper.localized("Not enough GPS points to export video"))
+                    Text(LocalizationHelper.localized(
+                        isRouteHiddenForTrim
+                            ? "Route hidden: too short to trim"
+                            : "Not enough GPS points to export video"
+                    ))
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .padding(.horizontal)
@@ -312,10 +344,17 @@ struct ExportPreviewView: View {
     }
 
     private func regenerateSnapshot(for ratio: ExportRatio) {
+        snapshotGeneration += 1
+        let generation = snapshotGeneration
+        guard let renderPoints = Self.snapshotPoints(ride.points ?? [], privacyTrim: privacyTrim) else {
+            renderedImage = nil
+            isRendering = false
+            return
+        }
         isRendering = true
-        let renderPoints = Self.renderPoints(ride.points ?? [], privacyTrim: privacyTrim)
         ImageExporter.generateSnapshot(points: renderPoints, size: ratio.snapshotSize) { image in
             Task { @MainActor in
+                guard generation == snapshotGeneration else { return }
                 if let image { renderedImage = image }
                 isRendering = false
             }
@@ -366,8 +405,12 @@ struct ExportPreviewView: View {
         onDemoSave?()
     }
 
+    private var isRouteHiddenForTrim: Bool {
+        Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: privacyTrim)
+    }
+
     private var hasEnoughPointsForVideo: Bool {
-        (ride.points ?? []).count >= 2
+        Self.canExportVideo(ride.points ?? [], privacyTrim: privacyTrim)
     }
 
     @MainActor
@@ -377,7 +420,7 @@ struct ExportPreviewView: View {
             return
         }
         let untrimmed = (ride.points ?? []).sorted { $0.timestamp < $1.timestamp }
-        guard untrimmed.count >= 2 else { return }
+        guard Self.canExportVideo(untrimmed, privacyTrim: privacyTrim) else { return }
         let width = 1080
         let height = max(1, Int((CGFloat(width) / selectedRatio.aspect).rounded()))
         let aggregate = ride.aggregateSnapshot
