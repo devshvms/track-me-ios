@@ -106,10 +106,23 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
     private func syncDwellDetectorPreferences() {
         let defaults = UserDefaults.standard
-        dwellDetector.isAutoTripChainingEnabled = defaults.bool(forKey: "autoTripChainingEnabled")
+        let legacyEnabled = defaults.bool(forKey: "autoTripChainingEnabled")
+        dwellDetector.isAutoTripChainingEnabled = legacyEnabled
+        if defaults.object(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey) != nil {
+            dwellDetector.autoCompleteEnabledOverride = defaults.bool(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey)
+        } else {
+            dwellDetector.autoCompleteEnabledOverride = nil
+        }
+        if defaults.object(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey) != nil {
+            dwellDetector.standbyAutoStartEnabledOverride = defaults.bool(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey)
+        } else {
+            dwellDetector.standbyAutoStartEnabledOverride = nil
+        }
         let dwellMins = defaults.integer(forKey: "autoEndDwellMinutes")
-        dwellDetector.autoEndDwellMinutes = dwellMins > 0 ? dwellMins : 10
+        dwellDetector.autoEndDwellMinutes = dwellMins > 0 ? dwellMins : HandsFreePreferencesMigration.defaultUnsetDwellMinutes
         dwellDetector.isAutoEndCropDwellEnabled = defaults.object(forKey: "autoEndCropDwellEnabled") as? Bool ?? true
+        dwellDetector.isWalkDepartureEnabled = FeatureFlagsManager.shared.isEnabled(.rxWalkDeparture)
+        dwellDetector.isFootPersona = selectedPersona == .run || selectedPersona == .walk
     }
 
     static let gpsLossTimeout: TimeInterval = 10.0
