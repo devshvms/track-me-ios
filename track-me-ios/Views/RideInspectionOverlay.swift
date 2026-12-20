@@ -538,9 +538,18 @@ struct ExpandedRideMapSheet: View {
     @Binding var mapStyle: TrackMeMapStyle
     let scrubIndex: Int?
     let onResetCamera: () -> MKCoordinateRegion
+    let showRunWalkOverlay: Bool
+    let ridePersona: RidePersona
+    let displayRuns: [[CLLocationCoordinate2D]]
+    let overviewClusters: [RouteMarkerCluster]
+    let zoomedClusters: [RouteMarkerCluster]
+    let rideStartDate: Date
+    let unit: UnitSystem
+    let onSelectScrubIndex: ((Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     @State private var position: MapCameraPosition
+    @State private var activePassCluster: RouteMarkerCluster? = nil
 
     init(
         recordedRuns: [[GPSPoint]],
@@ -550,7 +559,15 @@ struct ExpandedRideMapSheet: View {
         cameraRegion: Binding<MKCoordinateRegion>,
         mapStyle: Binding<TrackMeMapStyle>,
         scrubIndex: Int?,
-        onResetCamera: @escaping () -> MKCoordinateRegion
+        onResetCamera: @escaping () -> MKCoordinateRegion,
+        showRunWalkOverlay: Bool = false,
+        ridePersona: RidePersona = .auto,
+        displayRuns: [[CLLocationCoordinate2D]] = [],
+        overviewClusters: [RouteMarkerCluster] = [],
+        zoomedClusters: [RouteMarkerCluster] = [],
+        rideStartDate: Date = Date(),
+        unit: UnitSystem = .metric,
+        onSelectScrubIndex: ((Int) -> Void)? = nil
     ) {
         self.recordedRuns = recordedRuns
         self.gapJoins = gapJoins
@@ -560,16 +577,52 @@ struct ExpandedRideMapSheet: View {
         self._mapStyle = mapStyle
         self.scrubIndex = scrubIndex
         self.onResetCamera = onResetCamera
+        self.showRunWalkOverlay = showRunWalkOverlay
+        self.ridePersona = ridePersona
+        self.displayRuns = displayRuns
+        self.overviewClusters = overviewClusters
+        self.zoomedClusters = zoomedClusters
+        self.rideStartDate = rideStartDate
+        self.unit = unit
+        self.onSelectScrubIndex = onSelectScrubIndex
         self._position = State(initialValue: .region(cameraRegion.wrappedValue))
     }
 
     var body: some View {
+        let isOverviewScale = max(cameraRegion.span.latitudeDelta, cameraRegion.span.longitudeDelta) > 0.012
+        let runStrokeWidth = showRunWalkOverlay
+            ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
+            : 5.0
+        let activeClusters = showRunWalkOverlay ? (isOverviewScale ? overviewClusters : zoomedClusters) : []
+        let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !displayRuns.isEmpty
+            ? displayRuns
+            : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
+
         ZStack(alignment: .topLeading) {
             Map(position: $position, bounds: bounds) {
-                ForEach(Array(recordedRuns.enumerated()), id: \.offset) { _, run in
-                    if run.count >= 2 {
-                        MapPolyline(coordinates: run.map(\.coordinate))
-                            .stroke(BrandColor.primary, lineWidth: 5)
+                ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, line in
+                    if line.count >= 2 {
+                        MapPolyline(coordinates: line)
+                            .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
+                    }
+                }
+                ForEach(activeClusters) { cluster in
+                    let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
+                    Annotation(cluster.label, coordinate: cluster.coordinate) {
+                        Button {
+                            if cluster.isMultiPass {
+                                activePassCluster = cluster
+                            } else if let first = cluster.markers.first {
+                                onSelectScrubIndex?(min(max(first.rawIndex, 0), max(0, coordinates.count - 1)))
+                            }
+                        } label: {
+                            RouteDistanceShieldView(
+                                label: cluster.label,
+                                highlighted: selectedMarker != nil,
+                                bearingDegrees: selectedMarker?.bearingDegrees
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
@@ -643,28 +696,54 @@ struct ExpandedRideMapSheet: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .sheet(item: $activePassCluster) { cluster in
+            RoutePassPickerSheet(
+                cluster: cluster,
+                rideStartDate: rideStartDate,
+                unit: unit,
+                onSelectRawIndex: { selectedIdx in
+                    onSelectScrubIndex?(min(max(selectedIdx, 0), max(0, coordinates.count - 1)))
+                }
+            )
+        }
     }
+}
+
+private func cardinalDirection(_ bearingDegrees: Double) -> String {
+    let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+    let normalized = (bearingDegrees.truncatingRemainder(dividingBy: 360.0) + 360.0).truncatingRemainder(dividingBy: 360.0)
+    let idx = Int((normalized + 22.5) / 45.0) % dirs.count
+    return dirs[idx]
 }
 
 /// TASK-420 (R2): upright white numeral on contrasting route shield for completed km/mi.
 struct RouteDistanceShieldView: View {
     let label: String
     let highlighted: Bool
+    var bearingDegrees: Double? = nil
 
     var body: some View {
-        Text(label)
-            .font(.caption2.bold())
-            .foregroundColor(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                highlighted
-                    ? Color(red: 8.0 / 255.0, green: 145.0 / 255.0, blue: 178.0 / 255.0)
-                    : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0),
-                in: Capsule()
-            )
-            .overlay(Capsule().stroke(Color.white, lineWidth: 1.5))
-            .shadow(radius: 2)
+        HStack(spacing: 3) {
+            Text(label)
+                .font(.caption2.bold())
+                .foregroundColor(.white)
+            if let bearingDegrees {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white)
+                    .rotationEffect(.degrees(bearingDegrees))
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            highlighted
+                ? Color(red: 8.0 / 255.0, green: 145.0 / 255.0, blue: 178.0 / 255.0)
+                : Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0),
+            in: Capsule()
+        )
+        .overlay(Capsule().stroke(Color.white, lineWidth: 1.5))
+        .shadow(radius: 2)
     }
 }
 
@@ -686,7 +765,7 @@ struct RoutePassPickerSheet: View {
                     dismiss()
                 } label: {
                     HStack {
-                        Text("\(marker.unitNumber) \(unit == .imperial ? "mi" : "km")")
+                        Text("\(marker.unitNumber) \(unit == .imperial ? "mi" : "km") · \(cardinalDirection(marker.bearingDegrees))")
                             .font(.headline)
                             .foregroundColor(.primary)
                         Spacer()

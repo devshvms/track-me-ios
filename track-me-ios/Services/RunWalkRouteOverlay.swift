@@ -138,11 +138,12 @@ nonisolated enum RunWalkRouteOverlay {
     /// R2: computes one marker per completed km (or mile) using canonical distance.
     static func buildDistanceMarkers(
         samples: [RouteOverlaySample],
-        imperial: Bool = false
+        imperial: Bool = false,
+        authoritativeTotalDistanceMeters: Double? = nil
     ) -> [RouteDistanceMarker] {
         guard samples.count >= 2 else { return [] }
         let unitMeters = imperial ? metersPerMile : metersPerKm
-        let cumDist = canonicalCumulativeDistances(samples)
+        let cumDist = canonicalCumulativeDistances(samples, authoritativeTotalDistanceMeters: authoritativeTotalDistanceMeters)
         guard let total = cumDist.last else { return [] }
         let maxCompleted = Int(floor(total / unitMeters))
         guard maxCompleted > 0 else { return [] }
@@ -237,7 +238,10 @@ nonisolated enum RunWalkRouteOverlay {
         }
     }
 
-    static func canonicalCumulativeDistances(_ samples: [RouteOverlaySample]) -> [Double] {
+    static func canonicalCumulativeDistances(
+        _ samples: [RouteOverlaySample],
+        authoritativeTotalDistanceMeters: Double? = nil
+    ) -> [Double] {
         var result = [Double](repeating: 0.0, count: samples.count)
         let checkpointCount = samples.filter { $0.cumulativeDistanceMeters != nil }.count
         if checkpointCount >= max(2, samples.count / 2) {
@@ -258,6 +262,12 @@ nonisolated enum RunWalkRouteOverlay {
                 running += haversineMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
             }
             result[i] = running
+        }
+        if let official = authoritativeTotalDistanceMeters, official.isFinite, official >= 0.0, running > 0.0 {
+            let scale = official / running
+            for i in result.indices {
+                result[i] = min(result[i] * scale, official)
+            }
         }
         return result
     }

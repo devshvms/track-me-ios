@@ -80,4 +80,23 @@ final class RunWalkRouteOverlayTests: XCTestCase {
         let matched = RunWalkRouteOverlay.resolveDisplayPath(recordedCoordinates: raw, persona: .run, isPathMatchingEnabled: true)
         XCTAssertEqual(matched, raw)
     }
+
+    func testLegacyRideWithoutCheckpointsScalesToOfficialDistance() {
+        let legacyWalk = straightWalk(lengthMeters: 5_090, stepMeters: 10.0).map {
+            RouteOverlaySample(
+                rawIndex: $0.rawIndex,
+                latitude: $0.latitude,
+                longitude: $0.longitude,
+                timestampMillis: $0.timestampMillis,
+                isPaused: $0.isPaused,
+                cumulativeDistanceMeters: nil
+            )
+        }
+        let markers = RunWalkRouteOverlay.buildDistanceMarkers(
+            samples: legacyWalk,
+            imperial: false,
+            authoritativeTotalDistanceMeters: 4_800.0
+        )
+        XCTAssertEqual(markers.map(\.unitNumber), [1, 2, 3, 4])
+    }
 }

@@ -36,6 +36,9 @@ struct RideDetailView: View {
     @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
     @State private var cachedCumDistances: [Double] = []
+    @State private var cachedDisplayRuns: [[CLLocationCoordinate2D]] = []
+    @State private var cachedOverviewClusters: [RouteMarkerCluster] = []
+    @State private var cachedZoomedClusters: [RouteMarkerCluster] = []
     @State private var chartBuildTask: Task<Void, Never>? = nil
     @State private var chartViewport: RideChartViewport = .full
     @State private var showAutoPauses = true
@@ -394,6 +397,9 @@ struct RideDetailView: View {
         .onChange(of: showFullRecording) { _, _ in
             rebuildChartReadModel()
         }
+        .onChange(of: unitSettings.unit) { _, _ in
+            rebuildRunWalkCache(pts: sortedPoints)
+        }
         .trackScreen("ride_detail")
         .alert(isPresented: $showDeleteConfirm) {
             Alert(
@@ -522,30 +528,20 @@ struct RideDetailView: View {
                     ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
                     : 5.0
                 let distanceClusters: [RouteMarkerCluster] = showRunWalkOverlay
-                    ? RunWalkRouteOverlay.clusterMarkers(
-                        RunWalkRouteOverlay.buildDistanceMarkers(
-                            samples: RunWalkRouteOverlay.snapshotSamples(from: sortedPoints),
-                            imperial: unitSettings.unit == .imperial
-                        ),
-                        overviewScale: isOverviewScale
-                    )
+                    ? (isOverviewScale ? cachedOverviewClusters : cachedZoomedClusters)
                     : []
+                let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !cachedDisplayRuns.isEmpty
+                    ? cachedDisplayRuns
+                    : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
 
-                ForEach(Array(recordedRuns.enumerated()), id: \.offset) { _, run in
-                    if run.count >= 2 {
-                        let rawCoords = run.map(\.coordinate)
-                        let displayCoords = showRunWalkOverlay
-                            ? RunWalkRouteOverlay.resolveDisplayPath(
-                                recordedCoordinates: RunWalkRouteOverlay.dejitterDisplayCoordinates(rawCoords),
-                                persona: ridePersona,
-                                isPathMatchingEnabled: pathMatchingEnabled
-                            )
-                            : rawCoords
+                ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, displayCoords in
+                    if displayCoords.count >= 2 {
                         MapPolyline(coordinates: displayCoords)
                             .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
                     }
                 }
                 ForEach(distanceClusters) { cluster in
+                    let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
                     Annotation(cluster.label, coordinate: cluster.coordinate) {
                         Button {
                             if cluster.isMultiPass {
@@ -556,7 +552,8 @@ struct RideDetailView: View {
                         } label: {
                             RouteDistanceShieldView(
                                 label: cluster.label,
-                                highlighted: scrubIndex.map { idx in cluster.markers.contains { $0.rawIndex == idx } } ?? false
+                                highlighted: selectedMarker != nil,
+                                bearingDegrees: selectedMarker?.bearingDegrees
                             )
                         }
                         .buttonStyle(.plain)
@@ -646,7 +643,15 @@ struct RideDetailView: View {
                     ),
                     mapStyle: $mapStyle,
                     scrubIndex: scrubIndex,
-                    onResetCamera: { defaultRegion }
+                    onResetCamera: { defaultRegion },
+                    showRunWalkOverlay: routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona),
+                    ridePersona: ridePersona,
+                    displayRuns: cachedDisplayRuns,
+                    overviewClusters: cachedOverviewClusters,
+                    zoomedClusters: cachedZoomedClusters,
+                    rideStartDate: ride.startTime,
+                    unit: unitSettings.unit,
+                    onSelectScrubIndex: { scrubIndex = $0 }
                 )
             }
             .sheet(item: $activePassCluster) { cluster in
@@ -908,6 +913,7 @@ struct RideDetailView: View {
         chartBuildTask = nil
         let pts = sortedPoints
         cachedCumDistances = cumulativeDistancesFor(pts)
+        rebuildRunWalkCache(pts: pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty
             return
@@ -925,6 +931,33 @@ struct RideDetailView: View {
                 }
             }
         }
+    }
+
+    private func rebuildRunWalkCache(pts: [GPSPoint]) {
+        guard routeMarkersEnabled, RunWalkRouteOverlay.isEligible(ridePersona), !pts.isEmpty else {
+            cachedDisplayRuns = []
+            cachedOverviewClusters = []
+            cachedZoomedClusters = []
+            return
+        }
+        let runs = RideGaps.recordedRuns(pts, persona: ridePersona)
+        cachedDisplayRuns = runs.compactMap { run in
+            guard run.count >= 2 else { return nil }
+            let rawCoords = run.map(\.coordinate)
+            return RunWalkRouteOverlay.resolveDisplayPath(
+                recordedCoordinates: RunWalkRouteOverlay.dejitterDisplayCoordinates(rawCoords),
+                persona: ridePersona,
+                isPathMatchingEnabled: pathMatchingEnabled
+            )
+        }
+        let samples = RunWalkRouteOverlay.snapshotSamples(from: pts)
+        let markers = RunWalkRouteOverlay.buildDistanceMarkers(
+            samples: samples,
+            imperial: unitSettings.unit == .imperial,
+            authoritativeTotalDistanceMeters: ride.aggregateSnapshot.distanceMeters
+        )
+        cachedOverviewClusters = RunWalkRouteOverlay.clusterMarkers(markers, overviewScale: true)
+        cachedZoomedClusters = RunWalkRouteOverlay.clusterMarkers(markers, overviewScale: false)
     }
 
     private func cumulativeDistancesFor(_ pts: [GPSPoint]) -> [Double] {
