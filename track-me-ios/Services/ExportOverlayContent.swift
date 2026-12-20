@@ -49,7 +49,7 @@ enum ExportOverlayContent {
 /// arrival as `utm_source: shared_artifact`, which is the other half of `export_shared` — sends at
 /// one end, arrivals at the other.
 enum ReplayDeepLink {
-    static let prefix = "https://trackme.shvms.in/r/"
+    nonisolated static let prefix = "https://trackme.shvms.in/r/"
 
     /// Mirrors Android's `firestoreId.takeLast(12) ?: id`: the cloud id when the ride has synced,
     /// the local one otherwise. Neither is a secret and neither identifies a person; the id exists
@@ -63,7 +63,7 @@ enum ReplayDeepLink {
     }
 
     /// Only TrackMe-owned route URLs may be burned into a TrackMe-branded artifact.
-    static func isTrackMeLink(_ value: String?) -> Bool {
+    nonisolated static func isTrackMeLink(_ value: String?) -> Bool {
         guard let value, value.hasPrefix(prefix) else { return false }
         let identifier = value.dropFirst(prefix.count)
         return !identifier.isEmpty && !identifier.contains(where: { $0.isWhitespace })

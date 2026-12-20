@@ -1,0 +1,141 @@
+import Foundation
+
+/// TASK-421: the share studio's three compositions. The raw value is the telemetry value and is
+/// identical on Android.
+nonisolated enum ShareCardComposition: String, CaseIterable, Sendable {
+    case postcard
+    case receipt
+    case photoStickers = "photo_stickers"
+}
+
+nonisolated enum ShareCardSize: String, CaseIterable, Sendable {
+    case square, story
+
+    var canvas: TemplateCanvas {
+        switch self {
+        case .square: return .square
+        case .story: return .story
+        }
+    }
+}
+
+/// Every figure a card can carry. `effort` is pace for Run and Walk and speed for everything else.
+nonisolated enum ShareCardField: CaseIterable, Sendable {
+    case distance, movingTime, effort, elapsedTime, elevationGain, fastestSplit
+}
+
+/// What the rider picked. One value for all three compositions and both sizes, so changing the focus
+/// or the size never loses a choice. The defaults are the signed-off ones (SCOPE_1.9.6 §4).
+nonisolated struct ShareCardChoices: Equatable {
+    var composition: ShareCardComposition = .postcard
+    var size: ShareCardSize = .square
+    var showRoute = true
+    var place: PlaceReference = .off
+    var showDate = true
+    var showBadge = true
+    /// Which award, when an activity earned several. Nil means the leading one.
+    var badgeKey: String?
+    /// In the rider's order.
+    var fields: [ShareCardField] = [.distance, .movingTime, .effort]
+}
+
+nonisolated struct ShareCardFigure: Equatable {
+    var label: String
+    var value: String
+}
+
+nonisolated struct ShareCardBadge: Equatable {
+    var key: String
+    var headline: String
+    var subline: String?
+}
+
+/// Everything that could reveal where an activity went, kept in one place so it is removed as one.
+nonisolated struct ShareCardRoute: Equatable {
+    var runs: [[TemplateCoordinate]]
+    var joins: [[TemplateCoordinate]]
+    var runIntensities: [[Float]]?
+    var fastestSegment: [TemplateCoordinate]?
+    /// Whether both ends were really cut back. `RoutePrivacyTrim.trim` returns a route of 400 m or
+    /// less **unchanged**, which would print the rider's exact start and finish.
+    var endsTrimmed: Bool
+}
+
+/// What is known about the activity: finished, localised text and geometry, before any choice.
+nonisolated struct ShareCardFacts {
+    var title: String
+    /// Only figures this activity supports.
+    var figures: [ShareCardField: ShareCardFigure]
+    var route: ShareCardRoute?
+    var placeStart: String?
+    var placeFinish: String?
+    var dateLine: String
+    /// Only awards the stored activity still supports, leading one first.
+    var badges: [ShareCardBadge]
+    var elevation: TemplateAnalytics.ElevationProfile?
+    var splits: [TemplateAnalytics.SplitBar]
+    /// `ReplayDeepLink.forRide(ride)`. Identifies the activity, so it travels only with the route.
+    var rideLink: String?
+}
+
+/// Exactly what a card may show, and the only thing a renderer is given. The twin of Android's
+/// `ShareCardContent`.
+///
+/// Preview, save and share all draw from one of these, and its equality is the render cache key: a
+/// picture made while the route was on can never be reused once it is off. A basemap may only be
+/// requested for `route`; with no route there are no coordinates to request one for.
+nonisolated struct ShareCardContent: Equatable {
+    let composition: ShareCardComposition
+    let size: ShareCardSize
+    let title: String
+    let figures: [ShareCardFigure]
+    let route: ShareCardRoute?
+    let placeLine: String?
+    let dateLine: String?
+    let badge: ShareCardBadge?
+    let elevation: TemplateAnalytics.ElevationProfile?
+    let splits: [TemplateAnalytics.SplitBar]
+    let link: String
+
+    /// Applies the rider's choices to the facts. The one place disclosure is decided.
+    init(facts: ShareCardFacts, choices: ShareCardChoices) {
+        let route = facts.route.flatMap { route in
+            choices.showRoute && route.endsTrimmed && route.runs.contains { $0.count > 1 } ? route : nil
+        }
+        var seen = Set<ShareCardField>()
+        composition = choices.composition
+        size = choices.size
+        title = facts.title
+        figures = choices.fields.filter { seen.insert($0).inserted }.compactMap { facts.figures[$0] }
+        self.route = route
+        placeLine = PlaceLabelPolicy.line(choices.place, start: facts.placeStart, finish: facts.placeFinish)
+        dateLine = choices.showDate ? facts.dateLine : nil
+        badge = choices.showBadge
+            ? facts.badges.first { $0.key == choices.badgeKey } ?? facts.badges.first
+            : nil
+        elevation = facts.elevation
+        splits = facts.splits
+        link = ShareCardLink.make(rideLink: route == nil ? nil : facts.rideLink)
+    }
+
+    /// For `export_saved_to_gallery` and `export_shared`. Reports what the card shows rather than what
+    /// was switched on, and never a value: no place, title, date or figure.
+    var telemetryProperties: [String: Any] {
+        [
+            "composition": composition.rawValue,
+            "size": size.rawValue,
+            "route": route != nil,
+            "place": placeLine != nil,
+            "badge": badge != nil,
+        ]
+    }
+}
+
+/// The link printed on a card, attributed to it. Without a ride link it is the install page, which
+/// says nothing about the activity.
+nonisolated enum ShareCardLink {
+    static func make(rideLink: String?) -> String {
+        let ride = rideLink.flatMap { ReplayDeepLink.isTrackMeLink($0) ? $0 : nil }
+        return (ride ?? ReplayDeepLink.prefix) + "?utm_source=share_card"
+    }
+}
