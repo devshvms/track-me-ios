@@ -85,7 +85,34 @@ final class Task425RecordingStandbyMigrationTests: XCTestCase {
         let throttled = gate.update(source: trace + [5_000], isMapVisible: true, thermalLevel: .severe, nowSeconds: 3)
         XCTAssertEqual(gate.rebuildCount, 1)
         XCTAssertEqual(throttled, returned)
-        XCTAssertTrue(MapPresentationPolicy.budget(isMapVisible: true, thermalLevel: .severe).deferRecoverableExports)
+        XCTAssertFalse(MapPresentationPolicy.budget(isMapVisible: true, thermalLevel: .severe).allowHeavyAnimations)
+        XCTAssertTrue(MapPresentationPolicy.budget(isMapVisible: true, thermalLevel: .nominal).allowHeavyAnimations)
+        XCTAssertEqual(MapPresentationPolicy.budget(isMapVisible: true, thermalLevel: .nominal).maxPolylinePoints, .max)
+        XCTAssertEqual(gate.update(source: trace, isMapVisible: true, thermalLevel: .nominal, nowSeconds: 6, forceReturnFrame: true).count, 5_000)
+    }
+
+    func testMigratedCleanInstallCanEnableHandsFreeAndAutoEndRide() {
+        let d = freshDefaults("task425.migrate_then_enable")
+        let migrated = HandsFreePreferencesMigration.migrateIfNeeded(defaults: d)
+        XCTAssertFalse(migrated.autoCompleteEnabled)
+        XCTAssertFalse(migrated.standbyAutoStartEnabled)
+
+        // Enable via the shared single setter (syncs all 3 keys)
+        HandsFreePreferencesMigration.setHandsFreeEnabled(true, defaults: d)
+        XCTAssertTrue(d.bool(forKey: HandsFreePreferencesMigration.legacyAutoTripChainingKey))
+        XCTAssertTrue(d.bool(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey))
+        XCTAssertTrue(d.bool(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey))
+
+        let detector = DwellDetector(isAutoTripChainingEnabled: d.bool(forKey: HandsFreePreferencesMigration.legacyAutoTripChainingKey))
+        detector.autoCompleteEnabledOverride = d.bool(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey)
+        detector.standbyAutoStartEnabledOverride = d.bool(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey)
+        detector.autoEndDwellMinutes = d.integer(forKey: HandsFreePreferencesMigration.autoEndDwellMinutesKey)
+
+        let coord = CLLocationCoordinate2D(latitude: 12.9000, longitude: 77.6000)
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(detector.evaluate(coordinate: coord, speedKmh: 0, now: base, horizontalAccuracy: 5).state, .activeTracking)
+        XCTAssertEqual(detector.evaluate(coordinate: coord, speedKmh: 0, now: base.addingTimeInterval(60), horizontalAccuracy: 5).state, .dwelling)
+        XCTAssertTrue(detector.evaluate(coordinate: coord, speedKmh: 0, now: base.addingTimeInterval(31 * 60), horizontalAccuracy: 5).shouldAutoEndRide)
     }
 
     func testWalkDepartureDisabledUsesShippedGateAndEnabledActivatesForWalkers() {

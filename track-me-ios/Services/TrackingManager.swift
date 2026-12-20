@@ -322,7 +322,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         guard state == .idle, currentRideId == nil else { return false }
         guard mappedAuth == .always || mappedAuth == .whenInUse else { return false }
         guard !isLiveShareBlockingDwell else { return false }
-        UserDefaults.standard.set(true, forKey: "autoTripChainingEnabled")
+        HandsFreePreferencesMigration.setHandsFreeEnabled(true)
         syncDwellDetectorPreferences()
         guard dwellDetector.isAutoTripChainingEnabled else { return false }
         enterStandby(anchorCoordinate: locationManager.location?.coordinate, trigger: "home_opt_in")
@@ -1144,7 +1144,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     /// transitions directly into the 2-hour low-power standby loop.
     @MainActor
     func discardNearEmptyRideAndArmStandby() {
-        UserDefaults.standard.set(true, forKey: "autoTripChainingEnabled")
+        HandsFreePreferencesMigration.setHandsFreeEnabled(true)
         syncDwellDetectorPreferences()
 
         let anchorCoord = lastV2RawLocation?.coordinate

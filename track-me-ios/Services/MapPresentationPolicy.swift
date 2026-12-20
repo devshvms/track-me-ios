@@ -24,7 +24,6 @@ nonisolated struct MapRenderBudget: Equatable, Sendable {
     let minRebuildIntervalSeconds: TimeInterval
     let maxPolylinePoints: Int
     let allowHeavyAnimations: Bool
-    let deferRecoverableExports: Bool
 }
 
 nonisolated enum MapPresentationPolicy {
@@ -34,8 +33,7 @@ nonisolated enum MapPresentationPolicy {
                 shouldBuildGeometry: false,
                 minRebuildIntervalSeconds: .infinity,
                 maxPolylinePoints: 0,
-                allowHeavyAnimations: false,
-                deferRecoverableExports: thermalLevel == .severe || thermalLevel == .critical
+                allowHeavyAnimations: false
             )
         }
         switch thermalLevel {
@@ -43,33 +41,30 @@ nonisolated enum MapPresentationPolicy {
             return MapRenderBudget(
                 shouldBuildGeometry: true,
                 minRebuildIntervalSeconds: 0.0,
-                maxPolylinePoints: 2_000,
-                allowHeavyAnimations: true,
-                deferRecoverableExports: false
+                // Never drop points or cut corners at normal temperature.
+                maxPolylinePoints: .max,
+                allowHeavyAnimations: true
             )
         case .moderate:
             return MapRenderBudget(
                 shouldBuildGeometry: true,
                 minRebuildIntervalSeconds: 1.0,
                 maxPolylinePoints: 1_000,
-                allowHeavyAnimations: true,
-                deferRecoverableExports: false
+                allowHeavyAnimations: true
             )
         case .severe:
             return MapRenderBudget(
                 shouldBuildGeometry: true,
                 minRebuildIntervalSeconds: 2.5,
                 maxPolylinePoints: 400,
-                allowHeavyAnimations: false,
-                deferRecoverableExports: true
+                allowHeavyAnimations: false
             )
         case .critical:
             return MapRenderBudget(
                 shouldBuildGeometry: true,
                 minRebuildIntervalSeconds: 5.0,
                 maxPolylinePoints: 200,
-                allowHeavyAnimations: false,
-                deferRecoverableExports: true
+                allowHeavyAnimations: false
             )
         }
     }

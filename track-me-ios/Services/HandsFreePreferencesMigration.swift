@@ -77,4 +77,11 @@ nonisolated enum HandsFreePreferencesMigration {
             didMigrate: true
         )
     }
+
+    /// Single writer keeping legacy + split auto-complete/standby keys strictly in sync.
+    static func setHandsFreeEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: legacyAutoTripChainingKey)
+        defaults.set(enabled, forKey: autoCompleteEnabledKey)
+        defaults.set(enabled, forKey: standbyAutoStartEnabledKey)
+    }
 }
