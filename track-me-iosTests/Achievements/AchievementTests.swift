@@ -72,4 +72,12 @@ final class AchievementTests: XCTestCase {
         XCTAssertTrue(cleared.contains("later_type"))
         XCTAssertFalse(cleared.contains("first_5k"))
     }
+
+    func testAwardsLeadInTheOrderProductDecided() {
+        // SCOPE_1.9.6 §4: the first one an activity earned leads Ride Details and is its card default.
+        XCTAssertEqual(
+            AchievementType.allCases,
+            [.first10K, .first5K, .fastest5K, .fastest1K, .longestDistance, .longestMovingTime]
+        )
+    }
 }
