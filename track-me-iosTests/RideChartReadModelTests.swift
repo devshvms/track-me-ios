@@ -134,4 +134,36 @@ final class RideChartReadModelTests: XCTestCase {
         XCTAssertEqual(formatInspectionDuration(25 * 60_000), "25:00")
         XCTAssertEqual(formatInspectionDuration((3_600 + 309) * 1_000), "1:05:09")
     }
+
+    func testContinuousPinchZoomFromStartViewport() {
+        let start = RideChartViewport.full
+        // Simulate 30 frames of 2x pinch (0.5s @ 60Hz) — always scaling from startViewport
+        var current = start
+        for frame in 1...30 {
+            let scale = 1.0 + (Double(frame) / 30.0)
+            current = start.zoomed(toSpan: start.span / scale, anchorFraction: 0.5)
+        }
+        XCTAssertEqual(current.span, 0.5, accuracy: 0.001)
+    }
+
+    func testElapsedMillisUsesRideStartMillisRegardlessOfTrim() {
+        let rideStart: Int64 = 1_700_000_000_000
+        let trimmed = (0..<10).map { i in
+            RideChartSample(
+                rawIndex: i,
+                timestampMillis: rideStart + 120_000 + Int64(i) * 1_000,
+                speedMps: 3.0,
+                altitudeMeters: 100.0 + Double(i),
+                cumulativeDistanceMeters: Double(i) * 3.0,
+                pauseKind: .none
+            )
+        }
+        let model = RideChartReadModel.build(samples: trimmed, rideStartMillis: rideStart)
+        XCTAssertEqual(model.elapsedMillis(forRawIndex: 0), 120_000)
+        XCTAssertEqual(model.elapsedMillis(forRawIndex: 5), 125_000)
+        XCTAssertLessThan(model.minSpeedKmh, 3.0 * 3.6)
+        XCTAssertGreaterThan(model.maxSpeedKmh, 3.0 * 3.6)
+        XCTAssertLessThan(model.minAltitude, 100.0)
+        XCTAssertGreaterThan(model.maxAltitude, 109.0)
+    }
 }

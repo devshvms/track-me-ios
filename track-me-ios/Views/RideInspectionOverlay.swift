@@ -50,7 +50,7 @@ struct RideChartControlsBar: View {
             Button(action: onZoomOut) {
                 Image(systemName: "minus.magnifyingglass")
                     .font(.subheadline)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .disabled(!viewport.isZoomed)
             .accessibilityLabel(LocalizationHelper.localized("Zoom out"))
@@ -58,7 +58,7 @@ struct RideChartControlsBar: View {
             Button(action: onZoomIn) {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.subheadline)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .disabled(viewport.span <= RideChartViewport.minSpan + 0.001)
             .accessibilityLabel(LocalizationHelper.localized("Zoom in"))
@@ -72,7 +72,7 @@ struct RideChartControlsBar: View {
                 Button(action: onExpand) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.subheadline)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(LocalizationHelper.localized("Expand chart"))
             }
@@ -86,6 +86,7 @@ struct RideInspectorSummaryRow: View {
     let distanceText: String
     let isLiveWindow: Bool
     let showAutoPauses: Bool
+    var onFocusPause: ((RideChartPauseInterval) -> Void)? = nil
 
     var body: some View {
         let clamped = min(max(scrubIndex, 0), max(0, readModel.samples.count - 1))
@@ -115,12 +116,18 @@ struct RideInspectorSummaryRow: View {
                         let text = pause.elapsedDurationMillis > 0
                             ? "\(pauseIntervalLabel(for: pause.kind)) · \(formatInspectionDuration(pause.elapsedDurationMillis))"
                             : pauseIntervalLabel(for: pause.kind)
-                        Text(text)
+                        let pill = Text(text)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(color.opacity(0.18), in: Capsule())
                             .foregroundStyle(color)
+                        if let onFocusPause {
+                            Button { onFocusPause(pause) } label: { pill }
+                                .buttonStyle(.plain)
+                        } else {
+                            pill
+                        }
                     }
                     if isLiveWindow {
                         Label(LocalizationHelper.localized("Live Share"), systemImage: "antenna.radiowaves.left.and.right")
@@ -149,7 +156,10 @@ struct RideBoundedInspectionChart: View {
     var chartHeight: CGFloat = 190
 
     @ObservedObject private var unitSettings = UnitSettings.shared
-    @State private var lastMagnification: CGFloat = 1.0
+    @State private var pinchStartViewport: RideChartViewport? = nil
+    @State private var panStartViewport: RideChartViewport? = nil
+    @State private var lastTapTime: Date = .distantPast
+    @State private var lastTapX: CGFloat = -.infinity
 
     var body: some View {
         let domain = readModel.domain(for: viewport)
@@ -158,21 +168,12 @@ struct RideBoundedInspectionChart: View {
         let domainSpan = max(1.0, domainHi - domainLo)
         let visiblePauses = readModel.visiblePauseIntervals(showAutoPauses: showAutoPauses)
 
-        let speedsKmh = readModel.samples.map { $0.speedMps * 3.6 }
-        let alts = readModel.samples.map(\.altitudeMeters)
-        let rawMinSpeed = speedsKmh.min() ?? 0
-        let rawMaxSpeed = speedsKmh.max() ?? 1
-        let speedPad = max(rawMaxSpeed - rawMinSpeed, 1.0) * 0.1
-        let minSpeed = rawMinSpeed - speedPad
-        let maxSpeed = rawMaxSpeed + speedPad
-        let speedRange = max(1.0, maxSpeed - minSpeed)
-
-        let rawMinAlt = alts.min() ?? 0
-        let rawMaxAlt = alts.max() ?? 1
-        let altPad = max(rawMaxAlt - rawMinAlt, 1.0) * 0.1
-        let minAlt = rawMinAlt - altPad
-        let maxAlt = rawMaxAlt + altPad
-        let altRange = max(1.0, maxAlt - minAlt)
+        let minSpeed = readModel.minSpeedKmh
+        let maxSpeed = readModel.maxSpeedKmh
+        let speedRange = readModel.speedRangeKmh
+        let minAlt = readModel.minAltitude
+        let maxAlt = readModel.maxAltitude
+        let altRange = readModel.altitudeRange
 
         let startMoving = readModel.movingMillis(forRawIndex: readModel.nearestRawIndex(forVisualX: domainLo))
         let endMoving = readModel.movingMillis(forRawIndex: readModel.nearestRawIndex(forVisualX: domainHi))
@@ -182,16 +183,32 @@ struct RideBoundedInspectionChart: View {
         }
 
         VStack(spacing: 4) {
+            HStack(spacing: 14) {
+                HStack(spacing: 5) {
+                    Circle().fill(BrandColor.chartSpeed).frame(width: 8, height: 8)
+                    Text(LocalizationHelper.localized("Speed"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
+                    Text(LocalizationHelper.localized("Altitude"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
             GeometryReader { geometry in
                 let width = max(1, geometry.size.width)
                 let height = max(1, geometry.size.height)
-                let topPad: CGFloat = 20
-                let bottomPad: CGFloat = 12
+                let topPad: CGFloat = 24
+                let bottomPad: CGFloat = 20
                 let usableH = max(1, height - topPad - bottomPad)
                 let buckets = readModel.buildBuckets(
                     viewport: viewport,
-                    plotWidthPx: Int(width),
-                    includeRawIndex: scrubIndex
+                    plotWidthPx: Int(width)
                 )
 
                 Canvas { ctx, size in
@@ -245,7 +262,7 @@ struct RideBoundedInspectionChart: View {
                         }
                     }
 
-                    // Plot-width-bounded metric curves
+                    // Plot-width-bounded metric curves (altitude preserves min/max peak envelope)
                     if buckets.count >= 2 {
                         var speedPath = Path()
                         var altPath = Path()
@@ -254,6 +271,14 @@ struct RideBoundedInspectionChart: View {
                             let sKmh = min(max(b.speedMps * 3.6, minSpeed), maxSpeed)
                             let sY = topPad + usableH - CGFloat((sKmh - minSpeed) / speedRange) * usableH
                             let aY = topPad + usableH - CGFloat((b.altitude - minAlt) / altRange) * usableH
+                            if b.maxAltitude > b.minAltitude {
+                                let aMinY = topPad + usableH - CGFloat((b.minAltitude - minAlt) / altRange) * usableH
+                                let aMaxY = topPad + usableH - CGFloat((b.maxAltitude - minAlt) / altRange) * usableH
+                                var env = Path()
+                                env.move(to: CGPoint(x: x, y: aMaxY))
+                                env.addLine(to: CGPoint(x: x, y: aMinY))
+                                ctx.stroke(env, with: .color(BrandColor.chartAltitude.opacity(0.55)), lineWidth: 1.5)
+                            }
                             if i == 0 {
                                 speedPath.move(to: CGPoint(x: x, y: sY))
                                 altPath.move(to: CGPoint(x: x, y: aY))
@@ -266,7 +291,7 @@ struct RideBoundedInspectionChart: View {
                         ctx.stroke(altPath, with: .color(BrandColor.chartAltitude), lineWidth: 2.0)
                     }
 
-                    // Scrub marker aligned with raw sample
+                    // Scrub marker aligned with raw sample + value pills matching CombinedMetricLineChart
                     if !readModel.samples.isEmpty {
                         let idx = min(max(scrubIndex, 0), readModel.samples.count - 1)
                         let sX = readModel.visualX[idx]
@@ -282,6 +307,28 @@ struct RideBoundedInspectionChart: View {
                             let aY = topPad + usableH - CGFloat((s.altitudeMeters - minAlt) / altRange) * usableH
                             ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: sY - 4, width: 8, height: 8)), with: .color(BrandColor.chartSpeed))
                             ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: aY - 4, width: 8, height: 8)), with: .color(BrandColor.chartAltitude))
+
+                            let speedLabel = UnitFormatter.speed(mps: s.speedMps, unit: unitSettings.unit)
+                            let speedText = ctx.resolve(Text(speedLabel).font(.caption2.bold()).foregroundColor(.white))
+                            let speedSize = speedText.measure(in: CGSize(width: size.width, height: 24))
+                            let sPillW = speedSize.width + 12
+                            let sPillH = speedSize.height + 6
+                            let sPillX = (x + 8 + sPillW < size.width) ? (x + 8) : max(4, x - 8 - sPillW)
+                            let sPillY = max(2, sY - sPillH - 4)
+                            let sRect = CGRect(x: sPillX, y: sPillY, width: sPillW, height: sPillH)
+                            ctx.fill(Path(roundedRect: sRect, cornerRadius: 4), with: .color(BrandColor.chartSpeed.opacity(0.92)))
+                            ctx.draw(speedText, at: CGPoint(x: sRect.midX, y: sRect.midY))
+
+                            let altLabel = String(format: "%.1f m", s.altitudeMeters)
+                            let altText = ctx.resolve(Text(altLabel).font(.caption2.bold()).foregroundColor(.white))
+                            let altSize = altText.measure(in: CGSize(width: size.width, height: 24))
+                            let aPillW = altSize.width + 12
+                            let aPillH = altSize.height + 6
+                            let aPillX = (x + 8 + aPillW < size.width) ? (x + 8) : max(4, x - 8 - aPillW)
+                            let aPillY = min(size.height - aPillH - 2, aY + 6)
+                            let aRect = CGRect(x: aPillX, y: aPillY, width: aPillW, height: aPillH)
+                            ctx.fill(Path(roundedRect: aRect, cornerRadius: 4), with: .color(BrandColor.chartAltitude.opacity(0.92)))
+                            ctx.draw(altText, at: CGPoint(x: aRect.midX, y: aRect.midY))
                         }
                     }
                 }
@@ -290,8 +337,26 @@ struct RideBoundedInspectionChart: View {
                     SpatialTapGesture().onEnded { value in
                         let frac = Double(min(max(value.location.x / width, 0), 1))
                         let targetX = domainLo + frac * domainSpan
-                        if let hit = visiblePauses.first(where: { targetX >= $0.startVisualX && targetX <= max($0.endVisualX, $0.startVisualX + domainSpan * 0.02) }) {
-                            onScrub(min(max(hit.startRawIndex, 0), max(0, points.count - 1)))
+                        let hitPause = visiblePauses.first(where: { targetX >= $0.startVisualX && targetX <= max($0.endVisualX, $0.startVisualX + domainSpan * 0.02) })
+                        let now = Date()
+                        let isDoubleTap = now.timeIntervalSince(lastTapTime) < 0.32 && abs(value.location.x - lastTapX) < 36
+                        lastTapTime = now
+                        lastTapX = value.location.x
+                        if isDoubleTap && readModel.maxVisualX > 0 {
+                            if let hitPause {
+                                let pad = max(hitPause.endVisualX - hitPause.startVisualX, readModel.maxVisualX * 0.01) * 0.5
+                                viewport = viewport.focusInterval(
+                                    start: (hitPause.startVisualX - pad) / readModel.maxVisualX,
+                                    end: (hitPause.endVisualX + pad) / readModel.maxVisualX
+                                )
+                            } else {
+                                let half = max(viewport.span * 0.25, RideChartViewport.minSpan * 0.5)
+                                let centerFrac = targetX / readModel.maxVisualX
+                                viewport = viewport.focusInterval(start: centerFrac - half, end: centerFrac + half)
+                            }
+                        }
+                        if let hitPause {
+                            onScrub(min(max(hitPause.startRawIndex, 0), max(0, points.count - 1)))
                         } else {
                             onScrub(min(max(readModel.nearestRawIndex(forVisualX: targetX), 0), max(0, points.count - 1)))
                         }
@@ -308,15 +373,16 @@ struct RideBoundedInspectionChart: View {
                 .simultaneousGesture(
                     MagnificationGesture()
                         .onChanged { scale in
-                            let delta = Double(scale / lastMagnification)
-                            lastMagnification = scale
-                            if delta > 1.03 {
-                                viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: scrubIndex))
-                            } else if delta < 0.97 {
-                                viewport = viewport.zoomOut(anchorFraction: readModel.fraction(forRawIndex: scrubIndex))
-                            }
+                            let base = pinchStartViewport ?? viewport
+                            if pinchStartViewport == nil { pinchStartViewport = base }
+                            let safeScale = Double(max(scale, 0.2))
+                            let nextSpan = base.span / safeScale
+                            viewport = base.zoomed(
+                                toSpan: nextSpan,
+                                anchorFraction: readModel.fraction(forRawIndex: scrubIndex)
+                            )
                         }
-                        .onEnded { _ in lastMagnification = 1.0 }
+                        .onEnded { _ in pinchStartViewport = nil }
                 )
             }
             .frame(height: chartHeight)
@@ -337,6 +403,37 @@ struct RideBoundedInspectionChart: View {
                 }
             }
 
+            if viewport.isZoomed {
+                GeometryReader { barGeo in
+                    let barW = max(1, barGeo.size.width)
+                    let thumbW = max(24, CGFloat(viewport.span) * barW)
+                    let thumbX = min(max(CGFloat(viewport.startFraction) * barW, 0), barW - thumbW)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color(UIColor.tertiarySystemFill))
+                            .frame(height: 8)
+                        Capsule()
+                            .fill(BrandColor.primary.opacity(0.85))
+                            .frame(width: thumbW, height: 8)
+                            .offset(x: thumbX)
+                    }
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let base = panStartViewport ?? viewport
+                                if panStartViewport == nil { panStartViewport = base }
+                                let deltaFrac = Double(value.translation.width / barW)
+                                viewport = base.panBy(deltaFraction: deltaFrac)
+                            }
+                            .onEnded { _ in panStartViewport = nil }
+                    )
+                }
+                .frame(height: 24)
+                .padding(.horizontal, 4)
+            }
+
             HStack {
                 Text(formatInspectionDuration(startMoving))
                 Spacer()
@@ -351,8 +448,14 @@ struct RideBoundedInspectionChart: View {
     }
 
     private func accessibilityValueText(activePause: RideChartPauseInterval?) -> String {
-        let elapsed = formatInspectionDuration(readModel.elapsedMillis(forRawIndex: scrubIndex))
-        let base = "\(LocalizationHelper.localized("Elapsed")) \(elapsed)"
+        let clamped = min(max(scrubIndex, 0), max(0, readModel.samples.count - 1))
+        let elapsed = formatInspectionDuration(readModel.elapsedMillis(forRawIndex: clamped))
+        let speedStr = readModel.samples.indices.contains(clamped)
+            ? UnitFormatter.speed(mps: readModel.samples[clamped].speedMps, unit: unitSettings.unit)
+            : ""
+        let base = speedStr.isEmpty
+            ? "\(LocalizationHelper.localized("Elapsed")) \(elapsed)"
+            : "\(LocalizationHelper.localized("Elapsed")) \(elapsed), \(speedStr)"
         guard let activePause else { return base }
         return "\(base), \(pauseIntervalLabel(for: activePause.kind)) \(formatInspectionDuration(activePause.elapsedDurationMillis))"
     }
@@ -372,37 +475,49 @@ struct ExpandedRideChartSheet: View {
     var body: some View {
         let safeIdx = min(max(scrubIndex ?? max(0, points.count - 1), 0), max(0, points.count - 1))
         NavigationStack {
-            VStack(spacing: 14) {
-                RideChartControlsBar(
-                    viewport: viewport,
-                    showAutoPauses: showAutoPauses,
-                    hasAutoPauses: !readModel.autoPauseIntervals.isEmpty,
-                    onToggleAutoPauses: onToggleAutoPauses,
-                    onZoomIn: { viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
-                    onZoomOut: { viewport = viewport.zoomOut(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
-                    onReset: { viewport = .full },
-                    onExpand: nil
-                )
-                RideBoundedInspectionChart(
-                    points: points,
-                    readModel: readModel,
-                    viewport: $viewport,
-                    showAutoPauses: showAutoPauses,
-                    scrubIndex: safeIdx,
-                    onScrub: { scrubIndex = $0 },
-                    liveShareIntervals: liveShareIntervals,
-                    chartHeight: 340
-                )
-                RideInspectorSummaryRow(
-                    readModel: readModel,
-                    scrubIndex: safeIdx,
-                    distanceText: distanceTextAt(safeIdx),
-                    isLiveWindow: points.indices.contains(safeIdx) && LiveShareIntervals.containsDate(liveShareIntervals, date: points[safeIdx].timestamp),
-                    showAutoPauses: showAutoPauses
-                )
-                Spacer()
+            GeometryReader { geo in
+                let dynamicHeight = min(340, max(150, geo.size.height * 0.56))
+                VStack(spacing: 12) {
+                    RideChartControlsBar(
+                        viewport: viewport,
+                        showAutoPauses: showAutoPauses,
+                        hasAutoPauses: !readModel.autoPauseIntervals.isEmpty,
+                        onToggleAutoPauses: onToggleAutoPauses,
+                        onZoomIn: { viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
+                        onZoomOut: { viewport = viewport.zoomOut(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
+                        onReset: { viewport = .full },
+                        onExpand: nil
+                    )
+                    RideBoundedInspectionChart(
+                        points: points,
+                        readModel: readModel,
+                        viewport: $viewport,
+                        showAutoPauses: showAutoPauses,
+                        scrubIndex: safeIdx,
+                        onScrub: { scrubIndex = $0 },
+                        liveShareIntervals: liveShareIntervals,
+                        chartHeight: dynamicHeight
+                    )
+                    RideInspectorSummaryRow(
+                        readModel: readModel,
+                        scrubIndex: safeIdx,
+                        distanceText: distanceTextAt(safeIdx),
+                        isLiveWindow: points.indices.contains(safeIdx) && LiveShareIntervals.containsDate(liveShareIntervals, date: points[safeIdx].timestamp),
+                        showAutoPauses: showAutoPauses,
+                        onFocusPause: { pause in
+                            if readModel.maxVisualX > 0 {
+                                let pad = max(pause.endVisualX - pause.startVisualX, readModel.maxVisualX * 0.01) * 0.5
+                                viewport = viewport.focusInterval(
+                                    start: (pause.startVisualX - pad) / readModel.maxVisualX,
+                                    end: (pause.endVisualX + pad) / readModel.maxVisualX
+                                )
+                            }
+                        }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding()
             }
-            .padding()
             .navigationTitle(LocalizationHelper.localized("Speed & Altitude"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
