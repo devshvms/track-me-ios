@@ -51,9 +51,15 @@ struct ExportPreviewView: View {
 
     /// Pure seam shared by image and video export so the toggle cannot drift
     /// between the two presentation paths.
-    static func renderPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint] {
+    static func renderResult(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> RoutePrivacyTrim.Outcome {
         let sorted = points.sorted { $0.timestamp < $1.timestamp }
-        return privacyTrim ? RoutePrivacyTrim.trim(sorted, trimMeters: trimMeters) : sorted
+        return privacyTrim
+            ? RoutePrivacyTrim.trimWithOutcome(sorted, trimMeters: trimMeters)
+            : RoutePrivacyTrim.Outcome(points: sorted, hiddenTooShortToTrim: false)
+    }
+
+    static func renderPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint] {
+        renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters).points
     }
     
     var body: some View {
@@ -147,6 +153,11 @@ struct ExportPreviewView: View {
                 Toggle(LocalizationHelper.localized("Show distance"), isOn: $showDistance)
                 if !demoMode {
                     Toggle(LocalizationHelper.localized("Privacy trim (200 m)"), isOn: $privacyTrim)
+                    if privacyTrim && Self.renderResult(ride.points ?? [], privacyTrim: true).hiddenTooShortToTrim {
+                        Text(LocalizationHelper.localized("Route hidden: too short to trim"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 Toggle(LocalizationHelper.localized("Dark overlay"), isOn: $darkOverlay)
             }

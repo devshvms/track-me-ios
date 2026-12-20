@@ -25058,6 +25058,46 @@
         }
       }
     },
+    "Route hidden: too short to trim" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strecke ausgeblendet: zu kurz zum Kürzen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruta oculta: demasiado corta para recortar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parcours masqué : trop court pour être rogné"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "मार्ग छिपाया गया: ट्रिम करने के लिए बहुत छोटा है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ルート非表示：短すぎてトリミングできません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路线已隐藏：太短无法裁剪"
+          }
+        }
+      }
+    },
     "Run" : {
       "extractionState" : "stale",
       "localizations" : {

@@ -13,9 +13,16 @@ final class RoutePrivacyTrimTests: XCTestCase {
         )
     }
 
-    func testShortRouteIsReturnedUnchanged() {
+    func testShortRouteIsHiddenWhenTrimOnAndPreservedWhenTrimOff() {
         let points = [point(0), point(1)]
-        XCTAssertEqual(RoutePrivacyTrim.trim(points, trimMeters: 200_000).map(\.id), points.map(\.id))
+        let hidden = RoutePrivacyTrim.trimWithOutcome(points, trimMeters: 200_000)
+        XCTAssertTrue(hidden.points.isEmpty)
+        XCTAssertTrue(hidden.hiddenTooShortToTrim)
+        XCTAssertTrue(RoutePrivacyTrim.trim(points, trimMeters: 200_000).isEmpty)
+
+        let untrimmed = RoutePrivacyTrim.trimWithOutcome(points, trimMeters: 0)
+        XCTAssertEqual(untrimmed.points.map(\.id), points.map(\.id))
+        XCTAssertFalse(untrimmed.hiddenTooShortToTrim)
     }
 
     func testLongRouteTrimsBothEndsAndPreservesOrder() {
