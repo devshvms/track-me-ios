@@ -32,6 +32,8 @@ struct RideDetailView: View {
     // TASK-419: G1/G2 Ride Details inspection state (gated by rx_ride_inspection)
     @State private var rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
     @State private var chartReadModel: RideChartReadModel = .empty
+    @State private var cachedCumDistances: [Double] = []
+    @State private var chartBuildTask: Task<Void, Never>? = nil
     @State private var chartViewport: RideChartViewport = .full
     @State private var showAutoPauses = true
     @State private var expandedChart = false
@@ -193,9 +195,10 @@ struct RideDetailView: View {
                             liveIntervals,
                             date: sortedPoints[index].timestamp
                         )
+                        let distances = cachedCumDistances.count == sortedPoints.count ? cachedCumDistances : cumulativeDistances
                         let distAtIndex: (Int) -> String = { idx in
-                            let safe = min(max(idx, 0), max(0, cumulativeDistances.count - 1))
-                            return UnitFormatter.distance(meters: cumulativeDistances.isEmpty ? 0 : cumulativeDistances[safe], unit: unitSettings.unit)
+                            let safe = min(max(idx, 0), max(0, distances.count - 1))
+                            return UnitFormatter.distance(meters: distances.isEmpty ? 0 : distances[safe], unit: unitSettings.unit)
                         }
 
                         if rideInspectionEnabled, chartReadModel.isPlottable {
@@ -238,7 +241,16 @@ struct RideDetailView: View {
                                 scrubIndex: index,
                                 distanceText: distAtIndex(index),
                                 isLiveWindow: inLiveWindow,
-                                showAutoPauses: showAutoPauses
+                                showAutoPauses: showAutoPauses,
+                                onFocusPause: { pause in
+                                    if chartReadModel.maxVisualX > 0 {
+                                        let pad = max(pause.endVisualX - pause.startVisualX, chartReadModel.maxVisualX * 0.01) * 0.5
+                                        chartViewport = chartViewport.focusInterval(
+                                            start: (pause.startVisualX - pad) / chartReadModel.maxVisualX,
+                                            end: (pause.endVisualX + pad) / chartReadModel.maxVisualX
+                                        )
+                                    }
+                                }
                             )
                             .padding(.horizontal)
                             .fullScreenCover(isPresented: $expandedChart) {
@@ -270,7 +282,7 @@ struct RideDetailView: View {
                                 Text(LocalizationHelper.formatted(
                                     "Time: %@  |  Dist: %@",
                                     formatDuration(elapsed),
-                                    UnitFormatter.distance(meters: cumulativeDistances[index], unit: unitSettings.unit)
+                                    UnitFormatter.distance(meters: distances.indices.contains(index) ? distances[index] : 0, unit: unitSettings.unit)
                                 ))
                                     .font(.system(.subheadline, design: .default, weight: .bold))
                                     .foregroundColor(.secondary)
@@ -541,16 +553,18 @@ struct RideDetailView: View {
                 .padding()
             }
             .onMapCameraChange { context in
-                savedMapRegion = context.region
+                if rideInspectionEnabled {
+                    savedMapRegion = context.region
+                }
             }
             .onAppear {
-                if !didSeedMapPosition {
+                if rideInspectionEnabled, !didSeedMapPosition {
                     didSeedMapPosition = true
                     compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
                 }
             }
             .onChange(of: expandedMap) { _, isOpen in
-                if !isOpen, let region = savedMapRegion {
+                if rideInspectionEnabled, !isOpen, let region = savedMapRegion {
                     compactMapPosition = .region(region)
                 }
             }
@@ -832,21 +846,49 @@ struct RideDetailView: View {
     }
     
     private func rebuildChartReadModel() {
+        chartBuildTask?.cancel()
+        chartBuildTask = nil
+        let pts = sortedPoints
+        cachedCumDistances = cumulativeDistancesFor(pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty
             return
         }
-        let samples = RideChartReadModel.snapshotSamples(from: sortedPoints)
+        let rideStartMs = Int64((ride.startTime.timeIntervalSince1970 * 1_000.0).rounded())
+        let samples = RideChartReadModel.snapshotSamples(from: pts)
         if samples.count <= 512 {
-            chartReadModel = RideChartReadModel.build(samples: samples)
+            chartReadModel = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
         } else {
-            Task.detached(priority: .userInitiated) {
-                let built = RideChartReadModel.build(samples: samples)
+            chartBuildTask = Task.detached(priority: .userInitiated) {
+                let built = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     chartReadModel = built
                 }
             }
         }
+    }
+
+    private func cumulativeDistancesFor(_ pts: [GPSPoint]) -> [Double] {
+        guard !pts.isEmpty else { return [] }
+        if ride.trackingAlgorithmVersion == 2 {
+            var distance = 0.0
+            return pts.map { point in
+                if let checkpoint = point.cumulativeDistanceMeters, checkpoint.isFinite {
+                    distance = max(distance, checkpoint)
+                }
+                return distance
+            }
+        }
+        var distances = [Double](repeating: 0, count: pts.count)
+        var totalDist = 0.0
+        for i in 1..<pts.count {
+            let p1 = CLLocation(latitude: pts[i-1].latitude, longitude: pts[i-1].longitude)
+            let p2 = CLLocation(latitude: pts[i].latitude, longitude: pts[i].longitude)
+            totalDist += p1.distance(from: p2)
+            distances[i] = totalDist
+        }
+        return distances
     }
 
     private func formatDuration(_ timeInterval: TimeInterval) -> String {

@@ -83,6 +83,12 @@ nonisolated struct RideChartViewport: Equatable, Sendable {
         return centered(at: anchor, newSpan: newSpan)
     }
 
+    func zoomed(toSpan newSpan: Double, anchorFraction: Double? = nil) -> RideChartViewport {
+        let clampedSpan = min(max(newSpan, Self.minSpan), 1.0)
+        let anchor = min(max(anchorFraction ?? (startFraction + endFraction) * 0.5, startFraction), endFraction)
+        return centered(at: anchor, newSpan: clampedSpan)
+    }
+
     func panBy(deltaFraction: Double) -> RideChartViewport {
         let currentSpan = min(max(span, Self.minSpan), 1.0)
         let newStart = min(max(startFraction + deltaFraction, 0.0), 1.0 - currentSpan)
@@ -124,6 +130,13 @@ nonisolated struct RideChartReadModel: Sendable {
     let gapIntervals: [RideChartGapInterval]
     let totalMovingMillis: Int64
     let totalElapsedMillis: Int64
+    let minSpeedKmh: Double
+    let maxSpeedKmh: Double
+    let minAltitude: Double
+    let maxAltitude: Double
+
+    var speedRangeKmh: Double { max(1.0, maxSpeedKmh - minSpeedKmh) }
+    var altitudeRange: Double { max(1.0, maxAltitude - minAltitude) }
 
     var isPlottable: Bool { samples.count >= 2 && maxVisualX > 0.0 }
     var autoPauseIntervals: [RideChartPauseInterval] { pauseIntervals.filter { $0.kind == .auto } }
@@ -374,17 +387,30 @@ nonisolated struct RideChartReadModel: Sendable {
         pauseIntervals: [],
         gapIntervals: [],
         totalMovingMillis: 0,
-        totalElapsedMillis: 0
+        totalElapsedMillis: 0,
+        minSpeedKmh: 0,
+        maxSpeedKmh: 1,
+        minAltitude: 0,
+        maxAltitude: 1
     )
 
-    static func build(samples rawSamples: [RideChartSample]) -> RideChartReadModel {
+    static func build(
+        samples rawSamples: [RideChartSample],
+        rideStartMillis: Int64? = nil
+    ) -> RideChartReadModel {
         guard !rawSamples.isEmpty else { return .empty }
         let n = rawSamples.count
-        let firstTs = rawSamples[0].timestampMillis
+        let originTs = rideStartMillis ?? rawSamples[0].timestampMillis
         var visualX = [Double](repeating: 0, count: n)
         var movingMillis = [Int64](repeating: 0, count: n)
         var elapsedMillis = [Int64](repeating: 0, count: n)
         var gaps: [RideChartGapInterval] = []
+
+        var rawMinSpeed = rawSamples[0].speedMps * 3.6
+        var rawMaxSpeed = rawMinSpeed
+        var rawMinAlt = rawSamples[0].altitudeMeters
+        var rawMaxAlt = rawMinAlt
+        elapsedMillis[0] = max(0, rawSamples[0].timestampMillis - originTs)
 
         var curVisualX = 0.0
         var curMovingMs: Int64 = 0
@@ -392,7 +418,13 @@ nonisolated struct RideChartReadModel: Sendable {
             let prev = rawSamples[i - 1]
             let curr = rawSamples[i]
             let dt = max(0, curr.timestampMillis - prev.timestampMillis)
-            elapsedMillis[i] = max(0, curr.timestampMillis - firstTs)
+            elapsedMillis[i] = max(0, curr.timestampMillis - originTs)
+
+            let sKmh = curr.speedMps * 3.6
+            if sKmh < rawMinSpeed { rawMinSpeed = sKmh }
+            if sKmh > rawMaxSpeed { rawMaxSpeed = sKmh }
+            if curr.altitudeMeters < rawMinAlt { rawMinAlt = curr.altitudeMeters }
+            if curr.altitudeMeters > rawMaxAlt { rawMaxAlt = curr.altitudeMeters }
 
             if prev.isPaused || curr.isPaused {
                 curVisualX += Double(min(dt, Self.visualPauseCapMs))
@@ -448,6 +480,9 @@ nonisolated struct RideChartReadModel: Sendable {
         }
         flushPause(endPos: n - 1)
 
+        let speedPad = max(rawMaxSpeed - rawMinSpeed, 1.0) * 0.1
+        let altPad = max(rawMaxAlt - rawMinAlt, 1.0) * 0.1
+
         return RideChartReadModel(
             samples: rawSamples,
             visualX: visualX,
@@ -457,7 +492,11 @@ nonisolated struct RideChartReadModel: Sendable {
             pauseIntervals: pauses,
             gapIntervals: gaps,
             totalMovingMillis: curMovingMs,
-            totalElapsedMillis: elapsedMillis.last ?? 0
+            totalElapsedMillis: elapsedMillis.last ?? 0,
+            minSpeedKmh: rawMinSpeed - speedPad,
+            maxSpeedKmh: rawMaxSpeed + speedPad,
+            minAltitude: rawMinAlt - altPad,
+            maxAltitude: rawMaxAlt + altPad
         )
     }
 
