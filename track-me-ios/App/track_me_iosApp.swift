@@ -42,6 +42,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // This must be the first launch action. Cleanup and SDK initialization below can write
         // defaults, which would make a fresh install indistinguishable from an upgrade.
         OnboardingGate.resolveAtLaunch()
+        // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolveAtLaunch().
+        HandsFreePreferencesMigration.migrateIfNeeded()
         AppLaunchEnvironment.configureFirebase()
         if FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
             isProtectedDataAvailable: application.isProtectedDataAvailable,

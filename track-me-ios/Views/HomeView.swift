@@ -78,6 +78,8 @@ struct HomeView: View {
     @State private var pendingDirectShareNotifyOnEnd: Bool = true
     @State private var activeWatcherInvitePrompt: ParsedWatcherInviteLink?
     @State private var activeViewerSession: LiveViewerSessionItem?
+    @State private var mapGeometryGate = VisibleMapGeometryGate<CLLocationCoordinate2D>()
+    @State private var displayTrackCoordinates: [CLLocationCoordinate2D] = []
     @AppStorage(OnboardingGate.stateKey) private var onboardingStateRaw = OnboardingState.legacy.rawValue
     @AppStorage(OnboardingGate.startHintSeenKey) private var legacyStartHintSeen = false
     @AppStorage("autoTripChainingEnabled") private var autoTripChainingEnabled: Bool = false
@@ -391,7 +393,7 @@ struct HomeView: View {
                 },
                 autoTripChainingEnabled: autoTripChainingEnabled,
                 onEnableHandsFree: {
-                    autoTripChainingEnabled = true
+                    HandsFreePreferencesMigration.setHandsFreeEnabled(true)
                     TelemetryManager.shared.trackHandsFreeEnabled(
                         surface: "post_ride_reveal",
                         dwellMinutes: autoEndDwellMinutes
@@ -474,7 +476,7 @@ struct HomeView: View {
                         )
                     }
                     TelemetryManager.shared.trackRideStartAborted(method: .shortIndoorTest)
-                    autoTripChainingEnabled = true
+                    HandsFreePreferencesMigration.setHandsFreeEnabled(true)
                     TelemetryManager.shared.trackHandsFreeEnabled(
                         surface: "discard_dialog",
                         dwellMinutes: autoEndDwellMinutes
@@ -565,6 +567,7 @@ struct HomeView: View {
             trackedInsightValue = nil
         }
         .onChange(of: trackingManager.points.count) { _, _ in
+            refreshActiveMapGeometry(forceReturnFrame: false)
             updateFollowCamera()
         }
         .onChange(of: trackingManager.state) { oldState, newState in
@@ -658,11 +661,13 @@ struct HomeView: View {
             }
         }
         .onChange(of: presentationMode) { _, _ in
+            refreshActiveMapGeometry(forceReturnFrame: true)
             trackDashboardEntryIfNeeded()
         }
         .onChange(of: scenePhase) { _, phase in
             trackingManager.enforceStandbyExpiryIfNeeded()
             if phase == .active {
+                refreshActiveMapGeometry(forceReturnFrame: true)
                 dashboard.refreshOnForeground()
                 trackDashboardEntryIfNeeded()
                 Task { _ = await trustedWatchers.refreshInbox() }
@@ -791,7 +796,7 @@ struct HomeView: View {
                 ).first != nil
             ),
             onEnableHandsFree: {
-                autoTripChainingEnabled = true
+                HandsFreePreferencesMigration.setHandsFreeEnabled(true)
                 TelemetryManager.shared.trackHandsFreeEnabled(
                     surface: "home_top_slot",
                     dwellMinutes: autoEndDwellMinutes
@@ -924,9 +929,8 @@ struct HomeView: View {
         if presentationMode == .activeTrackingMap {
             UserAnnotation()
         }
-        if presentationMode == .activeTrackingMap, !trackingManager.points.isEmpty {
-            let coordinates = trackingManager.points.map(\.coordinate)
-            MapPolyline(coordinates: coordinates)
+        if presentationMode == .activeTrackingMap, scenePhase != .background, !displayTrackCoordinates.isEmpty {
+            MapPolyline(coordinates: displayTrackCoordinates)
                 .stroke(
                     LinearGradient(
                         colors: [BrandColor.cyanBright, BrandColor.cyanDeep],
@@ -1032,6 +1036,27 @@ struct HomeView: View {
         }
     }
 
+    private func refreshActiveMapGeometry(forceReturnFrame: Bool) {
+        let isVisible = scenePhase != .background && presentationMode == .activeTrackingMap
+        guard isVisible else {
+            _ = mapGeometryGate.update(
+                source: [],
+                isMapVisible: false,
+                thermalLevel: ThermalLevel.fromProcessInfo(),
+                nowSeconds: ProcessInfo.processInfo.systemUptime
+            )
+            return
+        }
+        let coords = trackingManager.points.map(\.coordinate)
+        displayTrackCoordinates = mapGeometryGate.update(
+            source: coords,
+            isMapVisible: true,
+            thermalLevel: ThermalLevel.fromProcessInfo(),
+            nowSeconds: ProcessInfo.processInfo.systemUptime,
+            forceReturnFrame: forceReturnFrame
+        )
+    }
+
     private func formatDuration(_ timeInterval: TimeInterval) -> String {
         let totalSeconds = Int(timeInterval)
         let hours = totalSeconds / 3600
@@ -1109,13 +1134,26 @@ struct HomeView: View {
     }
 
     private func updateFollowCamera() {
-        guard cameraFollowMode,
+        let budget = MapPresentationPolicy.budget(
+            isMapVisible: scenePhase != .background && presentationMode == .activeTrackingMap,
+            thermalLevel: ThermalLevel.fromProcessInfo()
+        )
+        guard budget.shouldBuildGeometry,
+              cameraFollowMode,
               trackingManager.state != .idle,
               let coordinate = trackingManager.points.last?.coordinate else { return }
 
         let span = hasFollowCameraPosition ? (mapRegion?.span ?? defaultFollowSpan) : defaultFollowSpan
         let region = MKCoordinateRegion(center: coordinate, span: span)
-        position = .region(region)
+        if budget.allowHeavyAnimations {
+            position = .region(region)
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                position = .region(region)
+            }
+        }
         mapRegion = region
         hasFollowCameraPosition = true
     }

@@ -432,6 +432,7 @@ struct SettingsView: View {
                                 .tint(BrandColor.primary)
                                 .accessibilityLabel(LocalizationHelper.localized("Continuous Trip Tracking"))
                                 .onChange(of: autoTripChainingEnabled) { _, enabled in
+                                    HandsFreePreferencesMigration.setHandsFreeEnabled(enabled)
                                     if enabled {
                                         TelemetryManager.shared.trackHandsFreeEnabled(
                                             surface: "settings",

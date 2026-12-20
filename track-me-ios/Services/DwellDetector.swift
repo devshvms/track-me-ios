@@ -92,6 +92,23 @@ public final class DwellDetector {
     public var breakoutConfirmationDuration: TimeInterval
     public var maxStandbyWindow: TimeInterval
     public var maxAnchorAccuracyMeters: Double
+    // TASK-425 (R6): walk/run standby departure gate strictly behind `rx_walk_departure` (default off)
+    public var isWalkDepartureEnabled: Bool = false
+    public var isFootPersona: Bool = false
+    public var walkBreakoutRadiusMeters: Double = 50.0
+    public var walkBreakoutSpeedThresholdKmh: Double = 3.2
+    public var walkBreakoutConfirmationDuration: TimeInterval = 15.0
+    // TASK-425 (G8): optional split overrides (fall back to legacy `isAutoTripChainingEnabled` when nil)
+    public var autoCompleteEnabledOverride: Bool? = nil
+    public var standbyAutoStartEnabledOverride: Bool? = nil
+
+    private var effectiveAutoCompleteEnabled: Bool {
+        autoCompleteEnabledOverride ?? isAutoTripChainingEnabled
+    }
+
+    private var effectiveStandbyAutoStartEnabled: Bool {
+        standbyAutoStartEnabledOverride ?? isAutoTripChainingEnabled
+    }
 
     public private(set) var state: DwellState = .activeTracking
 
@@ -153,7 +170,9 @@ public final class DwellDetector {
         now: Date = Date(),
         horizontalAccuracy: CLLocationAccuracy? = nil
     ) -> DwellEvaluationResult {
-        guard isAutoTripChainingEnabled else {
+        let autoCompleteOn = effectiveAutoCompleteEnabled
+        let standbyOn = effectiveStandbyAutoStartEnabled
+        guard autoCompleteOn || standbyOn else {
             let wasStandby = state == .standbyWaitingForNextTrip
             reset()
             return DwellEvaluationResult(
@@ -167,6 +186,9 @@ public final class DwellDetector {
 
         switch state {
         case .activeTracking:
+            guard autoCompleteOn else {
+                return DwellEvaluationResult(state: .activeTracking)
+            }
             guard hasGoodAccuracy else {
                 return DwellEvaluationResult(state: .activeTracking)
             }
@@ -237,6 +259,13 @@ public final class DwellDetector {
             )
 
         case .standbyWaitingForNextTrip:
+            guard standbyOn else {
+                reset()
+                return DwellEvaluationResult(
+                    state: .activeTracking,
+                    shouldStopStandby: true
+                )
+            }
             if maxStandbyWindow > 0, let startedAt = anchorTimestamp,
                now.timeIntervalSince(startedAt) >= maxStandbyWindow {
                 reset()
@@ -255,21 +284,32 @@ public final class DwellDetector {
                 )
             }
 
+            let useWalkGate = isWalkDepartureEnabled && isFootPersona
+            let effectiveRadius: Double
+            if useWalkGate {
+                let accPad = max(0.0, (horizontalAccuracy?.isFinite == true ? (horizontalAccuracy ?? 0.0) : 0.0)) * 1.5
+                effectiveRadius = max(walkBreakoutRadiusMeters, accPad)
+            } else {
+                effectiveRadius = breakoutRadiusMeters
+            }
+            let effectiveSpeed = useWalkGate ? walkBreakoutSpeedThresholdKmh : breakoutSpeedThresholdKmh
+            let effectiveConfirm = useWalkGate ? walkBreakoutConfirmationDuration : breakoutConfirmationDuration
+
             let dist: Double
             if let ac = aCoord {
                 dist = Self.computeDistanceMeters(from: ac, to: coordinate)
             } else {
-                dist = breakoutRadiusMeters + 1.0
+                dist = effectiveRadius + 1.0
             }
 
-            let isMovingAway = dist > breakoutRadiusMeters && speedKmh >= breakoutSpeedThresholdKmh
+            let isMovingAway = dist > effectiveRadius && speedKmh >= effectiveSpeed
             if isMovingAway {
                 let bStart = breakoutStartDate ?? now
                 if breakoutStartDate == nil {
                     breakoutStartDate = bStart
                 }
                 let bDuration = now.timeIntervalSince(bStart)
-                if bDuration >= breakoutConfirmationDuration {
+                if bDuration >= effectiveConfirm {
                     state = .activeTracking
                     lowSpeedStartDate = nil
                     anchorCoordinate = nil
