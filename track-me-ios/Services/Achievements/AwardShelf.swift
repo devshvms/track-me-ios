@@ -24,6 +24,11 @@ nonisolated enum AwardShelf {
             .sorted { $0.type.presentationOrder < $1.type.presentationOrder }
     }
 
+    /// Whether `earnedJson` holds a fastest effort, which needs the ride's points to be re-checked.
+    static func needsTiming(_ earnedJson: String?) -> Bool {
+        AchievementCodec.decode(earnedJson).contains { $0.type == .fastest1K || $0.type == .fastest5K }
+    }
+
     /// `ride` with its fastest efforts timed from `samples`, which a fastest claim needs before
     /// `EarnedAchievement.holds(for:)` can re-check it. Untouched while `rx_fastest_splits` is off.
     static func timed(_ ride: AchievementRide, samples: [EffortSample], fastestSplits: Bool) -> AchievementRide {

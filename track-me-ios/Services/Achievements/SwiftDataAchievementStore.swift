@@ -58,3 +58,19 @@ nonisolated final class SwiftDataAchievementStore: AchievementStore {
         )
     }
 }
+
+extension SwiftDataAchievementStore {
+    /// TASK-422: My Progress → Run / Walk, and the rides its rows open. Points are read only for
+    /// rides that hold a fastest award, and only while `rx_fastest_splits` is on.
+    func runWalkRecords(achievements: Bool, fastestSplits: Bool) -> (sections: [RunWalkRecords.Section], rides: [String: Ride]) {
+        guard achievements else { return ([], [:]) }
+        let stored = runsAndWalks().filter { $0.earnedJson != nil }
+        let rides = stored.map { ride -> RunWalkRecords.Ride in
+            let timing = fastestSplits && AwardShelf.needsTiming(ride.earnedJson)
+            let facts = AwardShelf.timed(ride.facts, samples: timing ? effortSamples(rideKey: ride.rideKey) : [], fastestSplits: timing)
+            return RunWalkRecords.Ride(facts: facts, earnedJson: ride.earnedJson)
+        }
+        return (RunWalkRecords.sections(rides, achievements: achievements, fastestSplits: fastestSplits), ridesByKey)
+    }
+}
+

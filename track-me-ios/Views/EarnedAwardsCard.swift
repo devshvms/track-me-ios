@@ -6,8 +6,7 @@ import SwiftUI
 enum EarnedAwards {
     static func shown(for ride: Ride, points: [GPSPoint], achievements: Bool, fastestSplits: Bool) -> [EarnedAchievement] {
         guard achievements, let json = ride.earnedAchievementsJson else { return [] }
-        let needsTiming = fastestSplits
-            && AchievementCodec.decode(json).contains { $0.type == .fastest1K || $0.type == .fastest5K }
+        let needsTiming = fastestSplits && AwardShelf.needsTiming(json)
         let samples = needsTiming
             ? points.sorted { $0.timestamp < $1.timestamp }.map(SwiftDataAchievementStore.sample)
             : []
@@ -72,7 +71,8 @@ struct EarnedAwardsCard: View {
                     .foregroundColor(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array((showAll ? awards : Array(awards.prefix(1))).enumerated()), id: \.offset) { index, award in
-                    row(AwardLine(award, unit: unit) { LocalizationHelper.mediumDateTime($0, includeTime: false) }, lead: index == 0)
+                    AwardLineView(line: AwardLine(award, unit: unit) { LocalizationHelper.mediumDateTime($0, includeTime: false) },
+                                  lead: index == 0)
                 }
                 if !showAll && awards.count > 1 {
                     Button(String(format: LocalizationHelper.localized("%lld more"), awards.count - 1)) { showAll = true }
@@ -86,7 +86,14 @@ struct EarnedAwardsCard: View {
         }
     }
 
-    private func row(_ line: AwardLine, lead: Bool) -> some View {
+}
+
+/// One award's three lines, shared by Ride Details and My Progress → Run / Walk.
+struct AwardLineView: View {
+    let line: AwardLine
+    var lead = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(line.title)
                 .font(lead ? .headline : .body.weight(.semibold))
