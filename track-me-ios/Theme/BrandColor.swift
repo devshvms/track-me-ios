@@ -38,6 +38,11 @@ enum BrandColor {
     /// `cyanBright` on dark. Use for tints, selected states, accent icons, links.
     static let primary = dynamic(light: 0x0277B6, dark: 0x29B6F6)
 
+    /// Small secondary text (labels, captions, dates) on `secondarySystemBackground` cards. Product,
+    /// SCOPE_1.9.6 §4: small text must pass AA. `secondaryLabel` is about 3.3:1 on that card in Light
+    /// Mode; `label` at 70% is about 8.0:1 in Light and 8.9:1 in Dark.
+    static let cardSecondaryText = Color(UIColor.label).opacity(0.7)
+
     /// Fill for filled brand buttons. Constant `cyanDeep` regardless of mode so a
     /// filled control paired with `onPrimary` is always AA in both light and dark
     /// (a filled button is its own surface, not "cyan on dark").

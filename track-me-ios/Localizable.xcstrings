@@ -178,6 +178,54 @@
         }
       }
     },
+    "%@ (your note)" : {
+      "comment" : "TASK-421 share card meta line: the rider's condition, e.g. \"Rainy (your note)\". Marks it as the rider's observation, not a measurement.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (deine Notiz)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (your note)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (tu nota)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (votre note)"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (आपका नोट)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（あなたのメモ）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（你的备注）"
+          }
+        }
+      }
+    },
     "%@ GPS signal gaps." : {
       "extractionState" : "stale",
       "localizations" : {

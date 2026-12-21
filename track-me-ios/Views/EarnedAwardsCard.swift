@@ -71,7 +71,7 @@ struct EarnedAwardsCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(heading)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(BrandColor.cardSecondaryText)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array((showAll ? awards : Array(awards.prefix(1))).enumerated()), id: \.offset) { index, award in
                     AwardLineView(line: AwardLine(award, unit: unit) { LocalizationHelper.mediumDateTime($0, includeTime: false) },
@@ -84,7 +84,7 @@ struct EarnedAwardsCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
-            .background(Color(UIColor.darkGray))
+            .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(16)
         }
     }
@@ -104,7 +104,7 @@ struct AwardLineView: View {
                 .font(.subheadline)
             Text(line.status)
                 .font(.caption)
-                .foregroundColor(line.isCurrentRecord ? .accentColor : .secondary)
+                .foregroundColor(line.isCurrentRecord ? .accentColor : BrandColor.cardSecondaryText)
         }
         .accessibilityElement(children: .combine)
     }

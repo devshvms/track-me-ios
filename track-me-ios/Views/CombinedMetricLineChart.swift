@@ -254,7 +254,7 @@ struct CombinedMetricLineChart: View {
                 }
             }
             .padding()
-            .background(Color(UIColor.darkGray))
+            .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(12)
             // Swift Charts' default per-point audio graph is meaningless with hundreds of points;
             // speak a single summary sentence instead.
@@ -277,16 +277,16 @@ struct CombinedMetricLineChart: View {
             VStack(spacing: 6) {
                 Image(systemName: "chart.xyaxis.line")
                     .font(.title3)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text(LocalizationHelper.localized("Speed & Altitude"))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 200)
             .padding()
-            .background(Color(UIColor.darkGray))
+            .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(12)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
