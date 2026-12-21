@@ -300,7 +300,7 @@ struct RideBoundedInspectionChart: View {
                             var rule = Path()
                             rule.move(to: CGPoint(x: x, y: 0))
                             rule.addLine(to: CGPoint(x: x, y: size.height))
-                            ctx.stroke(rule, with: .color(.white.opacity(0.9)), lineWidth: 2)
+                            ctx.stroke(rule, with: .color(Color(UIColor.label).opacity(0.75)), lineWidth: 2)
 
                             let s = readModel.samples[idx]
                             let sY = topPad + usableH - CGFloat((min(max(s.speedMps * 3.6, minSpeed), maxSpeed) - minSpeed) / speedRange) * usableH
@@ -387,7 +387,7 @@ struct RideBoundedInspectionChart: View {
             }
             .frame(height: chartHeight)
             .padding(10)
-            .background(Color(UIColor.darkGray))
+            .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(12)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(ChartAccessibility.description(points: points, unit: unitSettings.unit))

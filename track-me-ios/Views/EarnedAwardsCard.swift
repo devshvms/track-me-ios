@@ -84,7 +84,7 @@ struct EarnedAwardsCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
-            .background(Color(UIColor.darkGray))
+            .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(16)
         }
     }

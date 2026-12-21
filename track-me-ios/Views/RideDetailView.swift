@@ -6,6 +6,7 @@ struct RideDetailView: View {
     @Bindable var ride: Ride
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var unitSettings = UnitSettings.shared
     
     // UI States
@@ -729,7 +730,7 @@ struct RideDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ride Stats")
                     .font(.title2).bold()
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                     .accessibilityAddTraits(.isHeader)
 
                 // TASK-229: start time reads as a caption under the heading, not as a grid cell. In
@@ -737,10 +738,16 @@ struct RideDetailView: View {
                 // which drops the half a rider is looking for and says less than 1.8.4 did.
                 Text(dateStr)
                     .font(.subheadline)
-                    .foregroundColor(.gray)
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if showLiveBadge || showGroupBadge {
+                    let liveInk = colorScheme == .dark
+                        ? liveCyan
+                        : Color(red: 21.0 / 255.0, green: 94.0 / 255.0, blue: 117.0 / 255.0) // #155E75, 5.50:1 on Light card
+                    let groupInk = colorScheme == .dark
+                        ? Color(red: 165.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0) // #A5B4FC, 6.89:1 on Dark card
+                        : Color(red: 67.0 / 255.0, green: 56.0 / 255.0, blue: 202.0 / 255.0) // #4338CA, 5.28:1 on Light card
                     HStack(spacing: 8) {
                         if showLiveBadge {
                             let label = ride.liveShareMode == LiveShareIntervals.modePartial
@@ -751,7 +758,7 @@ struct RideDetailView: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(liveCyan.opacity(0.20), in: Capsule())
-                                .foregroundStyle(liveCyan)
+                                .foregroundStyle(liveInk)
                         }
                         if showGroupBadge {
                             let label: String = {
@@ -765,7 +772,7 @@ struct RideDetailView: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(Color.indigo.opacity(0.24), in: Capsule())
-                                .foregroundStyle(Color(red: 165.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0))
+                                .foregroundStyle(groupInk)
                         }
                     }
                     .padding(.top, 2)
@@ -814,7 +821,7 @@ struct RideDetailView: View {
             }
         }
         .padding(16)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
 
@@ -844,7 +851,7 @@ struct RideDetailView: View {
             }
         }
         .padding(20)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
     
@@ -860,7 +867,7 @@ struct RideDetailView: View {
         VStack(spacing: 0) {
             Text(LocalizationHelper.localized(title))
                 .font(.caption2.weight(.semibold))
-                .foregroundColor(.gray)
+                .foregroundColor(.secondary)
                 // TASK-240, Android parity. Two lines, always: without a reserved second line a
                 // cell whose label wraps pushes its value out of line with its neighbours', and
                 // the row reads as misaligned. Sizing for English is not enough — "GPS signal
@@ -869,7 +876,7 @@ struct RideDetailView: View {
                 .multilineTextAlignment(.center)
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
