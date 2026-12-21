@@ -1,3 +1,5 @@
 TrackMe 1.9.6
-• Amplía un recorrido guardado y desliza el dedo por el gráfico para localizar ese momento en el mapa.
-• Consulta dónde hiciste una pausa y cuánto duró cada parada.
+• Explora tus rutas: mapa y gráfico juntos. Ve a cualquier momento y revisa todas las pausas.
+• Carreras y paseos: marcas de km, primeros 5 y 10 km y récords personales.
+• Nuevas tarjetas para compartir: postal, recibo de entreno o pegatinas de fotos. La ubicación solo aparece si la añades.
+• Corregido un cierre que podía cortar la grabación al terminar Live Share.
