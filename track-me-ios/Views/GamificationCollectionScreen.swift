@@ -27,6 +27,7 @@ struct GamificationCollectionScreen: View {
     @State private var selected: Int?
     @State private var illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
     @State private var inspectedStage: Int?
+    @State private var cardBounds: CGRect?
     @State private var drawn: CGFloat = 0
     @State private var bloomTick: Int = 0
     @State private var dismissTask: Task<Void, Never>?
@@ -47,11 +48,12 @@ struct GamificationCollectionScreen: View {
             if landscape {
                 HStack(spacing: 12) {
                     trail.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    VStack(spacing: 12) {
-                        hint
-                        readout
-                        milestoneRail
-                        runWalkLink
+                    VStack {
+                        if illustratedTrail && dynamicTypeSize.isAccessibilitySize {
+                            ScrollView { landscapeReadout }
+                        } else {
+                            landscapeReadout
+                        }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -107,6 +109,15 @@ struct GamificationCollectionScreen: View {
 
     // MARK: - Trail
 
+    private var landscapeReadout: some View {
+        VStack(spacing: 12) {
+            hint
+            readout
+            milestoneRail
+            runWalkLink
+        }
+    }
+
     @ViewBuilder
     private var runWalkLink: some View {
         if !runWalkSections.isEmpty {
@@ -141,7 +152,8 @@ struct GamificationCollectionScreen: View {
                         stage: Binding(get: { inspectedStage ?? levelIndex }, set: { inspectedStage = $0 }),
                         currentLevel: levelIndex,
                         dark: isDark,
-                        reduceMotion: reduceMotion
+                        reduceMotion: reduceMotion,
+                        cardBounds: selected == nil ? nil : cardBounds
                     )
                     .frame(width: board.width, height: board.height)
                 }
@@ -170,6 +182,7 @@ struct GamificationCollectionScreen: View {
                 }
             }
             .frame(width: board.width, height: board.height)
+            .coordinateSpace(name: "gamificationTrailBoard")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { dismiss() }
@@ -309,7 +322,11 @@ struct GamificationCollectionScreen: View {
         return ZStack {
             // The soft field, the crisp ring, the white collar, the core: a location puck reads as
             // one because of the layering, not because of any single circle.
-            Circle().fill(accent.opacity(0.20))
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !illustratedTrail)) { timeline in
+                let pulse = (reduceMotion || !illustratedTrail) ? 0
+                    : 0.5 + 0.5 * cos(timeline.date.timeIntervalSinceReferenceDate * .pi / 1.4)
+                Circle().fill(accent.opacity(0.20 - 0.08 * pulse))
+            }
             Circle().strokeBorder(accent.opacity(0.55), lineWidth: size * 0.05).frame(width: size * 0.72, height: size * 0.72)
             Circle().fill(Color(.systemBackground)).frame(width: size * 0.50, height: size * 0.50)
             Circle().fill(accent).frame(width: size * 0.36, height: size * 0.36)
@@ -345,6 +362,11 @@ struct GamificationCollectionScreen: View {
             .padding(.vertical, 9)
             .frame(width: cardWidth, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("gamificationTrailBoard"))
+            } action: { bounds in
+                if illustratedTrail { cardBounds = bounds }
+            }
             .position(x: clampedX + cardWidth / 2, y: y)
     }
 
@@ -551,6 +573,7 @@ private struct GamificationLandscape: View {
     let currentLevel: Int
     let dark: Bool
     let reduceMotion: Bool
+    let cardBounds: CGRect?
 
     private static let stages = [
         "progress_trail_starter_town",
@@ -584,6 +607,18 @@ private struct GamificationLandscape: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .mask {
+                if let cardBounds {
+                    // Remove landmarks near the open card while leaving the path and sky intact.
+                    Canvas { context, size in
+                        var visible = Path(CGRect(origin: .zero, size: size))
+                        visible.addRect(cardBounds.insetBy(dx: -24, dy: -24))
+                        context.fill(visible, with: .color(.white), style: FillStyle(eoFill: true))
+                    }
+                } else {
+                    Rectangle()
+                }
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .accessibilityHidden(true)
