@@ -328,6 +328,11 @@ class TelemetryManager {
         ]
     }
 
+    func trackRideJoin(created: Bool, legs: Int) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(created ? "ride_join_created" : "ride_join_undone", properties: ["legs": legs])
+    }
+
     func trackRideCompleted(
         durationSeconds: Int64,
         distanceKm: Double,

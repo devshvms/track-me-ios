@@ -1,0 +1,3 @@
+TrackMe 1.9.6
+• Amplie um trajeto salvo e deslize o dedo pelo gráfico para ver no mapa onde você estava naquele momento.
+• Confira onde você parou e quanto tempo durou cada pausa.

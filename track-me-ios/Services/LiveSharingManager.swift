@@ -241,12 +241,16 @@ class LiveSharingManager {
     /// TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
     /// period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
     /// cadence, and the switch off is exactly the shipped behaviour.
-    private func pushInterval(_ eval: ZeroViewerHibernationEvaluation) -> (interval: TimeInterval, idle: Bool) {
-        let idle = LivePresence.isIdle(
+    var isIdleMinute: Bool {
+        isActive && LivePresence.isIdle(
             enabled: FeatureFlagsManager.shared.isEnabled(.rxLiveIdleCadence),
             track: presenceTrack(for: sessionId),
             now: LivePresence.now()
         )
+    }
+
+    private func pushInterval(_ eval: ZeroViewerHibernationEvaluation) -> (interval: TimeInterval, idle: Bool) {
+        let idle = isIdleMinute
         return (LivePresence.interval(shipped: eval.effectiveInterval, idle: idle), idle)
     }
 
@@ -793,6 +797,9 @@ class LiveSharingManager {
             "isPaused": isPaused,
             "timestamp": ISO8601DateFormatter().string(from: loc.timestamp)
         ]
+        if !isPaused {
+            body["sampledAtMs"] = Int64(loc.timestamp.timeIntervalSince1970 * 1000)
+        }
         if isPaused {
             let normalized = pauseReason?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if normalized == "auto" || normalized == "manual" {

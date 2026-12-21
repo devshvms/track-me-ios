@@ -1829,6 +1829,7 @@ final class LiveShareV193Tests: XCTestCase {
         XCTAssertEqual(pausedBody["isPaused"] as? Bool, true)
         XCTAssertEqual(pausedBody["pauseReason"] as? String, "auto")
         XCTAssertEqual(pausedBody["speed"] as? Double ?? -1, 0.0, accuracy: 0.0001)
+        XCTAssertNil(pausedBody["sampledAtMs"])
         XCTAssertNil(pausedBody["heading"])
         XCTAssertEqual(pausedBody["batteryLevel"] as? Int, 84)
 
@@ -1840,6 +1841,7 @@ final class LiveShareV193Tests: XCTestCase {
             pauseReason: "manual"
         )
         XCTAssertEqual(activeBody["isPaused"] as? Bool, false)
+        XCTAssertEqual(activeBody["sampledAtMs"] as? Int64, 1_700_000_000_000)
         XCTAssertNil(activeBody["pauseReason"])
         XCTAssertEqual(activeBody["speed"] as? Double ?? 0, 21.6, accuracy: 0.05)
         XCTAssertEqual(activeBody["heading"] as? Double ?? 0, 142.0, accuracy: 0.01)

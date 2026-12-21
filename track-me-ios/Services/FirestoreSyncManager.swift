@@ -124,7 +124,7 @@ class FirestoreSyncManager {
         }
         guard isEligible else { return false }
         guard let uid = Auth.auth().currentUser?.uid else { return false }
-        let rideRef = db.collection("users").document(uid).collection("rides").document(ride.id.uuidString)
+        let rideRef = db.collection("users").document(uid).collection("rides").document(ride.joinKey)
         let key = rideRef.path
         await rideOperationGate.acquire(key)
         do {
@@ -156,6 +156,7 @@ class FirestoreSyncManager {
             "startTime": ride.startTime,
             "endTime": ride.endTime ?? NSNull(),
             "sourceInfo": ride.sourceInfo,
+            "source": ride.source,
             "title": ride.title ?? "",
             "persona": ride.persona,
             "startZoneId": ride.startZoneId ?? NSNull(),
@@ -206,7 +207,7 @@ class FirestoreSyncManager {
 
         await MainActor.run {
             ride.isSynced = true
-            ride.firestoreId = ride.id.uuidString
+            ride.firestoreId = rideRef.documentID
             ride.cloudChunkCount = chunkCount
             try? DataRepository.shared.container?.mainContext.save()
             UserDefaults.standard.set(Date(), forKey: Self.lastSyncTimestampKey)
@@ -437,7 +438,22 @@ class FirestoreSyncManager {
     private static let numericStartTimeCeiling: Int64 = 9_999_999_999_999
 
     // MARK: - Download & Insert Helper
-    private func downloadAndInsert(uid: String, limit: Int?, completion: @escaping (Bool) -> Void) {
+    private func downloadAndInsert(uid: String, limit: Int?, completion rawCompletion: @escaping (Bool) -> Void) {
+        let completion: (Bool) -> Void = { success in
+            Task { @MainActor in
+                guard success, RideJoins.enabled, let container = DataRepository.shared.container else {
+                    rawCompletion(success)
+                    return
+                }
+                do {
+                    try await RideJoinSync.reconcile(db: self.db, uid: uid, container: container)
+                } catch {
+                    // Join metadata can be retried independently of a successful ride backup.
+                    CrashlyticsErrorLogger.shared.recordError(error)
+                }
+                rawCompletion(true)
+            }
+        }
         let rides = db.collection("users").document(uid).collection("rides")
 
         guard let limit = limit else {
@@ -772,7 +788,7 @@ class FirestoreSyncManager {
         // Android SOS builds even when the account is deleted from iOS. Deleting a Firestore parent
         // document never deletes its subcollections; without these queries, legacy contact phone
         // numbers and delivery logs become orphaned after Firebase Auth is removed.
-        for legacyCollection in ["emergency_config", "emergency_logs"] {
+        for legacyCollection in ["emergency_config", "emergency_logs", "ride_groups"] {
             let legacy = try await userRef.collection(legacyCollection).getDocuments()
             try await commitDeleteBatches(
                 childRefs: legacy.documents.map(\.reference),

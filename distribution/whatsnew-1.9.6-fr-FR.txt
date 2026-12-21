@@ -1,0 +1,3 @@
+TrackMe 1.9.6
+• Zoomez sur un trajet enregistré et faites glisser le doigt sur le graphique pour retrouver le même instant sur la carte.
+• Visualisez vos pauses et la durée de chaque arrêt.

@@ -203,13 +203,22 @@ actor HomeDashboardWorker {
         let cloudDuration = Int64(UserDefaults.standard.integer(forKey: "cloudLifetimeActiveDurationMillis"))
         let cloudDistance = UserDefaults.standard.double(forKey: "cloudLifetimeDistanceMeters")
         let cloudCount = UserDefaults.standard.integer(forKey: "cloudLifetimeRidesCount")
+        var joins: [JoinedActivity] = []
+        if RideJoins.enabled {
+            let originals = try modelContext.fetch(FetchDescriptor<Ride>())
+            joins = try RideJoins.active(in: modelContext, rides: originals)
+        }
+        let duplicateCloudRows = joins.reduce(0) { total, activity in
+            total + max(0, activity.legs.filter(\.isSynced).count - 1)
+        }
         let summary = HomeDashboardSelector.select(
             rides: metadata,
             now: now,
             fallbackTimeZone: timeZone,
             cloudLifetimeDurationMillis: cloudDuration,
             cloudLifetimeDistanceMeters: cloudDistance,
-            cloudLifetimeActivityCount: cloudCount
+            cloudLifetimeActivityCount: max(0, cloudCount - duplicateCloudRows),
+            joinedLegs: joins.map { $0.legs.map(\.id) }
         )
         let payload = try JSONEncoder().encode(summary)
         let epochDay = HomeCalendar.epochDay(for: now, timeZone: timeZone)

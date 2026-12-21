@@ -27,6 +27,7 @@ struct DownloadedRide: Equatable {
     var liveShareMode: String? = nil
     var liveShareIntervalsJson: String? = nil
     var earnedAchievementsJson: String? = nil
+    var source: String = RideSource.recorded
 
     var persistedAggregate: RideAggregateSnapshot? {
         guard let distanceMeters,
@@ -147,7 +148,8 @@ extension FirestoreSyncManager {
             isBroadcasted: (data["isBroadcasted"] as? Bool) ?? ((data["liveShareMode"] as? String) != nil),
             liveShareMode: data["liveShareMode"] as? String,
             liveShareIntervalsJson: data["liveShareIntervalsJson"] as? String,
-            earnedAchievementsJson: data["earnedAchievementsJson"] as? String
+            earnedAchievementsJson: data["earnedAchievementsJson"] as? String,
+            source: data["source"] as? String ?? RideSource.recorded
         )
     }
 }
