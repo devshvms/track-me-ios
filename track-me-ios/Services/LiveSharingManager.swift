@@ -48,6 +48,11 @@ class LiveSharingManager {
     private var consecutivePushFailures = 0
     private var nextEligiblePushTime = Date.distantPast
     private var lastReportedZeroViewerHibernating: Bool?
+
+    /// TASK-426: viewer presence learned from upload replies, kept with its session so a new
+    /// session, a stop or a relaunch starts with nothing known. Not observed: it changes on every
+    /// reply, and nothing on screen shows it.
+    @ObservationIgnored private var presence: (sessionId: String, track: PresenceTrack)?
     private var isTrackingPaused = false
     private var trackingPauseReason: String?
     private var pausedAnchorCoordinate: CLLocationCoordinate2D?
@@ -178,6 +183,11 @@ class LiveSharingManager {
         self.errorLogger = errorLogger
     }
 
+    // Xcode 26's simulator runtime can synthesize a main-actor-isolated destructor and abort while
+    // tearing down under XCTest (same workaround as FeatureFlagsManager). The app's shared instance
+    // is never released, so this only matters to tests that make their own.
+    nonisolated deinit {}
+
     private func withAuthToken(forceRefresh: Bool = false, _ completion: @escaping (String?) -> Void) {
         guard let user = Auth.auth().currentUser else {
             completion(nil)
@@ -214,6 +224,30 @@ class LiveSharingManager {
             configuredInterval: settings.configured,
             isPowerSaveOrLowBattery: settings.powerSave
         ).effectiveInterval
+    }
+
+    func presenceTrack(for sessionId: String?) -> PresenceTrack {
+        guard let sessionId, let presence, presence.sessionId == sessionId else { return PresenceTrack() }
+        return presence.track
+    }
+
+    /// TASK-426: records what an upload reply said about viewers, for the session that sent it. A
+    /// reply that lands after its session ended or was replaced changes nothing.
+    func recordUploadReply(_ data: Data, for sessionId: String, receivedAt: TimeInterval = LivePresence.now()) {
+        guard self.sessionId == sessionId else { return }
+        presence = (sessionId, presenceTrack(for: sessionId).after(LivePresence.parse(data: data, receivedAt: receivedAt)))
+    }
+
+    /// TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
+    /// period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
+    /// cadence, and the switch off is exactly the shipped behaviour.
+    private func pushInterval(_ eval: ZeroViewerHibernationEvaluation) -> (interval: TimeInterval, idle: Bool) {
+        let idle = LivePresence.isIdle(
+            enabled: FeatureFlagsManager.shared.isEnabled(.rxLiveIdleCadence),
+            track: presenceTrack(for: sessionId),
+            now: LivePresence.now()
+        )
+        return (LivePresence.interval(shipped: eval.effectiveInterval, idle: idle), idle)
     }
 
     @discardableResult
@@ -844,9 +878,11 @@ class LiveSharingManager {
                             let viewers = Self.parseActiveViewers(data: data, fallback: self.activeViewers)
                             self.activeViewers = viewers
                             self.zeroViewersSince = viewers > 0 ? nil : (self.zeroViewersSince ?? self.sessionStartTime ?? now)
+                            self.recordUploadReply(data, for: sessionId)
                         }
                         let eval = self.syncZeroViewerHibernationIfNeeded(now: now)
-                        let nextInterval = isPaused ? max(eval.effectiveInterval, Self.pausedKeepaliveMinInterval) : eval.effectiveInterval
+                        let interval = self.pushInterval(eval).interval
+                        let nextInterval = isPaused ? max(interval, Self.pausedKeepaliveMinInterval) : interval
                         self.nextEligiblePushTime = now.addingTimeInterval(nextInterval)
                     case .some(404):
                         self.isPushInProgress = false
@@ -880,8 +916,9 @@ class LiveSharingManager {
 
     private func computeNextPushFailureTime(now: Date = Date()) -> Date {
         let eval = syncZeroViewerHibernationIfNeeded(now: now)
-        let base = eval.effectiveInterval
-        let maxDelay = max(15.0, base + (eval.isHibernating ? 15.0 : 0.0))
+        let push = pushInterval(eval)
+        let base = push.interval
+        let maxDelay = max(15.0, base + ((eval.isHibernating || push.idle) ? 15.0 : 0.0))
         let delay = Self.computePushBackoffDelay(
             consecutiveFailures: consecutivePushFailures,
             baseInterval: base,
