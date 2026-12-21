@@ -20,8 +20,6 @@ struct RideChartControlsBar: View {
     let showAutoPauses: Bool
     let hasAutoPauses: Bool
     let onToggleAutoPauses: () -> Void
-    let onZoomIn: () -> Void
-    let onZoomOut: () -> Void
     let onReset: () -> Void
     let onExpand: (() -> Void)?
 
@@ -47,23 +45,7 @@ struct RideChartControlsBar: View {
 
             Spacer(minLength: 4)
 
-            Button(action: onZoomOut) {
-                Image(systemName: "minus.magnifyingglass")
-                    .font(.subheadline)
-                    .frame(width: 44, height: 44)
-            }
-            .disabled(!viewport.isZoomed)
-            .accessibilityLabel(LocalizationHelper.localized("Zoom out"))
-
-            Button(action: onZoomIn) {
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.subheadline)
-                    .frame(width: 44, height: 44)
-            }
-            .disabled(viewport.span <= RideChartViewport.minSpan + 0.001)
-            .accessibilityLabel(LocalizationHelper.localized("Zoom in"))
-
-            if viewport.isZoomed {
+            if onExpand != nil && viewport.isZoomed {
                 Button(LocalizationHelper.localized("Full ride"), action: onReset)
                     .font(.caption.weight(.semibold))
             }
@@ -154,6 +136,8 @@ struct RideBoundedInspectionChart: View {
     let onScrub: (Int) -> Void
     let liveShareIntervals: [LiveShareInterval]
     var chartHeight: CGFloat = 190
+    var onScrubFinished: () -> Void = {}
+    var onFullRide: (() -> Void)?
 
     @ObservedObject private var unitSettings = UnitSettings.shared
     @State private var pinchStartViewport: RideChartViewport? = nil
@@ -360,6 +344,7 @@ struct RideBoundedInspectionChart: View {
                         } else {
                             onScrub(min(max(readModel.nearestRawIndex(forVisualX: targetX), 0), max(0, points.count - 1)))
                         }
+                        onScrubFinished()
                     }
                 )
                 .simultaneousGesture(
@@ -368,6 +353,9 @@ struct RideBoundedInspectionChart: View {
                         let frac = Double(min(max(value.location.x / width, 0), 1))
                         let targetX = domainLo + frac * domainSpan
                         onScrub(min(max(readModel.nearestRawIndex(forVisualX: targetX), 0), max(0, points.count - 1)))
+                    }
+                    .onEnded { value in
+                        if abs(value.translation.width) > abs(value.translation.height) { onScrubFinished() }
                     }
                 )
                 .simultaneousGesture(
@@ -392,6 +380,15 @@ struct RideBoundedInspectionChart: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(ChartAccessibility.description(points: points, unit: unitSettings.unit))
             .accessibilityValue(accessibilityValueText(activePause: activePause))
+            .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom in"))) {
+                viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: scrubIndex))
+            }
+            .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom out"))) {
+                viewport = viewport.zoomOut(anchorFraction: readModel.fraction(forRawIndex: scrubIndex))
+            }
+            .accessibilityAction(named: Text(LocalizationHelper.localized("Full ride"))) {
+                if let onFullRide { onFullRide() } else { viewport = .full }
+            }
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment:
@@ -399,8 +396,9 @@ struct RideBoundedInspectionChart: View {
                 case .decrement:
                     onScrub(max(scrubIndex - 1, 0))
                 @unknown default:
-                    break
+                    return
                 }
+                onScrubFinished()
             }
 
             if viewport.isZoomed {
@@ -461,64 +459,50 @@ struct RideBoundedInspectionChart: View {
     }
 }
 
-struct ExpandedRideChartSheet: View {
+struct SplitRideInspectionSheet: View {
+    let recordedRuns: [[GPSPoint]]
+    let gapJoins: [[CLLocationCoordinate2D]]
+    let coordinates: [CLLocationCoordinate2D]
+    let bounds: MapCameraBounds
+    @Binding var cameraRegion: MKCoordinateRegion
+    @Binding var mapStyle: TrackMeMapStyle
+    let defaultRegion: MKCoordinateRegion
+    let showRunWalkOverlay: Bool
+    let ridePersona: RidePersona
+    let displayRuns: [[CLLocationCoordinate2D]]
+    let overviewClusters: [RouteMarkerCluster]
+    let zoomedClusters: [RouteMarkerCluster]
+    let rideStartDate: Date
+    let unit: UnitSystem
     let points: [GPSPoint]
     let readModel: RideChartReadModel
     @Binding var viewport: RideChartViewport
-    let showAutoPauses: Bool
-    let onToggleAutoPauses: () -> Void
+    @Binding var showAutoPauses: Bool
     @Binding var scrubIndex: Int?
     let distanceTextAt: (Int) -> String
     let liveShareIntervals: [LiveShareInterval]
     @Environment(\.dismiss) private var dismiss
+    @State private var mapMarkerIndex: Int?
+    @State private var lastMarkerUpdate: ContinuousClock.Instant?
+    @State private var cameraCommand = InspectionCameraCommand()
 
     var body: some View {
-        let safeIdx = min(max(scrubIndex ?? max(0, points.count - 1), 0), max(0, points.count - 1))
         NavigationStack {
             GeometryReader { geo in
-                let dynamicHeight = min(340, max(150, geo.size.height * 0.56))
-                VStack(spacing: 12) {
-                    RideChartControlsBar(
-                        viewport: viewport,
-                        showAutoPauses: showAutoPauses,
-                        hasAutoPauses: !readModel.autoPauseIntervals.isEmpty,
-                        onToggleAutoPauses: onToggleAutoPauses,
-                        onZoomIn: { viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
-                        onZoomOut: { viewport = viewport.zoomOut(anchorFraction: readModel.fraction(forRawIndex: safeIdx)) },
-                        onReset: { viewport = .full },
-                        onExpand: nil
-                    )
-                    RideBoundedInspectionChart(
-                        points: points,
-                        readModel: readModel,
-                        viewport: $viewport,
-                        showAutoPauses: showAutoPauses,
-                        scrubIndex: safeIdx,
-                        onScrub: { scrubIndex = $0 },
-                        liveShareIntervals: liveShareIntervals,
-                        chartHeight: dynamicHeight
-                    )
-                    RideInspectorSummaryRow(
-                        readModel: readModel,
-                        scrubIndex: safeIdx,
-                        distanceText: distanceTextAt(safeIdx),
-                        isLiveWindow: points.indices.contains(safeIdx) && LiveShareIntervals.containsDate(liveShareIntervals, date: points[safeIdx].timestamp),
-                        showAutoPauses: showAutoPauses,
-                        onFocusPause: { pause in
-                            if readModel.maxVisualX > 0 {
-                                let pad = max(pause.endVisualX - pause.startVisualX, readModel.maxVisualX * 0.01) * 0.5
-                                viewport = viewport.focusInterval(
-                                    start: (pause.startVisualX - pad) / readModel.maxVisualX,
-                                    end: (pause.endVisualX + pad) / readModel.maxVisualX
-                                )
-                            }
-                        }
-                    )
-                    Spacer(minLength: 0)
+                let landscape = geo.size.width > geo.size.height
+                if landscape {
+                    HStack(spacing: 0) {
+                        map.frame(width: geo.size.width * 0.55)
+                        chart(height: geo.size.height)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        map.frame(height: geo.size.height * 0.55)
+                        chart(height: geo.size.height * 0.45)
+                    }
                 }
-                .padding()
             }
-            .navigationTitle(LocalizationHelper.localized("Speed & Altitude"))
+            .navigationTitle(LocalizationHelper.localized("Ride Details"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -526,10 +510,101 @@ struct ExpandedRideChartSheet: View {
                 }
             }
         }
+        .onAppear { mapMarkerIndex = scrubIndex ?? points.indices.last }
+    }
+
+    private var map: some View {
+        SplitRideMapPane(
+            recordedRuns: recordedRuns, gapJoins: gapJoins, coordinates: coordinates,
+            bounds: bounds, cameraRegion: $cameraRegion, mapStyle: $mapStyle,
+            scrubIndex: mapMarkerIndex, defaultRegion: defaultRegion,
+            showRunWalkOverlay: showRunWalkOverlay, ridePersona: ridePersona,
+            displayRuns: displayRuns, overviewClusters: overviewClusters, zoomedClusters: zoomedClusters,
+            rideStartDate: rideStartDate, unit: unit, cameraCommand: cameraCommand,
+            onSelectScrubIndex: { index in
+                scrubIndex = index
+                mapMarkerIndex = index
+                let selected = readModel.fraction(forRawIndex: index)
+                if !(viewport.startFraction...viewport.endFraction).contains(selected) {
+                    viewport = viewport.panBy(deltaFraction: selected - (viewport.startFraction + viewport.endFraction) / 2)
+                }
+            },
+            onFullRide: reset
+        )
+    }
+
+    private func chart(height: CGFloat) -> some View {
+        let selected = min(max(scrubIndex ?? points.count - 1, 0), max(points.count - 1, 0))
+        let hasPauseControl = !readModel.autoPauseIntervals.isEmpty
+        return VStack(spacing: 4) {
+            if hasPauseControl {
+                RideChartControlsBar(
+                    viewport: viewport, showAutoPauses: showAutoPauses, hasAutoPauses: true,
+                    onToggleAutoPauses: {
+                        showAutoPauses.toggle()
+                        TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
+                    },
+                    onReset: reset, onExpand: nil
+                )
+            }
+            if readModel.isPlottable {
+                RideBoundedInspectionChart(
+                    points: points, readModel: readModel, viewport: $viewport,
+                    showAutoPauses: showAutoPauses, scrubIndex: selected,
+                    onScrub: { index in
+                        scrubIndex = index
+                        let now = ContinuousClock.now
+                        if lastMarkerUpdate.map({ $0.duration(to: now) >= .milliseconds(50) }) ?? true {
+                            mapMarkerIndex = index
+                            lastMarkerUpdate = now
+                        }
+                    },
+                    liveShareIntervals: liveShareIntervals,
+                    chartHeight: max(60, height - (hasPauseControl ? 147 : 110)),
+                    onScrubFinished: commitScrub, onFullRide: reset
+                )
+                RideInspectorSummaryRow(
+                    readModel: readModel, scrubIndex: selected, distanceText: distanceTextAt(selected),
+                    isLiveWindow: points.indices.contains(selected) && LiveShareIntervals.containsDate(
+                        liveShareIntervals, date: points[selected].timestamp
+                    ),
+                    showAutoPauses: showAutoPauses
+                )
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button(action: reset) {
+                Label(LocalizationHelper.localized("Full ride"), systemImage: "arrow.counterclockwise")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.thinMaterial, in: Capsule())
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func commitScrub() {
+        mapMarkerIndex = scrubIndex
+        lastMarkerUpdate = ContinuousClock.now
+        cameraCommand = InspectionCameraCommand(index: scrubIndex)
+    }
+
+    private func reset() {
+        viewport = .full
+        cameraCommand = InspectionCameraCommand(reset: true)
     }
 }
 
-struct ExpandedRideMapSheet: View {
+struct InspectionCameraCommand: Equatable {
+    private let revision = UUID()
+    var index: Int?
+    var reset = false
+}
+
+private struct SplitRideMapPane: View {
     let recordedRuns: [[GPSPoint]]
     let gapJoins: [[CLLocationCoordinate2D]]
     let coordinates: [CLLocationCoordinate2D]
@@ -537,7 +612,7 @@ struct ExpandedRideMapSheet: View {
     @Binding var cameraRegion: MKCoordinateRegion
     @Binding var mapStyle: TrackMeMapStyle
     let scrubIndex: Int?
-    let onResetCamera: () -> MKCoordinateRegion
+    let defaultRegion: MKCoordinateRegion
     let showRunWalkOverlay: Bool
     let ridePersona: RidePersona
     let displayRuns: [[CLLocationCoordinate2D]]
@@ -546,10 +621,13 @@ struct ExpandedRideMapSheet: View {
     let rideStartDate: Date
     let unit: UnitSystem
     let onSelectScrubIndex: ((Int) -> Void)?
-    @Environment(\.dismiss) private var dismiss
+    let cameraCommand: InspectionCameraCommand
+    let onFullRide: () -> Void
 
     @State private var position: MapCameraPosition
     @State private var activePassCluster: RouteMarkerCluster? = nil
+    @State private var visibleClusters: [RouteMarkerCluster] = []
+    @State private var displayedRegion: MKCoordinateRegion
 
     init(
         recordedRuns: [[GPSPoint]],
@@ -559,7 +637,7 @@ struct ExpandedRideMapSheet: View {
         cameraRegion: Binding<MKCoordinateRegion>,
         mapStyle: Binding<TrackMeMapStyle>,
         scrubIndex: Int?,
-        onResetCamera: @escaping () -> MKCoordinateRegion,
+        defaultRegion: MKCoordinateRegion,
         showRunWalkOverlay: Bool = false,
         ridePersona: RidePersona = .auto,
         displayRuns: [[CLLocationCoordinate2D]] = [],
@@ -567,7 +645,9 @@ struct ExpandedRideMapSheet: View {
         zoomedClusters: [RouteMarkerCluster] = [],
         rideStartDate: Date = Date(),
         unit: UnitSystem = .metric,
-        onSelectScrubIndex: ((Int) -> Void)? = nil
+        cameraCommand: InspectionCameraCommand,
+        onSelectScrubIndex: ((Int) -> Void)? = nil,
+        onFullRide: @escaping () -> Void
     ) {
         self.recordedRuns = recordedRuns
         self.gapJoins = gapJoins
@@ -576,7 +656,10 @@ struct ExpandedRideMapSheet: View {
         self._cameraRegion = cameraRegion
         self._mapStyle = mapStyle
         self.scrubIndex = scrubIndex
-        self.onResetCamera = onResetCamera
+        self.defaultRegion = defaultRegion
+        self.cameraCommand = cameraCommand
+        self.onFullRide = onFullRide
+        self._displayedRegion = State(initialValue: cameraRegion.wrappedValue)
         self.showRunWalkOverlay = showRunWalkOverlay
         self.ridePersona = ridePersona
         self.displayRuns = displayRuns
@@ -589,26 +672,26 @@ struct ExpandedRideMapSheet: View {
     }
 
     var body: some View {
-        let isOverviewScale = max(cameraRegion.span.latitudeDelta, cameraRegion.span.longitudeDelta) > 0.012
+        let isOverviewScale = max(displayedRegion.span.latitudeDelta, displayedRegion.span.longitudeDelta) > 0.012
         let runStrokeWidth = showRunWalkOverlay
             ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
             : 5.0
-        let activeClusters = showRunWalkOverlay ? (isOverviewScale ? overviewClusters : zoomedClusters) : []
         let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !displayRuns.isEmpty
             ? displayRuns
             : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
 
-        ZStack(alignment: .topLeading) {
-            Map(position: $position, bounds: bounds) {
+        GeometryReader { layout in
+            MapReader { proxy in
+                Map(position: $position, bounds: bounds) {
                 ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, line in
                     if line.count >= 2 {
                         MapPolyline(coordinates: line)
                             .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
                     }
                 }
-                ForEach(activeClusters) { cluster in
+                ForEach(showRunWalkOverlay ? visibleClusters : []) { cluster in
                     let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
-                    Annotation(cluster.label, coordinate: cluster.coordinate) {
+                    Annotation(cluster.label, coordinate: cluster.coordinate, anchor: .bottom) {
                         Button {
                             if cluster.isMultiPass {
                                 activePassCluster = cluster
@@ -649,53 +732,37 @@ struct ExpandedRideMapSheet: View {
                     }
                 }
             }
-            .mapStyle(mapStyle.mapKitStyle)
-            .onMapCameraChange { context in
-                cameraRegion = context.region
-            }
-            .ignoresSafeArea()
-
-            HStack {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.headline)
-                        .foregroundColor(.primary)
-                        .padding(12)
-                        .background(.regularMaterial, in: Circle())
-                        .shadow(radius: 4)
+                .mapStyle(mapStyle.mapKitStyle)
+                .onMapCameraChange(frequency: .continuous) { context in
+                    displayedRegion = context.region
+                    updateMarkers(proxy, size: layout.size, region: context.region)
                 }
-                .accessibilityLabel(LocalizationHelper.localized("Done"))
-
-                Spacer()
-
-                MapStyleMenu(selection: $mapStyle) {
-                    Image(systemName: "map")
-                        .font(.title3)
-                        .foregroundColor(.primary)
-                        .padding(12)
-                        .background(.regularMaterial, in: Circle())
-                        .shadow(radius: 4)
+                .onMapCameraChange(frequency: .onEnd) { context in
+                    cameraRegion = context.region
+                }
+                .onChange(of: layout.size, initial: true) { _, size in
+                    updateMarkers(proxy, size: size, region: displayedRegion)
+                }
+                .onChange(of: cameraCommand) { _, command in
+                    if command.reset {
+                        position = .region(defaultRegion)
+                    } else if let index = command.index, coordinates.indices.contains(index) {
+                        position = .region(MKCoordinateRegion(center: coordinates[index], span: displayedRegion.span))
+                    }
+                }
+                .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom in"))) { zoom(0.5) }
+                .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom out"))) { zoom(2) }
+                .accessibilityAction(named: Text(LocalizationHelper.localized("Full ride"))) { onFullRide() }
+                .overlay(alignment: .topTrailing) {
+                    MapStyleMenu(selection: $mapStyle) {
+                        Image(systemName: "map")
+                            .font(.headline)
+                            .padding(12)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                    .padding(8)
                 }
             }
-            .padding()
-
-            VStack {
-                Spacer()
-                Button(action: {
-                    let reset = onResetCamera()
-                    cameraRegion = reset
-                    position = .region(reset)
-                }) {
-                    Label(LocalizationHelper.localized("Full ride"), systemImage: "arrow.counterclockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(radius: 4)
-                }
-                .padding(.bottom, 28)
-            }
-            .frame(maxWidth: .infinity)
         }
         .sheet(item: $activePassCluster) { cluster in
             RoutePassPickerSheet(
@@ -708,6 +775,22 @@ struct ExpandedRideMapSheet: View {
             )
         }
     }
+
+    private func updateMarkers(_ proxy: MapProxy, size: CGSize, region: MKCoordinateRegion) {
+        let overview = max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+        let clusters = showRunWalkOverlay ? (overview ? overviewClusters : zoomedClusters) : []
+        let next = InspectionViewport.spaced(clusters, in: size) { proxy.convert($0.coordinate, to: .local) }
+        if visibleClusters != next { visibleClusters = next }
+    }
+
+    private func zoom(_ scale: Double) {
+        let span = MKCoordinateSpan(
+            latitudeDelta: min(170, displayedRegion.span.latitudeDelta * scale),
+            longitudeDelta: min(350, displayedRegion.span.longitudeDelta * scale)
+        )
+        position = .region(MKCoordinateRegion(center: displayedRegion.center, span: span))
+    }
+
 }
 
 private func formatBearingDegrees(_ bearingDegrees: Double) -> String {
