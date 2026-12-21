@@ -1,0 +1,3 @@
+TrackMe 1.9.6
+• Amplía un recorrido guardado y desliza el dedo por el gráfico para localizar ese momento en el mapa.
+• Consulta dónde hiciste una pausa y cuánto duró cada parada.

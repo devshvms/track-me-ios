@@ -158,10 +158,17 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
 
     private func setCurrentFlags(_ next: [FeatureFlag: Bool]) {
         lock.lock()
+        let joinsChanged = currentFlags[.rxJoinRides] != next[.rxJoinRides]
         let changed = currentFlags != next
         currentFlags = next
         lock.unlock()
         if changed { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
+        if joinsChanged {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .rideJoinsChanged, object: nil)
+                HomeDashboardRepository.shared.invalidate()
+            }
+        }
     }
 
     static func defaultFlagMap() -> [FeatureFlag: Bool] {

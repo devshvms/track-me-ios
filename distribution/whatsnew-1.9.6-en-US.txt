@@ -1,0 +1,3 @@
+TrackMe 1.9.6
+• Zoom in on a saved trip and scrub the chart to find the same moment on the map.
+• See where you paused and how long each stop lasted.

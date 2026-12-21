@@ -58,6 +58,7 @@ final class DataRepository {
                             sourceInfo: d.sourceInfo, isSynced: true, title: d.title)
             ride.endTime = d.endTime
             ride.persona = d.persona
+            ride.source = d.source
             if ride.ridePersona != .auto, RideTitleGenerator.isGeneratedTitle(ride.title) {
                 ride.title = RideTitleGenerator.make(
                     startTime: ride.startTime,
@@ -429,6 +430,8 @@ final class DataRepository {
         // Delete points before rides to avoid dangling relationships regardless of the
         // container's delete rule. Bulk model-delete is available on this deployment target.
         try context.delete(model: GPSPoint.self)
+        try context.delete(model: RideGroupLeg.self)
+        try context.delete(model: RideGroup.self)
         try context.delete(model: Ride.self)
         try context.save()
         HomeDashboardRepository.shared.resetAfterWipe()

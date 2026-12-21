@@ -175,7 +175,8 @@ nonisolated enum HomeDashboardSelector {
         fallbackTimeZone: TimeZone = .current,
         cloudLifetimeDurationMillis: Int64 = 0,
         cloudLifetimeDistanceMeters: Double = 0.0,
-        cloudLifetimeActivityCount: Int = 0
+        cloudLifetimeActivityCount: Int = 0,
+        joinedLegs: [[UUID]] = []
     ) -> HomeDashboardSummary {
         let today = HomeCalendar.epochDay(for: now, timeZone: fallbackTimeZone)
         let currentWeekStart = HomeCalendar.mondayEpochDay(containing: today)
@@ -209,13 +210,21 @@ nonisolated enum HomeDashboardSelector {
         }
 
         let earned = sorted.filter { RideSource.earnsProgress($0.sourceRaw) }
+        // Count each group once while keeping each original contribution on its actual date.
+        // The legacy aggregate includes imported trips, so it cannot supply progress credit.
+        let qualifying = Set(sorted.map(\.localId))
+        let recorded = Set(earned.map(\.localId))
+        let groupedCount = joinedLegs.reduce(0) { $0 + max(0, qualifying.intersection($1).count - 1) }
+        let groupedEarned = joinedLegs.reduce(0) { $0 + max(0, recorded.intersection($1).count - 1) }
+        let progressDuration: Int64 = joinedLegs.isEmpty ? cloudLifetimeDurationMillis : 0
+        let progressCount = joinedLegs.isEmpty ? cloudLifetimeActivityCount : 0
         return HomeDashboardSummary(
             currentWeek: currentWeek,
-            lifetimeActivityCount: max(sorted.count, cloudLifetimeActivityCount),
+            lifetimeActivityCount: max(sorted.count - groupedCount, cloudLifetimeActivityCount),
             lifetimeDistanceMeters: max(sorted.reduce(0) { $0 + $1.distanceMeters }, cloudLifetimeDistanceMeters),
             lifetimeActiveDurationMillis: max(sorted.reduce(Int64(0)) { $0 + $1.activeDurationMillis }, cloudLifetimeDurationMillis),
-            gamificationActivityCount: max(earned.count, cloudLifetimeActivityCount),
-            gamificationActiveDurationMillis: max(earned.reduce(Int64(0)) { $0 + $1.activeDurationMillis }, cloudLifetimeDurationMillis),
+            gamificationActivityCount: max(earned.count - groupedEarned, progressCount),
+            gamificationActiveDurationMillis: max(earned.reduce(Int64(0)) { $0 + $1.activeDurationMillis }, progressDuration),
             levelAchievements: GamificationLedger.derive(
                 rides: earned.map {
                     GamificationLedger.RideFact(
@@ -225,7 +234,7 @@ nonisolated enum HomeDashboardSelector {
                         distanceMeters: $0.distanceMeters
                     )
                 },
-                cloudLifetimeDurationMillis: cloudLifetimeDurationMillis
+                cloudLifetimeDurationMillis: progressDuration
             ),
             displayStreakWeeks: displayStreak(activeWeeks: activeWeekStarts, currentWeek: currentWeekStart),
             latestActivity: sorted.first.map {

@@ -1,0 +1,3 @@
+TrackMe 1.9.6
+• Vergrößere eine gespeicherte Tour und streiche über das Diagramm, um den jeweiligen Ort auf der Karte zu sehen.
+• Sieh nach, wo du Pausen gemacht hast und wie lange sie dauerten.
