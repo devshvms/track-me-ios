@@ -750,6 +750,8 @@ private struct SplitRideMapPane: View {
                         position = .region(MKCoordinateRegion(center: coordinates[index], span: displayedRegion.span))
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text(LocalizationHelper.localized("Map")))
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom in"))) { zoom(0.5) }
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom out"))) { zoom(2) }
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Full ride"))) { onFullRide() }
