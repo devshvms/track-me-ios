@@ -638,6 +638,28 @@ class TelemetryManager {
         )
     }
 
+    /// TASK-422 / SCOPE_1.9.6 §6 — the award type only; never a value, date, place or ride.
+    nonisolated static func achievementProperties(type: AchievementType) -> [String: Any] {
+        ["type": type.rawValue]
+    }
+
+    /// A card badge's key as event properties, or nil for a key that is not a TASK-422 award.
+    nonisolated static func achievementAddedToCardProperties(badgeKey: String?) -> [String: Any]? {
+        badgeKey.flatMap(AchievementType.init(rawValue:)).map { achievementProperties(type: $0) }
+    }
+
+    /// For the ride just saved only, never for awards a backfill or restore recomputes.
+    func trackAchievementEarned(type: AchievementType) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture("achievement_earned", properties: Self.achievementProperties(type: type))
+    }
+
+    /// When a card carrying an award is saved or shared; `badgeKey` is that `ShareCardBadge.key`.
+    func trackAchievementAddedToCard(badgeKey: String?) {
+        guard shouldTrack(), let properties = Self.achievementAddedToCardProperties(badgeKey: badgeKey) else { return }
+        PostHogSDK.shared.capture("achievement_added_to_card", properties: properties)
+    }
+
     /// TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data.
     nonisolated static func autoPauseToggledProperties(shown: Bool) -> [String: Any] {
         ["shown": shown]

@@ -25,12 +25,7 @@ struct AwardLine: Equatable {
     var isCurrentRecord: Bool
 
     init(_ award: EarnedAchievement, unit: UnitSystem, localeCode: String? = nil, formatDate: (Date) -> String) {
-        func figure(_ value: Double) -> String {
-            switch award.type {
-            case .fastest1K, .fastest5K, .longestMovingTime: AwardLine.clock(millis: Int64(value))
-            case .first10K, .first5K, .longestDistance: UnitFormatter.distance(meters: value, unit: unit, decimals: 1)
-            }
-        }
+        func figure(_ value: Double) -> String { AwardLine.figure(award.type, value, unit: unit) }
         title = award.type.title(localeCode: localeCode)
         value = figure(award.value)
         previousBest = award.previousBest.map {
@@ -43,6 +38,14 @@ struct AwardLine: Equatable {
             status = String(format: LocalizationHelper.localized("Earned %@", localeCode: localeCode), formatDate(earned))
         }
         isCurrentRecord = award.isCurrentRecord
+    }
+
+    /// An award's figure in its own unit: a distance, or a time as a clock. Shared with the share card.
+    static func figure(_ type: AchievementType, _ value: Double, unit: UnitSystem) -> String {
+        switch type {
+        case .fastest1K, .fastest5K, .longestMovingTime: clock(millis: Int64(value))
+        case .first10K, .first5K, .longestDistance: UnitFormatter.distance(meters: value, unit: unit, decimals: 1)
+        }
     }
 
     /// Seconds matter for a fastest kilometre, so times are a clock rather than "4 min".
