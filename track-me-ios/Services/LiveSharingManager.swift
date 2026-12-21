@@ -275,7 +275,8 @@ class LiveSharingManager {
                     sessionId: id,
                     isHibernating: eval.isHibernating,
                     idleSeconds: Int(max(0.0, eval.idleDuration).rounded()),
-                    intervalSeconds: Int(max(0.0, eval.effectiveInterval).rounded())
+                    // TASK-426: the interval uploads actually use, idle minute included.
+                    intervalSeconds: Int(max(0.0, pushInterval(eval).interval).rounded())
                 )
             }
         }
@@ -879,6 +880,10 @@ class LiveSharingManager {
                             self.activeViewers = viewers
                             self.zeroViewersSince = viewers > 0 ? nil : (self.zeroViewersSince ?? self.sessionStartTime ?? now)
                             self.recordUploadReply(data, for: sessionId)
+                        } else if self.isActive {
+                            // TASK-426: a 200 with no body confirms nothing, as on Android, where
+                            // an empty body parses as unknown and clears the run.
+                            self.recordUploadReply(Data(), for: sessionId)
                         }
                         let eval = self.syncZeroViewerHibernationIfNeeded(now: now)
                         let interval = self.pushInterval(eval).interval
