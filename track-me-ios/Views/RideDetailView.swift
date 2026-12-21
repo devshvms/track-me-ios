@@ -33,6 +33,10 @@ struct RideDetailView: View {
     @State private var rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
     @State private var routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
     @State private var pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
+    @State private var achievementsEnabled = FeatureFlagsManager.shared.isEnabled(.rxAchievements)
+    @State private var fastestSplitsEnabled = FeatureFlagsManager.shared.isEnabled(.rxFastestSplits)
+    /// TASK-422: cached, because timing a fastest award walks the points and the body redraws while scrubbing.
+    @State private var earnedAwards: [EarnedAchievement] = []
     @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
     @State private var cachedCumDistances: [Double] = []
@@ -48,6 +52,10 @@ struct RideDetailView: View {
     @State private var compactMapPosition: MapCameraPosition = .automatic
     @State private var didSeedMapPosition = false
     
+    private func refreshEarnedAwards() {
+        earnedAwards = EarnedAwards.shown(for: ride, points: allPoints, achievements: achievementsEnabled, fastestSplits: fastestSplitsEnabled)
+    }
+
     /// Everything the device recorded, in order.
     private var allPoints: [GPSPoint] {
         guard let points = ride.points, !points.isEmpty else { return [] }
@@ -143,6 +151,12 @@ struct RideDetailView: View {
                 rideSummaryCard
                     .padding(.horizontal)
                     .padding(.top, 16)
+
+                if !earnedAwards.isEmpty {
+                    EarnedAwardsCard(awards: earnedAwards, persona: ridePersona, unit: unitSettings.unit)
+                        .padding(.horizontal)
+                        .padding(.top, 12)
+                }
 
                 if !(ride.points?.isEmpty ?? true) {
                     Button(action: { showImagePreview = true }) {
@@ -384,6 +398,9 @@ struct RideDetailView: View {
             rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
             routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
             pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
+            achievementsEnabled = FeatureFlagsManager.shared.isEnabled(.rxAchievements)
+            fastestSplitsEnabled = FeatureFlagsManager.shared.isEnabled(.rxFastestSplits)
+            refreshEarnedAwards()
             rebuildChartReadModel()
             if snapshotImage == nil {
                 ImageExporter.generateSnapshot(for: ride) { img in
@@ -394,6 +411,8 @@ struct RideDetailView: View {
                 gpxURL = GPXExporter.generateGPX(from: ride)
             }
         }
+        .onChange(of: ride.earnedAchievementsJson) { _, _ in refreshEarnedAwards() }
+        .onChange(of: ride.distanceMeters) { _, _ in refreshEarnedAwards() }
         .onChange(of: showFullRecording) { _, _ in
             rebuildChartReadModel()
         }

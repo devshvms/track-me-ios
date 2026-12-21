@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// TASK-276: My Progress as a route rather than a dial.
@@ -27,6 +28,10 @@ struct GamificationCollectionScreen: View {
     @State private var drawn: CGFloat = 0
     @State private var bloomTick: Int = 0
     @State private var dismissTask: Task<Void, Never>?
+    /// TASK-422: My Progress → Run / Walk. Empty hides the way in: switch off, or nothing earned.
+    @Environment(\.modelContext) private var modelContext
+    @State private var runWalkSections: [RunWalkRecords.Section] = []
+    @State private var runWalkRides: [String: Ride] = [:]
 
     private var isDark: Bool { colorScheme == .dark }
     private var levelIndex: Int { GamificationTrail.levelIndex(for: snapshot) }
@@ -42,6 +47,7 @@ struct GamificationCollectionScreen: View {
                         hint
                         readout
                         milestoneRail
+                        runWalkLink
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -59,6 +65,7 @@ struct GamificationCollectionScreen: View {
                         hint
                         readout.padding(.top, 4)
                         milestoneRail.padding(.top, 12)
+                        runWalkLink
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)
@@ -69,11 +76,13 @@ struct GamificationCollectionScreen: View {
                     hint
                     readout.padding(.top, 4)
                     milestoneRail.padding(.top, 12)
+                    runWalkLink
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
             }
         }
+        .onAppear(perform: loadRunWalk)
         .navigationTitle(GamificationStringsHelper.myProgress)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -90,6 +99,28 @@ struct GamificationCollectionScreen: View {
     }
 
     // MARK: - Trail
+
+    @ViewBuilder
+    private var runWalkLink: some View {
+        if !runWalkSections.isEmpty {
+            NavigationLink {
+                RunWalkRecordsView(sections: runWalkSections, rides: runWalkRides)
+            } label: {
+                Text(RunWalkRecordsView.title).font(.subheadline.weight(.semibold))
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    /// On every appear, so a ride deleted or trimmed meanwhile is reflected on return.
+    private func loadRunWalk() {
+        let loaded = SwiftDataAchievementStore(context: modelContext).runWalkRecords(
+            achievements: FeatureFlagsManager.shared.isEnabled(.rxAchievements),
+            fastestSplits: FeatureFlagsManager.shared.isEnabled(.rxFastestSplits)
+        )
+        runWalkSections = loaded.sections
+        runWalkRides = loaded.rides
+    }
 
     private var trail: some View {
         GeometryReader { proxy in
