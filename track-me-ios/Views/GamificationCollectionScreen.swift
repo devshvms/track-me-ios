@@ -25,6 +25,8 @@ struct GamificationCollectionScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selected: Int?
+    @State private var illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
+    @State private var inspectedStage: Int?
     @State private var drawn: CGFloat = 0
     @State private var bloomTick: Int = 0
     @State private var dismissTask: Task<Void, Never>?
@@ -35,7 +37,9 @@ struct GamificationCollectionScreen: View {
 
     private var isDark: Bool { colorScheme == .dark }
     private var levelIndex: Int { GamificationTrail.levelIndex(for: snapshot) }
-    private var accent: Color { GamificationPalette.accent(levelIndex, dark: isDark) }
+    private var accent: Color {
+        illustratedTrail ? BrandColor.cyanBright : GamificationPalette.accent(levelIndex, dark: isDark)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -83,6 +87,9 @@ struct GamificationCollectionScreen: View {
             }
         }
         .onAppear(perform: loadRunWalk)
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
+        }
         .navigationTitle(GamificationStringsHelper.myProgress)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -129,17 +136,29 @@ struct GamificationCollectionScreen: View {
             let board = CGSize(width: GamificationTrail.width * scale,
                                height: GamificationTrail.height * scale)
             ZStack(alignment: .topLeading) {
+                if illustratedTrail {
+                    GamificationLandscape(
+                        stage: Binding(get: { inspectedStage ?? levelIndex }, set: { inspectedStage = $0 }),
+                        currentLevel: levelIndex,
+                        dark: isDark,
+                        reduceMotion: reduceMotion
+                    )
+                    .frame(width: board.width, height: board.height)
+                }
+
                 // Touch-aware bloom, behind the trail: a wash of the tapped level's colour
                 // spreading from the point that was touched, then gone.
-                if let selected, !reduceMotion {
+                if let selected, !reduceMotion, !illustratedTrail {
                     bloomWash(levelIndex: selected, scale: scale)
                 }
 
                 trailShape(fraction: 1, scale: scale)
-                    .stroke(Color(.separator),
+                    .stroke(illustratedTrail ? Color(hex: 0x94A3B8) : Color(.separator),
                             style: StrokeStyle(lineWidth: 5 * scale, lineCap: .round, dash: [1 * scale, 11 * scale]))
-                trailShape(fraction: drawn, scale: scale)
+                    .allowsHitTesting(false)
+                trailShape(fraction: illustratedTrail ? GamificationTrail.markerFraction(snapshot) : drawn, scale: scale)
                     .stroke(accent, style: StrokeStyle(lineWidth: 5 * scale, lineCap: .round))
+                    .allowsHitTesting(false)
 
                 ForEach(GamificationTrail.nodes(snapshot), id: \.levelIndex) { node in
                     levelNode(node, scale: scale)
@@ -267,6 +286,8 @@ struct GamificationCollectionScreen: View {
                 + GamificationStringsHelper.unlockCriterion(minutes: level.thresholdMinutes)
                 + ", " + (passed ? GamificationStringsHelper.unlocked : GamificationStringsHelper.locked)
             )
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { select(node.levelIndex) }
             .accessibilitySortPriority(Double(GamificationEngine.levels.count - node.levelIndex))
     }
 
@@ -505,6 +526,7 @@ struct GamificationCollectionScreen: View {
 
     private func select(_ index: Int) {
         selected = index
+        if illustratedTrail { inspectedStage = index }
         dismissTask?.cancel()
         // Restarts the wash even when the rider taps a second waypoint without the first card
         // closing, which is the case a plain `onAppear` animation would miss.
@@ -520,5 +542,58 @@ struct GamificationCollectionScreen: View {
     private func dismiss() {
         dismissTask?.cancel()
         selected = nil
+    }
+}
+
+
+private struct GamificationLandscape: View {
+    @Binding var stage: Int
+    let currentLevel: Int
+    let dark: Bool
+    let reduceMotion: Bool
+
+    private static let stages = [
+        "progress_trail_starter_town",
+        "progress_trail_moving_river_bridge",
+        "progress_trail_regular_hills",
+        "progress_trail_explorer_mountains",
+        "progress_trail_enduring_desert",
+        "progress_trail_pathfinder_harbour"
+    ]
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            dark ? BrandColor.navy900 : Color(hex: 0xF8FAFC)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+                let offset = reduceMotion ? 0 : 7 * cos(timeline.date.timeIntervalSinceReferenceDate * .pi / 6)
+                cloud.offset(x: offset).padding(.top, 20)
+            }
+            .allowsHitTesting(false)
+
+            TabView(selection: $stage) {
+                ForEach(Self.stages.indices, id: \.self) { index in
+                    GeometryReader { viewport in
+                        Image(Self.stages[index])
+                            .resizable()
+                            .scaledToFit()
+                            .saturation(index > currentLevel ? 0.35 : 1)
+                            .colorMultiply(index > currentLevel ? Color(white: 0.7) : .white)
+                            .frame(width: viewport.size.width, height: viewport.size.height, alignment: .bottom)
+                    }
+                    .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .accessibilityHidden(true)
+    }
+
+    private var cloud: some View {
+        let color = dark ? Color(hex: 0x94A3B8).opacity(0.23) : Color(hex: 0xE2E8F0)
+        return ZStack {
+            Capsule().fill(color).frame(width: 52, height: 10).offset(y: 4)
+            Capsule().fill(color).frame(width: 29, height: 13).offset(y: -4)
+        }
     }
 }
