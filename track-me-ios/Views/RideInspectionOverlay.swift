@@ -490,16 +490,14 @@ struct SplitRideInspectionSheet: View {
         NavigationStack {
             GeometryReader { geo in
                 let landscape = geo.size.width > geo.size.height
-                if landscape {
-                    HStack(spacing: 0) {
-                        map.frame(width: geo.size.width * 0.55)
-                        chart(height: geo.size.height)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        map.frame(height: geo.size.height * 0.55)
-                        chart(height: geo.size.height * 0.45)
-                    }
+                // Keep the MapKit view and its camera state alive when the panes change axis.
+                let layout = landscape ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                layout {
+                    map.frame(
+                        width: landscape ? geo.size.width * 0.55 : nil,
+                        height: landscape ? nil : geo.size.height * 0.55
+                    )
+                    chart(height: landscape ? geo.size.height : geo.size.height * 0.45)
                 }
             }
             .navigationTitle(LocalizationHelper.localized("Ride Details"))
@@ -594,6 +592,7 @@ struct SplitRideInspectionSheet: View {
 
     private func reset() {
         viewport = .full
+        cameraRegion = defaultRegion
         cameraCommand = InspectionCameraCommand(reset: true)
     }
 }
@@ -750,6 +749,8 @@ private struct SplitRideMapPane: View {
                         position = .region(MKCoordinateRegion(center: coordinates[index], span: displayedRegion.span))
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text(LocalizationHelper.localized("Map")))
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom in"))) { zoom(0.5) }
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom out"))) { zoom(2) }
                 .accessibilityAction(named: Text(LocalizationHelper.localized("Full ride"))) { onFullRide() }
