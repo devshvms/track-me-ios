@@ -25,6 +25,9 @@ struct GamificationCollectionScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selected: Int?
+    @State private var illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
+    @State private var inspectedStage: Int?
+    @State private var cardBounds: CGRect?
     @State private var drawn: CGFloat = 0
     @State private var bloomTick: Int = 0
     @State private var dismissTask: Task<Void, Never>?
@@ -35,7 +38,9 @@ struct GamificationCollectionScreen: View {
 
     private var isDark: Bool { colorScheme == .dark }
     private var levelIndex: Int { GamificationTrail.levelIndex(for: snapshot) }
-    private var accent: Color { GamificationPalette.accent(levelIndex, dark: isDark) }
+    private var accent: Color {
+        illustratedTrail ? BrandColor.cyanBright : GamificationPalette.accent(levelIndex, dark: isDark)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -43,11 +48,12 @@ struct GamificationCollectionScreen: View {
             if landscape {
                 HStack(spacing: 12) {
                     trail.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    VStack(spacing: 12) {
-                        hint
-                        readout
-                        milestoneRail
-                        runWalkLink
+                    VStack {
+                        if illustratedTrail && dynamicTypeSize.isAccessibilitySize {
+                            ScrollView { landscapeReadout }
+                        } else {
+                            landscapeReadout
+                        }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -83,6 +89,9 @@ struct GamificationCollectionScreen: View {
             }
         }
         .onAppear(perform: loadRunWalk)
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
+        }
         .navigationTitle(GamificationStringsHelper.myProgress)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -99,6 +108,15 @@ struct GamificationCollectionScreen: View {
     }
 
     // MARK: - Trail
+
+    private var landscapeReadout: some View {
+        VStack(spacing: 12) {
+            hint
+            readout
+            milestoneRail
+            runWalkLink
+        }
+    }
 
     @ViewBuilder
     private var runWalkLink: some View {
@@ -129,17 +147,30 @@ struct GamificationCollectionScreen: View {
             let board = CGSize(width: GamificationTrail.width * scale,
                                height: GamificationTrail.height * scale)
             ZStack(alignment: .topLeading) {
+                if illustratedTrail {
+                    GamificationLandscape(
+                        stage: Binding(get: { inspectedStage ?? levelIndex }, set: { inspectedStage = $0 }),
+                        currentLevel: levelIndex,
+                        dark: isDark,
+                        reduceMotion: reduceMotion,
+                        cardBounds: selected == nil ? nil : cardBounds
+                    )
+                    .frame(width: board.width, height: board.height)
+                }
+
                 // Touch-aware bloom, behind the trail: a wash of the tapped level's colour
                 // spreading from the point that was touched, then gone.
-                if let selected, !reduceMotion {
+                if let selected, !reduceMotion, !illustratedTrail {
                     bloomWash(levelIndex: selected, scale: scale)
                 }
 
                 trailShape(fraction: 1, scale: scale)
-                    .stroke(Color(.separator),
+                    .stroke(illustratedTrail ? Color(hex: 0x94A3B8) : Color(.separator),
                             style: StrokeStyle(lineWidth: 5 * scale, lineCap: .round, dash: [1 * scale, 11 * scale]))
-                trailShape(fraction: drawn, scale: scale)
+                    .allowsHitTesting(false)
+                trailShape(fraction: illustratedTrail ? GamificationTrail.markerFraction(snapshot) : drawn, scale: scale)
                     .stroke(accent, style: StrokeStyle(lineWidth: 5 * scale, lineCap: .round))
+                    .allowsHitTesting(false)
 
                 ForEach(GamificationTrail.nodes(snapshot), id: \.levelIndex) { node in
                     levelNode(node, scale: scale)
@@ -151,6 +182,7 @@ struct GamificationCollectionScreen: View {
                 }
             }
             .frame(width: board.width, height: board.height)
+            .coordinateSpace(name: "gamificationTrailBoard")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { dismiss() }
@@ -267,6 +299,8 @@ struct GamificationCollectionScreen: View {
                 + GamificationStringsHelper.unlockCriterion(minutes: level.thresholdMinutes)
                 + ", " + (passed ? GamificationStringsHelper.unlocked : GamificationStringsHelper.locked)
             )
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { select(node.levelIndex) }
             .accessibilitySortPriority(Double(GamificationEngine.levels.count - node.levelIndex))
     }
 
@@ -288,7 +322,11 @@ struct GamificationCollectionScreen: View {
         return ZStack {
             // The soft field, the crisp ring, the white collar, the core: a location puck reads as
             // one because of the layering, not because of any single circle.
-            Circle().fill(accent.opacity(0.20))
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !illustratedTrail)) { timeline in
+                let pulse = (reduceMotion || !illustratedTrail) ? 0
+                    : 0.5 + 0.5 * cos(timeline.date.timeIntervalSinceReferenceDate * .pi / 1.4)
+                Circle().fill(accent.opacity(0.20 - 0.08 * pulse))
+            }
             Circle().strokeBorder(accent.opacity(0.55), lineWidth: size * 0.05).frame(width: size * 0.72, height: size * 0.72)
             Circle().fill(Color(.systemBackground)).frame(width: size * 0.50, height: size * 0.50)
             Circle().fill(accent).frame(width: size * 0.36, height: size * 0.36)
@@ -324,6 +362,11 @@ struct GamificationCollectionScreen: View {
             .padding(.vertical, 9)
             .frame(width: cardWidth, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("gamificationTrailBoard"))
+            } action: { bounds in
+                if illustratedTrail { cardBounds = bounds }
+            }
             .position(x: clampedX + cardWidth / 2, y: y)
     }
 
@@ -505,6 +548,7 @@ struct GamificationCollectionScreen: View {
 
     private func select(_ index: Int) {
         selected = index
+        if illustratedTrail { inspectedStage = index }
         dismissTask?.cancel()
         // Restarts the wash even when the rider taps a second waypoint without the first card
         // closing, which is the case a plain `onAppear` animation would miss.
@@ -520,5 +564,71 @@ struct GamificationCollectionScreen: View {
     private func dismiss() {
         dismissTask?.cancel()
         selected = nil
+    }
+}
+
+
+private struct GamificationLandscape: View {
+    @Binding var stage: Int
+    let currentLevel: Int
+    let dark: Bool
+    let reduceMotion: Bool
+    let cardBounds: CGRect?
+
+    private static let stages = [
+        "progress_trail_starter_town",
+        "progress_trail_moving_river_bridge",
+        "progress_trail_regular_hills",
+        "progress_trail_explorer_mountains",
+        "progress_trail_enduring_desert",
+        "progress_trail_pathfinder_harbour"
+    ]
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            dark ? BrandColor.navy900 : Color(hex: 0xF8FAFC)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+                let offset = reduceMotion ? 0 : 7 * cos(timeline.date.timeIntervalSinceReferenceDate * .pi / 6)
+                cloud.offset(x: offset).padding(.top, 20)
+            }
+            .allowsHitTesting(false)
+
+            TabView(selection: $stage) {
+                ForEach(Self.stages.indices, id: \.self) { index in
+                    GeometryReader { viewport in
+                        Image(Self.stages[index])
+                            .resizable()
+                            .scaledToFit()
+                            .saturation(index > currentLevel ? 0.35 : 1)
+                            .colorMultiply(index > currentLevel ? Color(white: 0.7) : .white)
+                            .frame(width: viewport.size.width, height: viewport.size.height, alignment: .bottom)
+                    }
+                    .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .mask {
+                if let cardBounds {
+                    // Remove landmarks near the open card while leaving the path and sky intact.
+                    Canvas { context, size in
+                        var visible = Path(CGRect(origin: .zero, size: size))
+                        visible.addRect(cardBounds.insetBy(dx: -24, dy: -24))
+                        context.fill(visible, with: .color(.white), style: FillStyle(eoFill: true))
+                    }
+                } else {
+                    Rectangle()
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .accessibilityHidden(true)
+    }
+
+    private var cloud: some View {
+        let color = dark ? Color(hex: 0x94A3B8).opacity(0.23) : Color(hex: 0xE2E8F0)
+        return ZStack {
+            Capsule().fill(color).frame(width: 52, height: 10).offset(y: 4)
+            Capsule().fill(color).frame(width: 29, height: 13).offset(y: -4)
+        }
     }
 }
