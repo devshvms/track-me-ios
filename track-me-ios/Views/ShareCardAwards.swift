@@ -10,7 +10,7 @@ import Foundation
 enum ShareCardAwards {
     static func badges(_ awards: [EarnedAchievement], unit: UnitSystem, localeCode: String? = nil) -> [ShareCardBadge] {
         awards.map { award in
-            let name = award.type.title(localeCode: localeCode)
+            let name = cardName(award, localeCode: localeCode)
             return ShareCardBadge(
                 key: award.type.rawValue,
                 headline: award.type.isRecord ? "\(name) · \(AwardLine.figure(award.type, award.value, unit: unit))" : name,
@@ -19,6 +19,17 @@ enum ShareCardAwards {
                            AwardLine.figure(award.type, $0, unit: unit))
                 }
             )
+        }
+    }
+
+    /// The card's name for an award. A card has no "Earned on this run" heading above it, so the one
+    /// award whose name doesn't say the activity, longest distance, names it ("Longest run"; SCOPE
+    /// §11.4a). The other names already carry their own context.
+    static func cardName(_ award: EarnedAchievement, localeCode: String? = nil) -> String {
+        switch (award.type, award.persona) {
+        case (.longestDistance, .run): return LocalizationHelper.localized("Longest run", localeCode: localeCode)
+        case (.longestDistance, .walk): return LocalizationHelper.localized("Longest walk", localeCode: localeCode)
+        default: return award.type.title(localeCode: localeCode)
         }
     }
 }

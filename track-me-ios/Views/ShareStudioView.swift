@@ -20,6 +20,7 @@ struct ShareStudioView: View {
     @State private var sharedContent: ShareCardContent?
     @State private var showError = false
     @State private var stickersEnabled = FeatureFlagsManager.shared.isEnabled(.rxPhotoStickers)
+    @State private var routeTooShort = false
 
     var body: some View {
         ScrollView {
@@ -36,8 +37,15 @@ struct ShareStudioView: View {
                     Text("9:16").tag(ShareCardSize.story)
                 }
                 .pickerStyle(.segmented)
-                Toggle("Show route", isOn: $choices.showRoute)
+                // A route too short to trim is never shown: the toggle reads off, and says why (TASK-431).
+                Toggle("Show route", isOn: facts?.route == nil ? .constant(false) : $choices.showRoute)
                     .disabled(facts?.route == nil)
+                if routeTooShort {
+                    Text(LocalizationHelper.localized("Route hidden: too short to trim"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 if choices.composition == .photoStickers {
                     PhotosPicker(selection: $photoItem, matching: .images) { Text("Choose photo") }
@@ -94,7 +102,8 @@ struct ShareStudioView: View {
                             }
                             ForEach(ShareCardField.allCases, id: \.self) { field in
                                 if let figure = facts.figures[field] {
-                                    Toggle(figure.label, isOn: fieldBinding(field))
+                                    Toggle(figure.label, isOn: fieldBinding(field, supported: Set(facts.figures.keys)))
+                                        .disabled(!choices.canAdd(field, supported: Set(facts.figures.keys)))
                                 }
                             }
                         }
@@ -117,6 +126,9 @@ struct ShareStudioView: View {
         }
         .task(id: units.unit) { rebuildFacts() }
         .task(id: photoItem) { await loadPhoto() }
+        .onChange(of: choices.composition) { _, _ in
+            if let facts { choices.fitFields(supported: Set(facts.figures.keys)) }
+        }
         .onChange(of: choices) { _, _ in render() }
         .onChange(of: arrangement) { _, _ in render() }
         .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
@@ -138,12 +150,11 @@ struct ShareStudioView: View {
         }
     }
 
-    private func fieldBinding(_ field: ShareCardField) -> Binding<Bool> {
+    private func fieldBinding(_ field: ShareCardField, supported: Set<ShareCardField>) -> Binding<Bool> {
         Binding {
             choices.fields.contains(field)
         } set: { enabled in
-            if enabled { choices.fields.append(field) }
-            else { choices.fields.removeAll { $0 == field } }
+            choices.setField(field, on: enabled, supported: supported)
         }
     }
 
@@ -176,6 +187,7 @@ struct ShareStudioView: View {
         date.locale = Locale(identifier: LocalizationHelper.selectedLanguageCode)
         date.setLocalizedDateFormatFromTemplate("EEEdMMM")
         facts = ShareCardFactsBuilder.build(ride: ride, awards: awards, unit: units.unit) { date.string(from: $0) }
+        routeTooShort = ExportPreviewView.renderResult(ExportTemplateBuilder.sortedPoints(ride), privacyTrim: true).hiddenTooShortToTrim
         render()
     }
 
