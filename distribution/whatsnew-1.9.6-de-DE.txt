@@ -1,3 +1,5 @@
 TrackMe 1.9.6
-• Vergrößere eine gespeicherte Tour und streiche über das Diagramm, um den jeweiligen Ort auf der Karte zu sehen.
-• Sieh nach, wo du Pausen gemacht hast und wie lange sie dauerten.
+• Jede Tour erkunden: Karte und Diagramm nebeneinander. Zu jedem Moment springen und alle Pausen sehen.
+• Laufen und Gehen: km-Marken, erste 5 und 10 km und persönliche Bestleistungen.
+• Neue Karten zum Teilen: Postkarte, Trainingsbeleg oder Fotosticker. Der Ort erscheint nur, wenn du ihn hinzufügst.
+• Absturz behoben, der beim Ende von Live Share die Aufzeichnung stoppen konnte.
