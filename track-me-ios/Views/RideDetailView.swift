@@ -814,7 +814,7 @@ struct RideDetailView: View {
             }
         }
         .padding(16)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
 
@@ -844,7 +844,7 @@ struct RideDetailView: View {
             }
         }
         .padding(20)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
     
@@ -860,7 +860,7 @@ struct RideDetailView: View {
         VStack(spacing: 0) {
             Text(LocalizationHelper.localized(title))
                 .font(.caption2.weight(.semibold))
-                .foregroundColor(.gray)
+                .foregroundColor(.secondary)
                 // TASK-240, Android parity. Two lines, always: without a reserved second line a
                 // cell whose label wraps pushes its value out of line with its neighbours', and
                 // the row reads as misaligned. Sizing for English is not enough — "GPS signal
@@ -869,7 +869,7 @@ struct RideDetailView: View {
                 .multilineTextAlignment(.center)
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
