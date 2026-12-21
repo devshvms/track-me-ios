@@ -33,6 +33,15 @@ final class LiveSharePresenceWiringTests: XCTestCase {
         XCTAssertEqual(manager.presenceTrack(for: "sess-presence-1"), PresenceTrack())
     }
 
+    func testAReplyWithNoBodyForgetsTheRun() {
+        let manager = LiveSharingManager(errorLogger: SilentLogger())
+        manager.sessionId = "sess-presence-2"
+        manager.recordUploadReply(zeroReply, for: "sess-presence-2", receivedAt: 5)
+        XCTAssertNotNil(manager.presenceTrack(for: "sess-presence-2").zeroSince)
+        manager.recordUploadReply(Data(), for: "sess-presence-2", receivedAt: 20)
+        XCTAssertEqual(manager.presenceTrack(for: "sess-presence-2"), PresenceTrack())
+    }
+
     func testAReplyForAnEndedSessionChangesNothing() {
         let manager = LiveSharingManager(errorLogger: SilentLogger())
         manager.sessionId = "sess-new"
