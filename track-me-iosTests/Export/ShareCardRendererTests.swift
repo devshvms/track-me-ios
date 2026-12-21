@@ -155,6 +155,19 @@ final class ShareCardRendererTests: XCTestCase {
 
     // MARK: Text
 
+    /// Inter's optical size is pinned to the design size, so text measures the same at every scale and a
+    /// preview never truncates what the export shows in full.
+    func testTextMeasuresTheSameAtEveryScale() {
+        let badge = ShareCardBadge(key: "longest_distance", headline: "Longest run · 8.4 km", subline: "prev 7.6 km")
+        let widths = [1.0, 0.5, 1.0 / 3.0].map { (u: CGFloat) -> CGFloat in
+            let context = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return CardDrawScope(context: context, u: u)
+                .drawBadge(badge, origin: .zero, sizes: PostcardLayout.sizes(story: true), maxWidth: 952, draw: false)
+        }
+        for w in widths.dropFirst() { XCTAssertEqual(w, widths[0], accuracy: 1) }
+    }
+
     func testSplitFigureValue() {
         XCTAssertTrue(splitFigureValue("6:04 /km") == ("6:04", "/km"))
         XCTAssertTrue(splitFigureValue("49:46") == ("49:46", nil))

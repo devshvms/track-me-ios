@@ -189,7 +189,9 @@ nonisolated final class CardDrawScope {
 
     /// Inter at a variable weight, as the app registers it; the system font if Inter is missing.
     func font(_ size: CGFloat, weight: CGFloat, tabular: Bool = false) -> CTFont {
-        let variation = [0x77676874: weight] as CFDictionary // 'wght'
+        // 'wght', and 'opsz' pinned to the design size: left to CoreText, the optical size follows the drawn
+        // point size, so a 540 px preview set a looser design than the export and measured up to 5% wider.
+        let variation = [0x77676874: weight, 0x6F70737A: min(max(size, 14), 32)] as CFDictionary
         var attributes: [CFString: Any] = [kCTFontFamilyNameAttribute: "Inter", kCTFontVariationAttribute: variation]
         if tabular {
             attributes[kCTFontFeatureSettingsAttribute] = [[
