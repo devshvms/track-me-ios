@@ -64,6 +64,13 @@ nonisolated struct ShareCardRoute: Equatable {
     var endsTrimmed: Bool
 }
 
+/// One split as finished text, in the same order as `splits`: "km 3" · "6:02". A partial last split is
+/// labelled with its real distance ("0.4 km"). The receipt's story table and its partial bar read these.
+nonisolated struct ShareCardSplitRow: Equatable {
+    let label: String
+    let value: String
+}
+
 /// What is known about the activity: finished, localised text and geometry, before any choice.
 nonisolated struct ShareCardFacts {
     var title: String
@@ -79,6 +86,8 @@ nonisolated struct ShareCardFacts {
     var riderCondition: String?
     var elevation: TemplateAnalytics.ElevationProfile?
     var splits: [TemplateAnalytics.SplitBar]
+    /// Text for `splits`, same order. Empty when not supplied: the receipt then draws bars only.
+    var splitRows: [ShareCardSplitRow] = []
     /// `ReplayDeepLink.forRide(ride)`. Identifies the activity, so it travels only with the route.
     var rideLink: String?
 }
@@ -102,6 +111,7 @@ nonisolated struct ShareCardContent: Equatable {
     let conditionLine: String?
     let elevation: TemplateAnalytics.ElevationProfile?
     let splits: [TemplateAnalytics.SplitBar]
+    let splitRows: [ShareCardSplitRow]
     let link: String
 
     /// Applies the rider's choices to the facts. The one place disclosure is decided.
@@ -124,6 +134,7 @@ nonisolated struct ShareCardContent: Equatable {
         conditionLine = choices.showCondition && !condition.isEmpty ? condition : nil
         elevation = facts.elevation
         splits = facts.splits
+        splitRows = facts.splitRows
         link = ShareCardLink.make(rideLink: route == nil ? nil : facts.rideLink)
     }
 
