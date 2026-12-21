@@ -241,6 +241,10 @@ final class DataRepository {
                 try context.save()
                 HomeDashboardRepository.shared.invalidate()
 
+                // TASK-422 Slice 2b: awards before the upload, so the ride carries them. A failure
+                // here never costs the ride: the recorder only writes its one field.
+                AchievementSyncHost.rideSaved(rideKey: ride.id.uuidString, context: context)
+
                 // Fire and forget cloud sync
                 FirestoreSyncManager.shared.syncRide(ride)
             } catch {

@@ -795,6 +795,11 @@ class FirestoreSyncManager {
     }
 
     // MARK: - Cloud Lifetime Aggregates (TASK-340 / SCOPE_1.8.9 §18.4)
+
+    /// TASK-422 Slice 2b: the rider's cloud ride count from a server read in this session, with the
+    /// account it was read for. Nil until one succeeds; never persisted.
+    private(set) var serverCloudRideCount: (uid: String, count: Int)?
+
     func refreshCloudLifetimeTotals(uid: String) async {
         let rides = db.collection("users").document(uid).collection("rides")
         do {
@@ -811,6 +816,10 @@ class FirestoreSyncManager {
             let distance = (snapshot.get(sumDistanceField) as? NSNumber)?.doubleValue ?? 0.0
 
             UserDefaults.standard.set(count, forKey: "cloudLifetimeRidesCount")
+            // TASK-422 Slice 2b: a server count for this account, read in this session, can open the
+            // achievements gate; the persisted one above can't.
+            serverCloudRideCount = (uid: uid, count: count)
+            AchievementSyncHost.reconcile()
             UserDefaults.standard.set(duration, forKey: "cloudLifetimeActiveDurationMillis")
             UserDefaults.standard.set(distance, forKey: "cloudLifetimeDistanceMeters")
         } catch {
@@ -819,6 +828,7 @@ class FirestoreSyncManager {
     }
 
     func clearCloudLifetimeTotals() {
+        serverCloudRideCount = nil
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeRidesCount")
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeActiveDurationMillis")
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeDistanceMeters")

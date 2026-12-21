@@ -42,6 +42,9 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
 
     static let shared = FeatureFlagsManager()
 
+    /// Posted after the resolved flags change. TASK-422 Slice 2b recomputes awards when a switch moves.
+    static let didChangeNotification = Notification.Name("in.shvms.trackme.featureFlagsDidChange")
+
     private let defaults: UserDefaults?
     private let clockMillis: () -> Int64
     private let lock = NSLock()
@@ -140,9 +143,7 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
                 defaults.set(Double(clockMillis()), forKey: Self.lastSyncKey)
             }
         }
-        lock.lock()
-        currentFlags = resolved
-        lock.unlock()
+        setCurrentFlags(resolved)
     }
 
     func clearRemoteOverrides() {
@@ -152,10 +153,15 @@ nonisolated final class FeatureFlagsManager: @unchecked Sendable {
             }
             defaults.set(Double(clockMillis()), forKey: Self.lastSyncKey)
         }
-        let defaultsMap = Self.defaultFlagMap()
+        setCurrentFlags(Self.defaultFlagMap())
+    }
+
+    private func setCurrentFlags(_ next: [FeatureFlag: Bool]) {
         lock.lock()
-        currentFlags = defaultsMap
+        let changed = currentFlags != next
+        currentFlags = next
         lock.unlock()
+        if changed { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
     }
 
     static func defaultFlagMap() -> [FeatureFlag: Bool] {

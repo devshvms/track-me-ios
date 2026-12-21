@@ -11,11 +11,12 @@ nonisolated final class SwiftDataAchievementStore: AchievementStore {
         self.context = context
     }
 
+    /// Finished rides only: a ride still recording has no final figures to compare.
     func runsAndWalks() -> [AchievementRecorder.StoredRide] {
         let run = RidePersona.run.rawValue
         let walk = RidePersona.walk.rawValue
         let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.persona == run || $0.persona == walk })
-        let rides = (try? context.fetch(descriptor)) ?? []
+        let rides = ((try? context.fetch(descriptor)) ?? []).filter(Self.isFinishedRide)
         ridesByKey = Dictionary(rides.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         return rides.map { AchievementRecorder.StoredRide(facts: Self.facts(for: $0), earnedJson: $0.earnedAchievementsJson) }
     }
@@ -29,6 +30,16 @@ nonisolated final class SwiftDataAchievementStore: AchievementStore {
         guard let ride = ridesByKey[rideKey] else { return }
         ride.earnedAchievementsJson = json
         try? context.save()
+    }
+
+    static func isFinishedRide(_ ride: Ride) -> Bool {
+        ride.endTime != nil
+    }
+
+    /// TASK-422 Slice 2b: local rides linked to a cloud document, for `HistoryCompleteness`.
+    static func cloudLinkedRideCount(context: ModelContext) -> Int {
+        let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.firestoreId != nil })
+        return (try? context.fetchCount(descriptor)) ?? 0
     }
 
     /// The stored facts the ledger compares: the same figures The Award re-checks
