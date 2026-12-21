@@ -47,8 +47,8 @@ struct RideDetailView: View {
     @State private var chartBuildTask: Task<Void, Never>? = nil
     @State private var chartViewport: RideChartViewport = .full
     @State private var showAutoPauses = true
-    @State private var expandedChart = false
-    @State private var expandedMap = false
+    @State private var expandedInspect = false
+    @State private var compactVisibleClusters: [RouteMarkerCluster] = []
     @State private var savedMapRegion: MKCoordinateRegion? = nil
     @State private var compactMapPosition: MapCameraPosition = .automatic
     @State private var didSeedMapPosition = false
@@ -231,16 +231,10 @@ struct RideDetailView: View {
                                     showAutoPauses.toggle()
                                     TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
                                 },
-                                onZoomIn: {
-                                    chartViewport = chartViewport.zoomIn(anchorFraction: chartReadModel.fraction(forRawIndex: index))
-                                },
-                                onZoomOut: {
-                                    chartViewport = chartViewport.zoomOut(anchorFraction: chartReadModel.fraction(forRawIndex: index))
-                                },
                                 onReset: { chartViewport = .full },
                                 onExpand: {
                                     TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
-                                    expandedChart = true
+                                    expandedInspect = true
                                 }
                             )
                             .padding(.horizontal)
@@ -274,21 +268,6 @@ struct RideDetailView: View {
                                 }
                             )
                             .padding(.horizontal)
-                            .fullScreenCover(isPresented: $expandedChart) {
-                                ExpandedRideChartSheet(
-                                    points: sortedPoints,
-                                    readModel: chartReadModel,
-                                    viewport: $chartViewport,
-                                    showAutoPauses: showAutoPauses,
-                                    onToggleAutoPauses: {
-                                        showAutoPauses.toggle()
-                                        TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
-                                    },
-                                    scrubIndex: $scrubIndex,
-                                    distanceTextAt: distAtIndex,
-                                    liveShareIntervals: liveIntervals
-                                )
-                            }
                         } else {
                             CombinedMetricLineChart(
                                 points: sortedPoints,
@@ -534,126 +513,136 @@ struct RideDetailView: View {
                 )
             )
 
-            Map(position: $compactMapPosition, bounds: cameraBounds) {
-                // TASK-257, shvm: a solid line asserts "this is where you went". Across a stretch
-                // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
-                // rode, straight through buildings. Recorded runs stay solid; the joins between them
-                // are dashed, which reads as "we do not know" rather than as a road.
-                let showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
-                let isOverviewScale: Bool = {
-                    guard let region = savedMapRegion else { return true }
-                    return max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
-                }()
-                let runStrokeWidth = showRunWalkOverlay
-                    ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
-                    : 5.0
-                let distanceClusters: [RouteMarkerCluster] = showRunWalkOverlay
-                    ? (isOverviewScale ? cachedOverviewClusters : cachedZoomedClusters)
-                    : []
-                let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !cachedDisplayRuns.isEmpty
-                    ? cachedDisplayRuns
-                    : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
+            GeometryReader { layout in
+                MapReader { proxy in
+                    Map(position: $compactMapPosition, bounds: cameraBounds) {
+                        // TASK-257, shvm: a solid line asserts "this is where you went". Across a stretch
+                        // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
+                        // rode, straight through buildings. Recorded runs stay solid; the joins between them
+                        // are dashed, which reads as "we do not know" rather than as a road.
+                        let showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
+                        let isOverviewScale: Bool = {
+                            guard let region = savedMapRegion else { return true }
+                            return max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+                        }()
+                        let runStrokeWidth = showRunWalkOverlay
+                            ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
+                            : 5.0
+                        let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !cachedDisplayRuns.isEmpty
+                            ? cachedDisplayRuns
+                            : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
 
-                ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, displayCoords in
-                    if displayCoords.count >= 2 {
-                        MapPolyline(coordinates: displayCoords)
-                            .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
-                    }
-                }
-                ForEach(distanceClusters) { cluster in
-                    let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
-                    Annotation(cluster.label, coordinate: cluster.coordinate) {
-                        Button {
-                            if cluster.isMultiPass {
-                                activePassCluster = cluster
-                            } else if let first = cluster.markers.first {
-                                scrubIndex = min(max(first.rawIndex, 0), max(0, sortedPoints.count - 1))
+                        ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, displayCoords in
+                            if displayCoords.count >= 2 {
+                                MapPolyline(coordinates: displayCoords)
+                                    .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
                             }
-                        } label: {
-                            RouteDistanceShieldView(
-                                label: cluster.label,
-                                highlighted: selectedMarker != nil,
-                                bearingDegrees: selectedMarker?.bearingDegrees
-                            )
                         }
-                        .buttonStyle(.plain)
-                    }
-                    .annotationTitles(.hidden)
-                }
-                ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
-                    MapPolyline(coordinates: join)
-                        .stroke(
-                            BrandColor.primary.opacity(0.55),
-                            style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 10])
-                        )
-                }
+                        ForEach(showRunWalkOverlay ? compactVisibleClusters : []) { cluster in
+                            let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
+                            Annotation(cluster.label, coordinate: cluster.coordinate, anchor: .bottom) {
+                                Button {
+                                    if cluster.isMultiPass {
+                                        activePassCluster = cluster
+                                    } else if let first = cluster.markers.first {
+                                        scrubIndex = min(max(first.rawIndex, 0), max(0, sortedPoints.count - 1))
+                                    }
+                                } label: {
+                                    RouteDistanceShieldView(
+                                        label: cluster.label,
+                                        highlighted: selectedMarker != nil,
+                                        bearingDegrees: selectedMarker?.bearingDegrees
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .annotationTitles(.hidden)
+                        }
+                        ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
+                            MapPolyline(coordinates: join)
+                                .stroke(
+                                    BrandColor.primary.opacity(0.55),
+                                    style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 10])
+                                )
+                        }
                 
-                Marker("Start", coordinate: coordinates.first!)
-                    .tint(BrandColor.primary)
+                        Marker("Start", coordinate: coordinates.first!)
+                            .tint(BrandColor.primary)
                 
-                Marker("Finish", coordinate: coordinates.last!)
-                    .tint(BrandColor.destructive)
+                        Marker("Finish", coordinate: coordinates.last!)
+                            .tint(BrandColor.destructive)
                 
-                if let idx = scrubIndex, idx < coordinates.count {
-                    Annotation("Scrubber", coordinate: coordinates[idx]) {
-                        Circle()
-                            .fill(BrandColor.primary)
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 3))
-                            .shadow(radius: 3)
+                        if let idx = scrubIndex, idx < coordinates.count {
+                            Annotation("Scrubber", coordinate: coordinates[idx]) {
+                                Circle()
+                                    .fill(BrandColor.primary)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(Circle().stroke(Color.white, lineWidth: 3))
+                                    .shadow(radius: 3)
+                            }
+                        }
+                    }
+                    .mapStyle(mapStyle.mapKitStyle)
+                    .frame(minWidth: 1) // Prevents zero-width CAMetalLayer initialization warnings
+                    .overlay(alignment: .topTrailing) {
+                        MapStyleMenu(selection: $mapStyle) {
+                            Image(systemName: "map")
+                                .font(.title2)
+                                .foregroundColor(.primary)
+                                .padding(12)
+                                .background(.regularMaterial)
+                                .clipShape(Circle())
+                                .shadow(radius: 4)
+                        }
+                        .padding()
+                    }
+                    .onMapCameraChange(frequency: .continuous) { context in
+                        updateCompactMarkers(proxy, size: layout.size, region: context.region)
+                    }
+                    .onMapCameraChange(frequency: .onEnd) { context in
+                        if rideInspectionEnabled || (routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)) {
+                            savedMapRegion = context.region
+                        }
+                    }
+                    .onChange(of: layout.size, initial: true) { _, size in
+                        updateCompactMarkers(proxy, size: size, region: savedMapRegion ?? MKCoordinateRegion(center: center, span: span))
+                    }
+                    .onChange(of: cachedZoomedClusters) { _, _ in
+                        updateCompactMarkers(proxy, size: layout.size, region: savedMapRegion ?? MKCoordinateRegion(center: center, span: span))
+                    }
+                    .onAppear {
+                        if !didSeedMapPosition {
+                            didSeedMapPosition = true
+                            compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
+                        }
+                    }
+                    .onChange(of: expandedInspect) { _, isOpen in
+                        if rideInspectionEnabled, !isOpen, let region = savedMapRegion {
+                            compactMapPosition = .region(region)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if rideInspectionEnabled {
+                            Button(action: {
+                                TelemetryManager.shared.trackRideDetailExpanded(surface: "map")
+                                expandedInspect = true
+                            }) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.primary)
+                                    .padding(10)
+                                    .background(.regularMaterial, in: Circle())
+                                    .shadow(radius: 3)
+                            }
+                            .accessibilityLabel(LocalizationHelper.localized("Expand map"))
+                            .padding(12)
+                        }
                     }
                 }
             }
-            .mapStyle(mapStyle.mapKitStyle)
-            .frame(minWidth: 1) // Prevents zero-width CAMetalLayer initialization warnings
-            .overlay(alignment: .topTrailing) {
-                MapStyleMenu(selection: $mapStyle) {
-                    Image(systemName: "map")
-                        .font(.title2)
-                        .foregroundColor(.primary)
-                        .padding(12)
-                        .background(.regularMaterial)
-                        .clipShape(Circle())
-                        .shadow(radius: 4)
-                }
-                .padding()
-            }
-            .onMapCameraChange { context in
-                if rideInspectionEnabled || (routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)) {
-                    savedMapRegion = context.region
-                }
-            }
-            .onAppear {
-                if !didSeedMapPosition {
-                    didSeedMapPosition = true
-                    compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
-                }
-            }
-            .onChange(of: expandedMap) { _, isOpen in
-                if rideInspectionEnabled, !isOpen, let region = savedMapRegion {
-                    compactMapPosition = .region(region)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if rideInspectionEnabled {
-                    Button(action: {
-                        TelemetryManager.shared.trackRideDetailExpanded(surface: "map")
-                        expandedMap = true
-                    }) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.primary)
-                            .padding(10)
-                            .background(.regularMaterial, in: Circle())
-                            .shadow(radius: 3)
-                    }
-                    .accessibilityLabel(LocalizationHelper.localized("Expand map"))
-                    .padding(12)
-                }
-            }
-            .fullScreenCover(isPresented: $expandedMap) {
+            .fullScreenCover(isPresented: $expandedInspect) {
                 let defaultRegion = MKCoordinateRegion(center: center, span: span)
-                ExpandedRideMapSheet(
+                SplitRideInspectionSheet(
                     recordedRuns: recordedRuns,
                     gapJoins: gapJoins,
                     coordinates: coordinates,
@@ -663,8 +652,7 @@ struct RideDetailView: View {
                         set: { savedMapRegion = $0 }
                     ),
                     mapStyle: $mapStyle,
-                    scrubIndex: scrubIndex,
-                    onResetCamera: { defaultRegion },
+                    defaultRegion: defaultRegion,
                     showRunWalkOverlay: routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona),
                     ridePersona: ridePersona,
                     displayRuns: cachedDisplayRuns,
@@ -672,7 +660,16 @@ struct RideDetailView: View {
                     zoomedClusters: cachedZoomedClusters,
                     rideStartDate: ride.startTime,
                     unit: unitSettings.unit,
-                    onSelectScrubIndex: { scrubIndex = $0 }
+                    points: sortedPoints,
+                    readModel: chartReadModel,
+                    viewport: $chartViewport,
+                    showAutoPauses: $showAutoPauses,
+                    scrubIndex: $scrubIndex,
+                    distanceTextAt: { index in
+                        UnitFormatter.distance(meters: cachedCumDistances.indices.contains(index)
+                            ? cachedCumDistances[index] : 0, unit: unitSettings.unit)
+                    },
+                    liveShareIntervals: liveShareIntervals
                 )
             }
             .sheet(item: $activePassCluster) { cluster in
@@ -692,6 +689,14 @@ struct RideDetailView: View {
         }
     }
     
+    private func updateCompactMarkers(_ proxy: MapProxy, size: CGSize, region: MKCoordinateRegion) {
+        guard !expandedInspect, routeMarkersEnabled, RunWalkRouteOverlay.isEligible(ridePersona) else { return }
+        let overview = max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+        let candidates = overview ? cachedOverviewClusters : cachedZoomedClusters
+        let next = InspectionViewport.spaced(candidates, in: size) { proxy.convert($0.coordinate, to: .local) }
+        if compactVisibleClusters != next { compactVisibleClusters = next }
+    }
+
     /// Spoken value for the timeline scrubber at the given sample index.
     private func scrubberAccessibilityValue(index: Int) -> String {
         guard index >= 0, index < sortedPoints.count else { return "" }
