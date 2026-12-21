@@ -27,7 +27,9 @@ struct ExportPreviewView: View {
     /// SCOPE_1.8.9 §9 — Templates is the default tab; Custom is this view exactly as it was.
     @State private var mode: ExportMode = .templates
 
-    enum ExportMode: String, Hashable { case templates, custom }
+    @State private var studioEnabled = FeatureFlagsManager.shared.isEnabled(.rxShareStudio)
+
+    enum ExportMode: String, Hashable { case studio, templates, custom }
 
     enum ExportRatio: String, CaseIterable, Identifiable {
         case square = "1:1", portrait = "4:5", story = "9:16"
@@ -46,6 +48,7 @@ struct ExportPreviewView: View {
         self.snapshotImage = snapshotImage
         self.demoMode = demoMode
         self.onDemoSave = onDemoSave
+        _mode = State(initialValue: !demoMode && FeatureFlagsManager.shared.isEnabled(.rxShareStudio) ? .studio : .templates)
         _renderedImage = State(
             initialValue: Self.initialSnapshot(snapshotImage, demoMode: demoMode)
         )
@@ -96,6 +99,7 @@ struct ExportPreviewView: View {
         VStack {
             if !demoMode {
                 Picker("", selection: $mode) {
+                    if studioEnabled { Text("Share Studio").tag(ExportMode.studio) }
                     Text(LocalizationHelper.localized("Templates")).tag(ExportMode.templates)
                     Text(LocalizationHelper.localized("Custom")).tag(ExportMode.custom)
                 }
@@ -105,7 +109,9 @@ struct ExportPreviewView: View {
             }
             // The onboarding demo exists to show one clean outcome, so it keeps the single Custom
             // surface it was built around; every real ride opens on Templates.
-            if mode == .templates && !demoMode {
+            if mode == .studio && studioEnabled && !demoMode {
+                ShareStudioView(ride: ride)
+            } else if mode == .templates && !demoMode {
                 TemplateExportPanel(ride: ride, ratio: $selectedRatio, privacyTrim: $privacyTrim) { url, template in
                     shareTemplate(url: url, template: template)
                 }
@@ -126,6 +132,10 @@ struct ExportPreviewView: View {
         .onChange(of: darkOverlay) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "theme") }
         .onChange(of: selectedRatio) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "ratio") }
         .onChange(of: mode) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "mode") }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            studioEnabled = FeatureFlagsManager.shared.isEnabled(.rxShareStudio)
+            if !studioEnabled && mode == .studio { mode = .templates }
+        }
         .background(Color(UIColor.systemGroupedBackground))
         .sheet(item: $sharePayload) { payload in
             // ShareSheet rather than ActivityView: it is the one that reports completion, which is
