@@ -48,6 +48,11 @@ class LiveSharingManager {
     private var consecutivePushFailures = 0
     private var nextEligiblePushTime = Date.distantPast
     private var lastReportedZeroViewerHibernating: Bool?
+
+    /// TASK-426: viewer presence learned from upload replies, kept with its session so a new
+    /// session, a stop or a relaunch starts with nothing known. Not observed: it changes on every
+    /// reply, and nothing on screen shows it.
+    @ObservationIgnored private var presence: (sessionId: String, track: PresenceTrack)?
     private var isTrackingPaused = false
     private var trackingPauseReason: String?
     private var pausedAnchorCoordinate: CLLocationCoordinate2D?
@@ -214,6 +219,23 @@ class LiveSharingManager {
             configuredInterval: settings.configured,
             isPowerSaveOrLowBattery: settings.powerSave
         ).effectiveInterval
+    }
+
+    func presenceTrack(for sessionId: String?) -> PresenceTrack {
+        guard let sessionId, let presence, presence.sessionId == sessionId else { return PresenceTrack() }
+        return presence.track
+    }
+
+    /// TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
+    /// period slows uploads to a minute. Unknown, stale or missing presence keeps the shipped
+    /// cadence, and the switch off is exactly the shipped behaviour.
+    private func pushInterval(_ eval: ZeroViewerHibernationEvaluation) -> (interval: TimeInterval, idle: Bool) {
+        let idle = LivePresence.isIdle(
+            enabled: FeatureFlagsManager.shared.isEnabled(.rxLiveIdleCadence),
+            track: presenceTrack(for: sessionId),
+            now: LivePresence.now()
+        )
+        return (LivePresence.interval(shipped: eval.effectiveInterval, idle: idle), idle)
     }
 
     @discardableResult
@@ -844,9 +866,14 @@ class LiveSharingManager {
                             let viewers = Self.parseActiveViewers(data: data, fallback: self.activeViewers)
                             self.activeViewers = viewers
                             self.zeroViewersSince = viewers > 0 ? nil : (self.zeroViewersSince ?? self.sessionStartTime ?? now)
+                            if self.sessionId == sessionId {
+                                self.presence = (sessionId, self.presenceTrack(for: sessionId)
+                                    .after(LivePresence.parse(data: data, receivedAt: LivePresence.now())))
+                            }
                         }
                         let eval = self.syncZeroViewerHibernationIfNeeded(now: now)
-                        let nextInterval = isPaused ? max(eval.effectiveInterval, Self.pausedKeepaliveMinInterval) : eval.effectiveInterval
+                        let interval = self.pushInterval(eval).interval
+                        let nextInterval = isPaused ? max(interval, Self.pausedKeepaliveMinInterval) : interval
                         self.nextEligiblePushTime = now.addingTimeInterval(nextInterval)
                     case .some(404):
                         self.isPushInProgress = false
@@ -880,8 +907,9 @@ class LiveSharingManager {
 
     private func computeNextPushFailureTime(now: Date = Date()) -> Date {
         let eval = syncZeroViewerHibernationIfNeeded(now: now)
-        let base = eval.effectiveInterval
-        let maxDelay = max(15.0, base + (eval.isHibernating ? 15.0 : 0.0))
+        let push = pushInterval(eval)
+        let base = push.interval
+        let maxDelay = max(15.0, base + ((eval.isHibernating || push.idle) ? 15.0 : 0.0))
         let delay = Self.computePushBackoffDelay(
             consecutiveFailures: consecutivePushFailures,
             baseInterval: base,
