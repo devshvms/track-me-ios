@@ -523,9 +523,12 @@ class TelemetryManager {
     }
 
     /// Written to Photos. A real outcome even when nothing is then shared.
-    func trackExportSavedToGallery(kind: String, success: Bool) {
+    func trackExportSavedToGallery(kind: String, success: Bool, card: ShareCardContent? = nil) {
         guard shouldTrack() else { return }
-        PostHogSDK.shared.capture("export_saved_to_gallery", properties: ["kind": kind, "success": success])
+        var properties = card?.telemetryProperties ?? [:]
+        properties["kind"] = kind
+        properties["success"] = success
+        PostHogSDK.shared.capture("export_saved_to_gallery", properties: properties)
     }
 
     /// The share sheet was presented. Distinct from `export_shared` — see that comment.
@@ -544,9 +547,11 @@ class TelemetryManager {
     /// `UIActivityViewController` hands us the chosen activity type. It is **deliberately not
     /// recorded**, matching Android: a share target is a record of what else is on someone's phone
     /// and how they use it. Overruling that is shvm's call and should be written down.
-    func trackExportShared(kind: String) {
+    func trackExportShared(kind: String, card: ShareCardContent? = nil) {
         guard shouldTrack() else { return }
-        PostHogSDK.shared.capture("export_shared", properties: ["kind": kind])
+        var properties = card?.telemetryProperties ?? [:]
+        properties["kind"] = kind
+        PostHogSDK.shared.capture("export_shared", properties: properties)
     }
 
     /// TASK-359: Route card shared to an external destination (attributed social acquisition).
