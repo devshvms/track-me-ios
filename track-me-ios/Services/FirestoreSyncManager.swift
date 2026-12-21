@@ -447,10 +447,11 @@ class FirestoreSyncManager {
                 }
                 do {
                     try await RideJoinSync.reconcile(db: self.db, uid: uid, container: container)
-                    rawCompletion(true)
                 } catch {
-                    rawCompletion(false)
+                    // Join metadata can be retried independently of a successful ride backup.
+                    CrashlyticsErrorLogger.shared.recordError(error)
                 }
+                rawCompletion(true)
             }
         }
         let rides = db.collection("users").document(uid).collection("rides")
