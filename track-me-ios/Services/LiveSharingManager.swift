@@ -183,6 +183,11 @@ class LiveSharingManager {
         self.errorLogger = errorLogger
     }
 
+    // Xcode 26's simulator runtime can synthesize a main-actor-isolated destructor and abort while
+    // tearing down under XCTest (same workaround as FeatureFlagsManager). The app's shared instance
+    // is never released, so this only matters to tests that make their own.
+    nonisolated deinit {}
+
     private func withAuthToken(forceRefresh: Bool = false, _ completion: @escaping (String?) -> Void) {
         guard let user = Auth.auth().currentUser else {
             completion(nil)
@@ -224,6 +229,13 @@ class LiveSharingManager {
     func presenceTrack(for sessionId: String?) -> PresenceTrack {
         guard let sessionId, let presence, presence.sessionId == sessionId else { return PresenceTrack() }
         return presence.track
+    }
+
+    /// TASK-426: records what an upload reply said about viewers, for the session that sent it. A
+    /// reply that lands after its session ended or was replaced changes nothing.
+    func recordUploadReply(_ data: Data, for sessionId: String, receivedAt: TimeInterval = LivePresence.now()) {
+        guard self.sessionId == sessionId else { return }
+        presence = (sessionId, presenceTrack(for: sessionId).after(LivePresence.parse(data: data, receivedAt: receivedAt)))
     }
 
     /// TASK-426: with `rx_live_idle_cadence` on, a fresh confirmed zero held through the grace
@@ -866,10 +878,7 @@ class LiveSharingManager {
                             let viewers = Self.parseActiveViewers(data: data, fallback: self.activeViewers)
                             self.activeViewers = viewers
                             self.zeroViewersSince = viewers > 0 ? nil : (self.zeroViewersSince ?? self.sessionStartTime ?? now)
-                            if self.sessionId == sessionId {
-                                self.presence = (sessionId, self.presenceTrack(for: sessionId)
-                                    .after(LivePresence.parse(data: data, receivedAt: LivePresence.now())))
-                            }
+                            self.recordUploadReply(data, for: sessionId)
                         }
                         let eval = self.syncZeroViewerHibernationIfNeeded(now: now)
                         let interval = self.pushInterval(eval).interval
