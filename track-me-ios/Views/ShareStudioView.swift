@@ -21,6 +21,12 @@ struct ShareStudioView: View {
     @State private var showError = false
     @State private var stickersEnabled = FeatureFlagsManager.shared.isEnabled(.rxPhotoStickers)
     @State private var routeTooShort = false
+    /// The postcard's basemap for one route and size; `backdrop` nil means it couldn't be captured
+    /// (offline) and the card keeps its plain ground. Save and Share wait while a capture runs.
+    @State private var basemap: (key: BasemapKey, backdrop: CardBackdrop?)?
+    @State private var basemapTask: Task<Void, Never>?
+    @State private var basemapPending = false
+    @State private var pendingKey: BasemapKey?
 
     var body: some View {
         ScrollView {
@@ -116,10 +122,10 @@ struct ShareStudioView: View {
                         Task { await save() }
                     }
                     .buttonStyle(.bordered)
-                    .disabled(image == nil || isSaving)
+                    .disabled(image == nil || isSaving || basemapPending)
                     Button("Share", systemImage: "square.and.arrow.up", action: share)
                         .buttonStyle(.borderedProminent)
-                        .disabled(image == nil)
+                        .disabled(image == nil || basemapPending)
                 }
             }
             .padding()
@@ -220,7 +226,7 @@ struct ShareStudioView: View {
         stickerBoxes = [:]
         switch content.composition {
         case .postcard:
-            image = ShareCardRenderer.renderPostcard(content, conditionNote: note)
+            image = ShareCardRenderer.renderPostcard(content, backdrop: postcardBackdrop(for: content), conditionNote: note)
         case .receipt:
             image = ShareCardRenderer.renderReceipt(content, conditionNote: note)?.image
         case .photoStickers:
@@ -233,8 +239,37 @@ struct ShareStudioView: View {
         renderedContent = image == nil ? nil : content
     }
 
+    /// The cached basemap for this route and size, or nil (plain ground) while one is captured; the
+    /// capture re-renders when it lands, if the card still shows the same route.
+    private func postcardBackdrop(for content: ShareCardContent) -> CardBackdrop? {
+        guard let route = content.route else {
+            basemapTask?.cancel()
+            pendingKey = nil
+            basemapPending = false
+            return nil
+        }
+        let key = BasemapKey(route: route, size: content.size)
+        if let basemap, basemap.key == key {
+            basemapPending = false
+            return basemap.backdrop
+        }
+        if pendingKey != key {
+            basemapTask?.cancel()
+            pendingKey = key
+            basemapPending = true
+            basemapTask = Task {
+                let backdrop = await ShareCardBackdrop.capture(content: content)
+                guard !Task.isCancelled else { return }
+                basemap = (key, backdrop)
+                basemapPending = false
+                render()
+            }
+        }
+        return nil
+    }
+
     private func currentExport() -> (UIImage, ShareCardContent)? {
-        guard let image, let facts, let content = renderedContent,
+        guard !basemapPending, let image, let facts, let content = renderedContent,
               content == ShareCardContent(facts: facts, choices: choices) else { return nil }
         return (UIImage(cgImage: image), content)
     }
@@ -261,4 +296,10 @@ struct ShareStudioView: View {
         TelemetryManager.shared.trackExportShareSheetOpened(kind: "image")
         sharePayload = ShareSheetPayload(activityItems: [image, content.link], artifactKind: "image")
     }
+}
+
+/// A basemap belongs to one trimmed route at one card size.
+private struct BasemapKey: Equatable {
+    let route: ShareCardRoute
+    let size: ShareCardSize
 }
