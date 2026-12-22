@@ -138,6 +138,11 @@ nonisolated struct RideChartReadModel: Sendable {
     var speedRangeKmh: Double { max(1.0, maxSpeedKmh - minSpeedKmh) }
     var altitudeRange: Double { max(1.0, maxAltitude - minAltitude) }
 
+    /// False when no sample carries an altitude: every one is exactly 0.0 m, which is how a missing
+    /// or non-finite altitude is stored. The chart then hides the altitude series and its legend
+    /// chip instead of drawing a flat zero line (SCOPE_1.9.6 §4 "Ride Details polish" 3).
+    var hasAltitudeData: Bool { samples.contains { $0.altitudeMeters != 0 } }
+
     var isPlottable: Bool { samples.count >= 2 && maxVisualX > 0.0 }
     var autoPauseIntervals: [RideChartPauseInterval] { pauseIntervals.filter { $0.kind == .auto } }
     var nonAutoPauseIntervals: [RideChartPauseInterval] { pauseIntervals.filter { $0.kind != .auto } }

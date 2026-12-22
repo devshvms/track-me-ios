@@ -223,22 +223,24 @@ struct RideDetailView: View {
                         }
 
                         if rideInspectionEnabled, chartReadModel.isPlottable {
-                            RideChartControlsBar(
-                                viewport: chartViewport,
-                                showAutoPauses: showAutoPauses,
-                                hasAutoPauses: !chartReadModel.autoPauseIntervals.isEmpty,
-                                onToggleAutoPauses: {
-                                    showAutoPauses.toggle()
-                                    TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
-                                },
-                                onReset: { chartViewport = .full },
-                                onExpand: {
-                                    TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
-                                    expandedInspect = true
-                                }
-                            )
-                            .padding(.horizontal)
-                            .padding(.top, 12)
+                            // The expand icon lives on the chart's legend row; this bar only appears
+                            // when it has a chip or a zoom to reset, so no empty row sits under the map.
+                            let hasAutoPauses = !chartReadModel.autoPauseIntervals.isEmpty
+                            if hasAutoPauses || chartViewport.isZoomed {
+                                RideChartControlsBar(
+                                    viewport: chartViewport,
+                                    showAutoPauses: showAutoPauses,
+                                    hasAutoPauses: hasAutoPauses,
+                                    onToggleAutoPauses: {
+                                        showAutoPauses.toggle()
+                                        TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
+                                    },
+                                    onReset: { chartViewport = .full },
+                                    showFullRide: true
+                                )
+                                .padding(.horizontal)
+                                .padding(.top, 12)
+                            }
 
                             RideBoundedInspectionChart(
                                 points: sortedPoints,
@@ -247,9 +249,14 @@ struct RideDetailView: View {
                                 showAutoPauses: showAutoPauses,
                                 scrubIndex: index,
                                 onScrub: { scrubIndex = $0 },
-                                liveShareIntervals: liveIntervals
+                                liveShareIntervals: liveIntervals,
+                                onExpand: {
+                                    TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
+                                    expandedInspect = true
+                                }
                             )
                             .padding(.horizontal)
+                            .padding(.top, hasAutoPauses || chartViewport.isZoomed ? 0 : 12)
 
                             RideInspectorSummaryRow(
                                 readModel: chartReadModel,

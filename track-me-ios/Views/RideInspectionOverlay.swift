@@ -21,7 +21,8 @@ struct RideChartControlsBar: View {
     let hasAutoPauses: Bool
     let onToggleAutoPauses: () -> Void
     let onReset: () -> Void
-    let onExpand: (() -> Void)?
+    /// The inline chart offers "Full ride" here once zoomed; the split view has its own.
+    let showFullRide: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -45,18 +46,9 @@ struct RideChartControlsBar: View {
 
             Spacer(minLength: 4)
 
-            if onExpand != nil && viewport.isZoomed {
+            if showFullRide && viewport.isZoomed {
                 Button(LocalizationHelper.localized("Full ride"), action: onReset)
                     .font(.caption.weight(.semibold))
-            }
-
-            if let onExpand {
-                Button(action: onExpand) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.subheadline)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(LocalizationHelper.localized("Expand chart"))
             }
         }
     }
@@ -138,6 +130,9 @@ struct RideBoundedInspectionChart: View {
     var chartHeight: CGFloat = 190
     var onScrubFinished: () -> Void = {}
     var onFullRide: (() -> Void)?
+    /// Inline only: an expand icon at the right end of the legend row, replacing the standalone
+    /// expand row that sat between the map and the chart (SCOPE_1.9.6 §4 "Ride Details polish" 1).
+    var onExpand: (() -> Void)? = nil
 
     @ObservedObject private var unitSettings = UnitSettings.shared
     @State private var pinchStartViewport: RideChartViewport? = nil
@@ -158,6 +153,7 @@ struct RideBoundedInspectionChart: View {
         let minAlt = readModel.minAltitude
         let maxAlt = readModel.maxAltitude
         let altRange = readModel.altitudeRange
+        let showAltitude = readModel.hasAltitudeData
 
         let startMoving = readModel.movingMillis(forRawIndex: readModel.nearestRawIndex(forVisualX: domainLo))
         let endMoving = readModel.movingMillis(forRawIndex: readModel.nearestRawIndex(forVisualX: domainHi))
@@ -174,13 +170,29 @@ struct RideBoundedInspectionChart: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundColor(.secondary)
                 }
-                HStack(spacing: 5) {
-                    Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
-                    Text(LocalizationHelper.localized("Altitude"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(.secondary)
+                if showAltitude {
+                    HStack(spacing: 5) {
+                        Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
+                        Text(LocalizationHelper.localized("Altitude"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary)
+                    }
                 }
                 Spacer()
+                if let onExpand {
+                    // Drawn at caption size so the legend row keeps its height; the padding trick
+                    // widens only the hit area, to about 44 pt.
+                    Button(action: onExpand) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                            .padding(14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(-14)
+                    .accessibilityLabel(LocalizationHelper.localized("Expand chart"))
+                }
             }
             .padding(.horizontal, 4)
 
@@ -255,7 +267,7 @@ struct RideBoundedInspectionChart: View {
                             let sKmh = min(max(b.speedMps * 3.6, minSpeed), maxSpeed)
                             let sY = topPad + usableH - CGFloat((sKmh - minSpeed) / speedRange) * usableH
                             let aY = topPad + usableH - CGFloat((b.altitude - minAlt) / altRange) * usableH
-                            if b.maxAltitude > b.minAltitude {
+                            if showAltitude, b.maxAltitude > b.minAltitude {
                                 let aMinY = topPad + usableH - CGFloat((b.minAltitude - minAlt) / altRange) * usableH
                                 let aMaxY = topPad + usableH - CGFloat((b.maxAltitude - minAlt) / altRange) * usableH
                                 var env = Path()
@@ -272,7 +284,9 @@ struct RideBoundedInspectionChart: View {
                             }
                         }
                         ctx.stroke(speedPath, with: .color(BrandColor.chartSpeed), lineWidth: 2.2)
-                        ctx.stroke(altPath, with: .color(BrandColor.chartAltitude), lineWidth: 2.0)
+                        if showAltitude {
+                            ctx.stroke(altPath, with: .color(BrandColor.chartAltitude), lineWidth: 2.0)
+                        }
                     }
 
                     // Scrub marker aligned with raw sample + value pills matching CombinedMetricLineChart
@@ -290,7 +304,9 @@ struct RideBoundedInspectionChart: View {
                             let sY = topPad + usableH - CGFloat((min(max(s.speedMps * 3.6, minSpeed), maxSpeed) - minSpeed) / speedRange) * usableH
                             let aY = topPad + usableH - CGFloat((s.altitudeMeters - minAlt) / altRange) * usableH
                             ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: sY - 4, width: 8, height: 8)), with: .color(BrandColor.chartSpeed))
-                            ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: aY - 4, width: 8, height: 8)), with: .color(BrandColor.chartAltitude))
+                            if showAltitude {
+                                ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: aY - 4, width: 8, height: 8)), with: .color(BrandColor.chartAltitude))
+                            }
 
                             let speedLabel = UnitFormatter.speed(mps: s.speedMps, unit: unitSettings.unit)
                             let speedText = ctx.resolve(Text(speedLabel).font(.caption2.bold()).foregroundColor(.white))
@@ -303,16 +319,18 @@ struct RideBoundedInspectionChart: View {
                             ctx.fill(Path(roundedRect: sRect, cornerRadius: 4), with: .color(BrandColor.chartSpeed.opacity(0.92)))
                             ctx.draw(speedText, at: CGPoint(x: sRect.midX, y: sRect.midY))
 
-                            let altLabel = String(format: "%.1f m", s.altitudeMeters)
-                            let altText = ctx.resolve(Text(altLabel).font(.caption2.bold()).foregroundColor(.white))
-                            let altSize = altText.measure(in: CGSize(width: size.width, height: 24))
-                            let aPillW = altSize.width + 12
-                            let aPillH = altSize.height + 6
-                            let aPillX = (x + 8 + aPillW < size.width) ? (x + 8) : max(4, x - 8 - aPillW)
-                            let aPillY = min(size.height - aPillH - 2, aY + 6)
-                            let aRect = CGRect(x: aPillX, y: aPillY, width: aPillW, height: aPillH)
-                            ctx.fill(Path(roundedRect: aRect, cornerRadius: 4), with: .color(BrandColor.chartAltitude.opacity(0.92)))
-                            ctx.draw(altText, at: CGPoint(x: aRect.midX, y: aRect.midY))
+                            if showAltitude {
+                                let altLabel = String(format: "%.1f m", s.altitudeMeters)
+                                let altText = ctx.resolve(Text(altLabel).font(.caption2.bold()).foregroundColor(.white))
+                                let altSize = altText.measure(in: CGSize(width: size.width, height: 24))
+                                let aPillW = altSize.width + 12
+                                let aPillH = altSize.height + 6
+                                let aPillX = (x + 8 + aPillW < size.width) ? (x + 8) : max(4, x - 8 - aPillW)
+                                let aPillY = min(size.height - aPillH - 2, aY + 6)
+                                let aRect = CGRect(x: aPillX, y: aPillY, width: aPillW, height: aPillH)
+                                ctx.fill(Path(roundedRect: aRect, cornerRadius: 4), with: .color(BrandColor.chartAltitude.opacity(0.92)))
+                                ctx.draw(altText, at: CGPoint(x: aRect.midX, y: aRect.midY))
+                            }
                         }
                     }
                 }
@@ -542,7 +560,7 @@ struct SplitRideInspectionSheet: View {
                         showAutoPauses.toggle()
                         TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
                     },
-                    onReset: reset, onExpand: nil
+                    onReset: reset, showFullRide: false
                 )
             }
             if readModel.isPlottable {
