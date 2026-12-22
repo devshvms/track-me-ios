@@ -48,7 +48,7 @@ enum ChartAccessibility {
         let duration = last.timestamp.timeIntervalSince(first.timestamp)
         let averageSpeedMps = samples.reduce(0) { $0 + $1.speedMetersPerSecond }
             / Double(samples.count)
-        let altitudes = samples.map(\.altitudeMeters)
+        let altitudes = samples.map(\.altitudeMeters).filter(\.isFinite)
         let minAltitude = altitudes.min() ?? 0
         let maxAltitude = altitudes.max() ?? 0
 
@@ -59,6 +59,15 @@ enum ChartAccessibility {
         case 0: gapSentence = LocalizationHelper.localized("No GPS signal gaps.")
         case 1: gapSentence = LocalizationHelper.localized("1 GPS signal gap.")
         default: gapSentence = LocalizationHelper.formatted("%@ GPS signal gaps.", String(gaps))
+        }
+
+        if minAltitude == 0 && maxAltitude == 0 {
+            return LocalizationHelper.formatted(
+                "Speed chart. Duration %@. Average speed %@. %@",
+                spokenDuration(duration),
+                UnitFormatter.speed(mps: averageSpeedMps, unit: unit),
+                gapSentence
+            )
         }
 
         return LocalizationHelper.formatted(
