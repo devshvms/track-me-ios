@@ -9,8 +9,11 @@ final class DataRepositoryWipeTests: XCTestCase {
     var repository: DataRepository!
 
     override func setUpWithError() throws {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        container = try ModelContainer(for: Ride.self, GPSPoint.self, configurations: config)
+        // The app's whole schema: the wipe also deletes RideGroup / RideGroupLeg (TASK-427), and a
+        // store without them throws NSInternalInconsistencyException and takes the test host down.
+        let schema = ModelContainerFactory.schema
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        container = try ModelContainer(for: schema, configurations: config)
         repository = DataRepository()
         repository.setup(container: container)
     }
