@@ -36,13 +36,13 @@ final class QaFixtureRidesTests: XCTestCase {
         XCTAssertFalse(trace.samples.last!.isPaused, "the ride finishes moving")
     }
 
-    func testAFixtureIsALocalSampleThatNeverEarnsOrSyncs() throws {
+    func testAFixtureIsALocalSampleThatNeverEarnsOrSyncs() async throws {
         let container = try ModelContainer(
             for: Ride.self, GPSPoint.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         let context = container.mainContext
-        QaFixtureRides.insertRide(.oneHour, startTime: Date(timeIntervalSince1970: 1_766_000_000), into: context)
+        try await QaFixtureRides.insertRide(.oneHour, startTime: Date(timeIntervalSince1970: 1_766_000_000), into: context)
         try context.save()
 
         let ride = try XCTUnwrap(context.fetch(FetchDescriptor<Ride>()).first)
@@ -58,7 +58,7 @@ final class QaFixtureRidesTests: XCTestCase {
         XCTAssertNotNil(ride.routePolyline, "dashboard metadata built from the fresh points")
     }
 
-    func testImportAndDeleteLeaveTheOnboardingSampleAlone() throws {
+    func testImportAndDeleteLeaveTheOnboardingSampleAlone() async throws {
         let container = try ModelContainer(
             for: Ride.self, GPSPoint.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
@@ -67,7 +67,7 @@ final class QaFixtureRidesTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "QaFixtureRidesTests.\(UUID().uuidString)")!
 
         // The 1 h ride only: importing the 8 h one takes the better part of a minute on the Simulator.
-        try QaFixtureImporter.importFixtures(QaFixtureImporter.lengths(for: "1h"), context: context)
+        try await QaFixtureImporter.importFixtures(QaFixtureImporter.lengths(for: "1h"), context: context)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Ride>()), 1)
 
         // The fixtures are samples, but the onboarding sample still seeds: they don't stand in for it.

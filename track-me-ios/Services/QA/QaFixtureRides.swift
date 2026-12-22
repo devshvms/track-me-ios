@@ -90,14 +90,14 @@ nonisolated enum QaFixtureRides {
                      pausedSeconds: paused, durationSeconds: seconds)
     }
 
-    /// Inserts a finished ride, its points and its dashboard metadata into `context` (unsaved).
+    /// Inserts and saves a finished ride, its points and its dashboard metadata.
     ///
-    /// The points are built unlinked and attached with one `ride.points` assignment. Linking each
-    /// one through `point.ride` (or `GPSPoint(ride:)`) updates the inverse array every time, which
-    /// is quadratic: the 8 h ride kept the main thread busy for minutes.
+    /// The ride is saved first and its points go in saved chunks. Handing SwiftData one unsaved ride
+    /// holding 28,801 unsaved points (`ride.points = …` then `insert(ride)`) kept the main thread in
+    /// `insert` for about 90 s on the Simulator; so did linking every point to an unsaved ride.
     @MainActor
     @discardableResult
-    static func insertRide(_ length: Length, startTime: Date, into context: ModelContext) -> Ride {
+    static func insertRide(_ length: Length, startTime: Date, into context: ModelContext, chunk: Int = 1_000) async throws -> Ride {
         let trace = trace(length)
         let ride = Ride(startTime: startTime, sourceInfo: sourceInfo, title: length.title)
         ride.endTime = startTime.addingTimeInterval(TimeInterval(trace.durationSeconds))
@@ -109,21 +109,30 @@ nonisolated enum QaFixtureRides {
         ride.maxSpeedMps = trace.maxSpeedMps
         ride.avgSpeedMps = trace.distanceMeters / Double(trace.movingSeconds)
         ride.pointCount = trace.samples.count
-
-        let points = trace.samples.map { sample in
-            GPSPoint(
-                latitude: sample.latitude,
-                longitude: sample.longitude,
-                altitude: sample.altitude,
-                accuracy: sample.accuracy,
-                speed: sample.speed,
-                timestamp: startTime.addingTimeInterval(sample.offset),
-                isPaused: sample.isPaused,
-                pauseOrigin: sample.isPaused ? PauseOriginWire.auto : nil
-            )
-        }
-        ride.points = points
         context.insert(ride)
+        try context.save()
+
+        var points: [GPSPoint] = []
+        points.reserveCapacity(trace.samples.count)
+        for start in stride(from: 0, to: trace.samples.count, by: chunk) {
+            for sample in trace.samples[start..<min(start + chunk, trace.samples.count)] {
+                let point = GPSPoint(
+                    latitude: sample.latitude,
+                    longitude: sample.longitude,
+                    altitude: sample.altitude,
+                    accuracy: sample.accuracy,
+                    speed: sample.speed,
+                    timestamp: startTime.addingTimeInterval(sample.offset),
+                    isPaused: sample.isPaused,
+                    pauseOrigin: sample.isPaused ? PauseOriginWire.auto : nil
+                )
+                context.insert(point)
+                point.ride = ride
+                points.append(point)
+            }
+            try context.save()
+            await Task.yield() // Lets the UI draw between chunks; the 8 h ride takes ~20 s.
+        }
         ride.elevationGainMeters = RideMetrics.elevationGainMeters(from: points)
         // The relationship isn't materialised before a save; hand over the points just built.
         ride.refreshDashboardMetadata(freshPoints: points)
@@ -140,9 +149,14 @@ nonisolated enum QaFixtureRides {
 @MainActor
 enum QaFixtureImporter {
     static func runLaunchArguments(context: ModelContext, defaults: UserDefaults = .standard) {
-        if defaults.bool(forKey: "qaDeleteFixtures") { try? delete(context: context) }
-        if let which = defaults.string(forKey: "qaImportFixtures") {
-            try? importFixtures(lengths(for: which), context: context)
+        let deleting = defaults.bool(forKey: "qaDeleteFixtures")
+        let which = defaults.string(forKey: "qaImportFixtures")
+        guard deleting || which != nil else { return }
+        // After launch, not during it: the import yields between chunks so the first frame and
+        // the UI aren't held up.
+        Task { @MainActor in
+            if deleting { _ = try? delete(context: context) }
+            if let which { _ = try? await importFixtures(lengths(for: which), context: context) }
         }
     }
 
@@ -155,11 +169,13 @@ enum QaFixtureImporter {
     }
 
     @discardableResult
-    static func importFixtures(_ lengths: [QaFixtureRides.Length], context: ModelContext, now: Date = Date()) throws -> [Ride] {
+    static func importFixtures(_ lengths: [QaFixtureRides.Length], context: ModelContext, now: Date = Date()) async throws -> [Ride] {
         // Ends a minute ago, so it sorts as the newest ride without overlapping a real one in progress.
         let end = now.addingTimeInterval(-60)
-        let rides = lengths.map { length in
-            QaFixtureRides.insertRide(length, startTime: end.addingTimeInterval(-TimeInterval(length.hours * 3_600)), into: context)
+        var rides: [Ride] = []
+        for length in lengths {
+            let start = end.addingTimeInterval(-TimeInterval(length.hours * 3_600))
+            rides.append(try await QaFixtureRides.insertRide(length, startTime: start, into: context))
         }
         try context.save()
         HomeDashboardRepository.shared.invalidate()
