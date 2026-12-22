@@ -968,7 +968,7 @@ struct RideDetailView: View {
         chartBuildTask = nil
         let pts = sortedPoints
         cachedCumDistances = cumulativeDistancesFor(pts)
-        rideHasAltitudeData = ElevationGainStat.hasAltitudeData(pts.lazy.map(\.altitude))
+        rideHasAltitudeData = pts.isEmpty ? nil : ElevationGainStat.hasAltitudeData(pts.lazy.map(\.altitude))
         rebuildRunWalkCache(pts: pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty
