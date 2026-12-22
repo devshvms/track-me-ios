@@ -509,6 +509,45 @@ final class HomeDashboardPersistenceTests: XCTestCase {
         )
     }
 
+    // MARK: - TASK-442: joins keep the cloud progress floor
+
+    func testAJoinKeepsTheCloudProgressFloorOnAPhoneHoldingPartOfTheHistory() {
+        // The newest 10 rides are local (periodic sync); 50 rides and 2,000 min are in the cloud.
+        let local = (0..<10).map { metadata($0, source: RideSource.recorded) }
+        func summary(joined: [[UUID]]) -> HomeDashboardSummary {
+            HomeDashboardSelector.select(
+                rides: local,
+                now: Date(timeIntervalSince1970: 1_781_000_000),
+                fallbackTimeZone: TimeZone(identifier: "UTC")!,
+                cloudLifetimeDurationMillis: 2_000 * 60_000,
+                cloudLifetimeDistanceMeters: 50_000,
+                cloudLifetimeActivityCount: 49, // 50 cloud rides less the one duplicate leg.
+                joinedLegs: joined
+            )
+        }
+        let before = summary(joined: [])
+        let after = summary(joined: [[local[0].localId, local[1].localId]])
+
+        XCTAssertEqual(after.gamificationActiveDurationMillis, 2_000 * 60_000)
+        XCTAssertEqual(after.gamificationActivityCount, 49)
+        XCTAssertEqual(after.levelAchievements, before.levelAchievements, "joining two rides changes no level")
+        XCTAssertGreaterThan(after.levelAchievements.filter { $0.achievedAtEpochMillis != nil }.count, 1)
+    }
+
+    func testAJoinWithNoCloudHistoryCountsTheJoinedRecordedLegsOnce() {
+        let rides = [metadata(0, source: RideSource.recorded, minutes: 30),
+                     metadata(1, source: RideSource.recorded, minutes: 20),
+                     metadata(2, source: RideSource.imported, minutes: 90)]
+        let summary = HomeDashboardSelector.select(
+            rides: rides,
+            now: Date(timeIntervalSince1970: 1_781_000_000),
+            fallbackTimeZone: TimeZone(identifier: "UTC")!,
+            joinedLegs: [[rides[0].localId, rides[1].localId]]
+        )
+        XCTAssertEqual(summary.gamificationActivityCount, 1)
+        XCTAssertEqual(summary.gamificationActiveDurationMillis, 50 * 60_000)
+    }
+
     func testImportedRidesCountForTheDashboardAndNotForGamification() {
         let summary = HomeDashboardSelector.select(
             rides: [metadata(0, source: RideSource.recorded),
