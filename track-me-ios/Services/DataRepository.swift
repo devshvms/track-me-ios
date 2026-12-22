@@ -341,9 +341,11 @@ final class DataRepository {
             let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
             do {
                 guard let ride = try context.fetch(descriptor).first else { return }
-                context.delete(ride)
+                // TASK-443: also drains queued cloud deletes, which can be long rides.
+                RideRemoval.hide(ride)
                 try context.save()
                 HomeDashboardRepository.shared.invalidate()
+                RideRemoval.schedulePurge()
             } catch {
                 NSLog("TrackMe: failed to discard near-empty ride: %@", error.localizedDescription)
             }
@@ -358,7 +360,9 @@ final class DataRepository {
         let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
         guard let ride = try? context.fetch(descriptor).first else { return false }
         ride.pendingDelete = true
-        ride.refreshDashboardMetadata()
+        // TASK-443: `pendingDelete` only turns stats off. `refreshDashboardMetadata()` would also
+        // re-read every point for the route shape: seconds on the main thread for a long ride.
+        ride.qualifiesForStats = false
         do {
             try context.save()
             HomeDashboardRepository.shared.invalidate()
@@ -373,7 +377,8 @@ final class DataRepository {
     func restorePendingDelete(rideId: UUID) {
         guard let context = container?.mainContext else { return }
         let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
-        guard let ride = try? context.fetch(descriptor).first else { return }
+        // A ride the rider already deleted locally stays deleted (TASK-443).
+        guard let ride = try? context.fetch(descriptor).first, !ride.purgePending else { return }
         ride.pendingDelete = false
         ride.refreshDashboardMetadata()
         do {
@@ -386,7 +391,8 @@ final class DataRepository {
     }
 
     func pendingDeleteRides() -> [Ride] {
-        allRides().filter(\.pendingDelete)
+        // TASK-443: a hidden ride's cloud copy is already gone; only its local purge remains.
+        allRides().filter { $0.pendingDelete && !$0.purgePending }
     }
 
     /// Corrects titles created before persona-aware naming landed. Only known

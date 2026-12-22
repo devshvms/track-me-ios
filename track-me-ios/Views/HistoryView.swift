@@ -414,7 +414,8 @@ struct HistoryView: View {
             // screen showed "No rides recorded yet." for every rider regardless of their data.
             // The nil check is expressible; the ordering guard is applied in Swift below, which is
             // free here because the projection is already bounded.
-            predicate: #Predicate { $0.endTime != nil },
+            // TASK-443: a deleted ride is hidden at once, before its points are purged.
+            predicate: #Predicate { $0.endTime != nil && !$0.purgePending },
             sortBy: [SortDescriptor(\Ride.startTime, order: .reverse)]
         )
         descriptor.propertiesToFetch = [
@@ -531,7 +532,8 @@ struct HistoryView: View {
                     failed += 1
                     continue
                 }
-                modelContext.delete(ride)
+                // TASK-443: hide now, purge the points in the background.
+                RideRemoval.hide(ride)
                 deleted += 1
             }
 
@@ -539,6 +541,7 @@ struct HistoryView: View {
                 do {
                     try modelContext.save()
                     HomeDashboardRepository.shared.invalidate()
+                    RideRemoval.schedulePurge()
                 } catch {
                     // The cloud deletions already happened; leaving the local rows behind would
                     // have them reappear as ghosts, so this has to be said out loud rather than
@@ -709,8 +712,9 @@ struct HistoryView: View {
         guard let rides = try? modelContext.fetch(descriptor),
               let ride = rides.first,
               ride.isSample else { return }
-        modelContext.delete(ride)
+        RideRemoval.hide(ride)
         try? modelContext.save()
+        RideRemoval.schedulePurge()
         loadSummaries()
         HomeDashboardRepository.shared.invalidate()
     }

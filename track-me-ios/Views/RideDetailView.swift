@@ -459,10 +459,12 @@ struct RideDetailView: View {
                 return
             }
 
-            modelContext.delete(ride)
+            // TASK-443: hide now, purge the points in the background once this screen is gone.
+            RideRemoval.hide(ride)
             do {
                 try modelContext.save()
                 HomeDashboardRepository.shared.invalidate()
+                RideRemoval.schedulePurge()
                 dismiss()
             } catch {
                 modelContext.rollback()

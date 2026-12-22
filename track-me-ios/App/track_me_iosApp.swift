@@ -244,6 +244,8 @@ struct track_me_iosApp: App {
                             if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
+                                // TASK-443: finish deletes the app was killed in the middle of.
+                                RideRemoval.purgeQuietly(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()
                                 // Dismiss any Live Activity left over from a crash/force-quit.
                                 RideActivityManager.shared.endOrphanedActivities(
