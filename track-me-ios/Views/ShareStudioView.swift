@@ -21,6 +21,10 @@ struct ShareStudioView: View {
     @State private var showError = false
     @State private var stickersEnabled = FeatureFlagsManager.shared.isEnabled(.rxPhotoStickers)
     @State private var routeTooShort = false
+    /// Postcard basemaps by route and size. Save and Share follow `renderedReady`: whether the image
+    /// on screen was drawn with everything it needs, for the composition actually shown.
+    @State private var basemaps = PostcardBasemaps()
+    @State private var renderedReady = false
 
     var body: some View {
         ScrollView {
@@ -116,15 +120,16 @@ struct ShareStudioView: View {
                         Task { await save() }
                     }
                     .buttonStyle(.bordered)
-                    .disabled(image == nil || isSaving)
+                    .disabled(image == nil || isSaving || !renderedReady)
                     Button("Share", systemImage: "square.and.arrow.up", action: share)
                         .buttonStyle(.borderedProminent)
-                        .disabled(image == nil)
+                        .disabled(image == nil || !renderedReady)
                 }
             }
             .padding()
         }
         .task(id: units.unit) { rebuildFacts() }
+        .onAppear { basemaps.onCapture = { render() } }
         .task(id: photoItem) { await loadPhoto() }
         .onChange(of: choices.composition) { _, _ in
             if let facts { choices.fitFields(supported: Set(facts.figures.keys)) }
@@ -218,9 +223,16 @@ struct ShareStudioView: View {
         let content = ShareCardContent(facts: facts, choices: choices)
         let note = LocalizationHelper.localized("%@ (your note)")
         stickerBoxes = [:]
+        var ready = true
         switch content.composition {
         case .postcard:
-            image = ShareCardRenderer.renderPostcard(content, conditionNote: note)
+            let basemap = basemaps.lookup(content)
+            ready = basemap.isExportReady
+            if case let .ready(backdrop) = basemap {
+                image = ShareCardRenderer.renderPostcard(content, backdrop: backdrop, conditionNote: note)
+            } else {
+                image = ShareCardRenderer.renderPostcard(content, conditionNote: note)
+            }
         case .receipt:
             image = ShareCardRenderer.renderReceipt(content, conditionNote: note)?.image
         case .photoStickers:
@@ -231,10 +243,11 @@ struct ShareStudioView: View {
             stickerBoxes = rendered?.boxes ?? [:]
         }
         renderedContent = image == nil ? nil : content
+        renderedReady = image != nil && ready
     }
 
     private func currentExport() -> (UIImage, ShareCardContent)? {
-        guard let image, let facts, let content = renderedContent,
+        guard renderedReady, let image, let facts, let content = renderedContent,
               content == ShareCardContent(facts: facts, choices: choices) else { return nil }
         return (UIImage(cgImage: image), content)
     }
