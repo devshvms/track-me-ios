@@ -46,21 +46,62 @@ nonisolated struct AchievementSync {
     let fastestSplitsOn: () -> Bool
     let historyComplete: () -> Bool
     let earned: (AchievementType) -> Void
+    /// TASK-440: asked under the recorder's lock; true while a ride is being finalized.
+    var finalizing: AchievementFinalizingGate = .shared
 
     /// After a ride is saved. Telemetry covers `rideKey` alone, never what the replay moved elsewhere.
     @discardableResult
     func rideSaved(rideKey: String) -> AchievementRecorder.Outcome? {
         guard achievementsOn(), historyComplete() else { return nil }
-        let outcome = recorder.refresh(fastestSplits: fastestSplitsOn())
+        guard let outcome = recorder.refresh(fastestSplits: fastestSplitsOn()) else { return nil }
         outcome.newlyEarned[rideKey, default: []].forEach(earned)
         return outcome
     }
 
     /// At launch, when the history completes, and when a switch changes: a silent recompute.
+    /// Nil when it stood aside for a ride being finalized; it runs again once that ride is done.
     @discardableResult
     func reconcile() -> AchievementRecorder.Outcome? {
         guard achievementsOn(), historyComplete() else { return nil }
-        return recorder.refresh(fastestSplits: fastestSplitsOn())
+        return recorder.refresh(fastestSplits: fastestSplitsOn(), skipIf: finalizing.reconcileShouldStandAside)
+    }
+}
+
+/// TASK-440: rides being finalized, during which `AchievementSync.reconcile()` stands aside. The twin
+/// of Android's `AchievementSync.finalizing`.
+///
+/// Without it, a flag, sign-in or cloud-count change between the save that writes a ride's end time
+/// and `rideSaved` recomputed the new ride silently: its awards were stored before `rideSaved` ran,
+/// so `achievement_earned` never fired. A skipped reconcile runs once the last finalizing ride is done.
+nonisolated final class AchievementFinalizingGate: @unchecked Sendable {
+    static let shared = AchievementFinalizingGate()
+
+    private let lock = NSLock()
+    private var rides = Set<String>()
+    private var reconcileSkipped = false
+
+    /// Before the ride's end time is saved, so no recompute can see it finished first.
+    func begin(_ rideKey: String) {
+        lock.withLock { _ = rides.insert(rideKey) }
+    }
+
+    /// After `rideSaved`, or when finalizing stops early. True when a skipped reconcile should run now.
+    func end(_ rideKey: String) -> Bool {
+        lock.withLock {
+            rides.remove(rideKey)
+            guard rides.isEmpty, reconcileSkipped else { return false }
+            reconcileSkipped = false
+            return true
+        }
+    }
+
+    /// Asked by `reconcile()` under the recorder's lock.
+    func reconcileShouldStandAside() -> Bool {
+        lock.withLock {
+            guard !rides.isEmpty else { return false }
+            reconcileSkipped = true
+            return true
+        }
     }
 }
 

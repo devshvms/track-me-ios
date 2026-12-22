@@ -39,14 +39,14 @@ final class AchievementRecorderTests: XCTestCase {
         let store = FakeStore([run("1", 3_000, 1_200_000), run("2", 3_500, 1_100_000)])
         let recorder = AchievementRecorder(store: store)
 
-        let first = recorder.refresh(fastestSplits: false)
+        let first = recorder.refresh(fastestSplits: false)!
         XCTAssertEqual(first.written, ["2"])
         XCTAssertEqual(first.newlyEarned, ["2": [.longestDistance]])
         let award = try XCTUnwrap(AchievementCodec.decode(store.json["2"]).first)
         XCTAssertEqual(award.previousBest, 3_000)
         XCTAssertTrue(award.isCurrentRecord)
 
-        let again = recorder.refresh(fastestSplits: false)
+        let again = recorder.refresh(fastestSplits: false)!
         XCTAssertTrue(again.written.isEmpty)
         XCTAssertEqual(store.writes, ["2"])
     }
@@ -57,7 +57,7 @@ final class AchievementRecorderTests: XCTestCase {
         _ = recorder.refresh(fastestSplits: false)
 
         store.facts.append(run("3", 4_000, 1_000_000))
-        let outcome = recorder.refresh(fastestSplits: false)
+        let outcome = recorder.refresh(fastestSplits: false)!
 
         XCTAssertEqual(outcome.written, ["2", "3"])
         XCTAssertEqual(outcome.newlyEarned, ["3": [.longestDistance]])
@@ -70,7 +70,7 @@ final class AchievementRecorderTests: XCTestCase {
                                         earnedAtEpochMillis: 2_000, isCurrentRecord: true)
         store.json["2"] = AchievementCodec.encode([fastest], evaluated: AchievementType.evaluated(fastestSplits: true))
 
-        let outcome = AchievementRecorder(store: store).refresh(fastestSplits: false)
+        let outcome = AchievementRecorder(store: store).refresh(fastestSplits: false)!
 
         XCTAssertTrue(store.timed.isEmpty)
         XCTAssertEqual(outcome.newlyEarned, ["2": [.longestDistance]])
