@@ -1,0 +1,5 @@
+TrackMe 1.9.6
+• Explore any trip: map and chart side by side, scrub to any moment, and see every pause.
+• Runs & walks: km markers on your route, first 5 km and 10 km milestones and personal bests.
+• New share cards: postcard, training receipt or photo stickers. Place stays off unless you add it.
+• Fixed a crash that could interrupt recording when Live Share ended.

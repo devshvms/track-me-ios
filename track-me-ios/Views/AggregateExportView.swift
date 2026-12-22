@@ -70,7 +70,7 @@ struct AggregateTemplatePanel: View {
     @State private var placedLegs: [SelectionLeg]?
     @State private var isResolvingPlaces = false
 
-    private var plainLegs: [SelectionLeg] { ExportTemplateAggregate.legs(rides) }
+    private var plainLegs: [SelectionLeg] { ExportTemplateAggregate.legs(rides, privacyTrim: privacyTrim) }
     private var legs: [SelectionLeg] { choice.place == .off ? plainLegs : (placedLegs ?? plainLegs) }
     private var available: [ExportTemplateID] { ExportTemplateAggregate.available(plainLegs) }
     private var canvas: TemplateCanvas { ExportTemplates.canvas(for: choice.id, preferred: ratio.templateCanvas) }

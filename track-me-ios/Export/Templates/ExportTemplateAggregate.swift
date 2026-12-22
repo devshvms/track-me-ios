@@ -43,10 +43,10 @@ enum ExportTemplateAggregate {
     ///
     /// Shape detection needs only coordinates, so it must not wait on the network — a rider offline
     /// still gets the right templates offered, they just carry no place names.
-    static func legs(_ rides: [Ride]) -> [SelectionLeg] {
+    static func legs(_ rides: [Ride], privacyTrim: Bool = true) -> [SelectionLeg] {
         ordered(rides).compactMap { ride in
             let snapshot = ride.aggregateSnapshot
-            return leg(points(ride), distanceMeters: snapshot.distanceMeters, movingMillis: snapshot.movingDurationMillis)
+            return leg(points(ride, privacyTrim: privacyTrim), distanceMeters: snapshot.distanceMeters, movingMillis: snapshot.movingDurationMillis)
         }
     }
 
@@ -178,7 +178,9 @@ enum ExportTemplateAggregate {
         let language = Locale(identifier: localeCode ?? LocalizationHelper.selectedLanguageCode)
         let geometry = geometry(rides, privacyTrim: privacyTrim)
         let coverage = coverageLine(legs)
-        let totalMeters = legs.reduce(0) { $0 + $1.distanceMeters }
+        // TASK-431: keep every selected ride's official distance in the total even when privacy trim
+        // hides a short (<= 400 m) ride's route line and omits it from geocodable legs.
+        let totalMeters = ordered(rides).reduce(0) { $0 + $1.aggregateSnapshot.distanceMeters }
         return TemplateContent(
             runs: geometry.runs,
             joins: geometry.joins,

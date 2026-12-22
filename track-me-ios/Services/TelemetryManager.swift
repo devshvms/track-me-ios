@@ -295,18 +295,59 @@ class TelemetryManager {
         PostHogSDK.shared.capture("ride_started")
     }
 
-    static func rideCompletedProperties(durationSeconds: Int64, distanceKm: Double) -> [String: Any] {
+    /// TASK-418: normalizes coarse persona & source kind with zero coordinates, place names, or route data.
+    nonisolated static func normalizeRidePersona(_ raw: String?) -> String {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "WALK": return "walk"
+        case "RUN": return "run"
+        case "CYCLING": return "cycling"
+        case "BIKE_DRIVE": return "bike_drive"
+        case "CAR_DRIVE": return "car_drive"
+        default: return "auto"
+        }
+    }
+
+    nonisolated static func normalizeRideSourceKind(_ raw: String?) -> String {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "IMPORTED": return "imported"
+        default: return "recorded"
+        }
+    }
+
+    static func rideCompletedProperties(
+        durationSeconds: Int64,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded"
+    ) -> [String: Any] {
         [
             "duration_seconds": durationSeconds,
-            "distance_km": distanceKm
+            "distance_km": distanceKm,
+            "persona": normalizeRidePersona(persona),
+            "source_kind": normalizeRideSourceKind(sourceKind)
         ]
     }
 
-    func trackRideCompleted(durationSeconds: Int64, distanceKm: Double) {
+    func trackRideJoin(created: Bool, legs: Int) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(created ? "ride_join_created" : "ride_join_undone", properties: ["legs": legs])
+    }
+
+    func trackRideCompleted(
+        durationSeconds: Int64,
+        distanceKm: Double,
+        persona: String = "auto",
+        sourceKind: String = "recorded"
+    ) {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture(
             "ride_completed",
-            properties: Self.rideCompletedProperties(durationSeconds: durationSeconds, distanceKm: distanceKm)
+            properties: Self.rideCompletedProperties(
+                durationSeconds: durationSeconds,
+                distanceKm: distanceKm,
+                persona: persona,
+                sourceKind: sourceKind
+            )
         )
     }
 
@@ -482,9 +523,12 @@ class TelemetryManager {
     }
 
     /// Written to Photos. A real outcome even when nothing is then shared.
-    func trackExportSavedToGallery(kind: String, success: Bool) {
+    func trackExportSavedToGallery(kind: String, success: Bool, card: ShareCardContent? = nil) {
         guard shouldTrack() else { return }
-        PostHogSDK.shared.capture("export_saved_to_gallery", properties: ["kind": kind, "success": success])
+        var properties = card?.telemetryProperties ?? [:]
+        properties["kind"] = kind
+        properties["success"] = success
+        PostHogSDK.shared.capture("export_saved_to_gallery", properties: properties)
     }
 
     /// The share sheet was presented. Distinct from `export_shared` — see that comment.
@@ -503,9 +547,11 @@ class TelemetryManager {
     /// `UIActivityViewController` hands us the chosen activity type. It is **deliberately not
     /// recorded**, matching Android: a share target is a record of what else is on someone's phone
     /// and how they use it. Overruling that is shvm's call and should be written down.
-    func trackExportShared(kind: String) {
+    func trackExportShared(kind: String, card: ShareCardContent? = nil) {
         guard shouldTrack() else { return }
-        PostHogSDK.shared.capture("export_shared", properties: ["kind": kind])
+        var properties = card?.telemetryProperties ?? [:]
+        properties["kind"] = kind
+        PostHogSDK.shared.capture("export_shared", properties: properties)
     }
 
     /// TASK-359: Route card shared to an external destination (attributed social acquisition).
@@ -587,6 +633,54 @@ class TelemetryManager {
     func trackHelpOpened() {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture("help_opened")
+    }
+
+    /// TASK-419 / SCOPE_1.9.6 §6 — coarse UI surface only; zero location/route data.
+    nonisolated static func rideDetailExpandedProperties(surface: String) -> [String: Any] {
+        ["surface": surface == "map" ? "map" : "chart"]
+    }
+
+    func trackRideDetailExpanded(surface: String) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(
+            "ride_detail_expanded",
+            properties: Self.rideDetailExpandedProperties(surface: surface)
+        )
+    }
+
+    /// TASK-422 / SCOPE_1.9.6 §6 — the award type only; never a value, date, place or ride.
+    nonisolated static func achievementProperties(type: AchievementType) -> [String: Any] {
+        ["type": type.rawValue]
+    }
+
+    /// A card badge's key as event properties, or nil for a key that is not a TASK-422 award.
+    nonisolated static func achievementAddedToCardProperties(badgeKey: String?) -> [String: Any]? {
+        badgeKey.flatMap(AchievementType.init(rawValue:)).map { achievementProperties(type: $0) }
+    }
+
+    /// For the ride just saved only, never for awards a backfill or restore recomputes.
+    func trackAchievementEarned(type: AchievementType) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture("achievement_earned", properties: Self.achievementProperties(type: type))
+    }
+
+    /// When a card carrying an award is saved or shared; `badgeKey` is that `ShareCardBadge.key`.
+    func trackAchievementAddedToCard(badgeKey: String?) {
+        guard shouldTrack(), let properties = Self.achievementAddedToCardProperties(badgeKey: badgeKey) else { return }
+        PostHogSDK.shared.capture("achievement_added_to_card", properties: properties)
+    }
+
+    /// TASK-419 / SCOPE_1.9.6 §6 — toggle state only; zero location/route data.
+    nonisolated static func autoPauseToggledProperties(shown: Bool) -> [String: Any] {
+        ["shown": shown]
+    }
+
+    func trackAutoPauseToggled(shown: Bool) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(
+            "auto_pause_toggled",
+            properties: Self.autoPauseToggledProperties(shown: shown)
+        )
     }
 
     func trackSupportContactStarted(faqExpandedCount: Int) {

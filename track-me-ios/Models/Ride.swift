@@ -85,6 +85,10 @@ final class Ride {
     /// serialized JSON intervals `"[[startMs,endMs],...]"`. Optional with nil defaults for additive migration.
     var liveShareMode: String? = nil
     var liveShareIntervalsJson: String? = nil
+    /// TASK-418 / RIDE_EXPERIENCE_IMPLEMENTATION §3: versioned JSON payload for Run/Walk
+    /// milestones, endurance PRs, and future rolling-window awards. Legacy `reveal*` fields stay
+    /// populated only for outcomes their enum can express (never overload `revealMilestoneCount`).
+    var earnedAchievementsJson: String? = nil
     
     @Relationship(deleteRule: .cascade, inverse: \GPSPoint.ride)
     var points: [GPSPoint]?

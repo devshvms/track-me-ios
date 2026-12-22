@@ -25,6 +25,28 @@ struct HistoryRideSummary: Identifiable, Hashable {
     /// TASK-246: the card's route shape, on the row. Still no fetch of `points`.
     let routePolyline: String?
 
+    init(join: JoinedActivity) {
+        let first = join.legs[0]
+        id = first.id
+        startTime = first.startTime
+        endTime = join.legs.last?.endTime
+        isSynced = join.legs.allSatisfy(\.isSynced)
+        pendingDelete = false
+        title = JoinText.joined
+        persona = first.ridePersona
+        isSample = false
+        distanceMeters = join.meters
+        let duration = join.legs.reduce(Int64(0)) { $0 + $1.aggregateSnapshot.movingDurationMillis }
+        movingDurationMillis = duration
+        avgSpeedMps = duration > 0 ? join.meters * 1000 / Double(duration) : 0
+        pointCount = join.legs.reduce(0) { $0 + $1.aggregateSnapshot.pointCount }
+        wasGroupRide = false
+        groupRiderCount = nil
+        isBroadcasted = false
+        liveShareMode = nil
+        routePolyline = nil
+    }
+
     init(ride: Ride) {
         id = ride.id
         startTime = ride.startTime
@@ -71,6 +93,9 @@ struct HistoryView: View {
     @State private var filterRevision = 0
     /// SCOPE_1.8.9 Part 2. Off by default: History is scanned far more often than it is shared, and a
     /// list that is always in selection mode costs every rider a tap to open a ride.
+    @State private var joined = [UUID: JoinedActivity]()
+    @State private var preview: JoinedActivity?
+    @State private var candidate: JoinedActivity?
     @State private var selecting = false
     @State private var selection: [UUID] = []
     @State private var selectedRides: [Ride] = []
@@ -183,6 +208,7 @@ struct HistoryView: View {
                                                 }
                                             }
                                             .buttonStyle(.plain)
+                                            .disabled(joined[summary.id] != nil)
                                             .accessibilityAddTraits(selection.contains(summary.id) ? [.isSelected] : [])
                                         } else {
                                         NavigationLink(value: summary.id) {
@@ -256,7 +282,32 @@ struct HistoryView: View {
             ) {
                 Button(LocalizationHelper.localized("OK"), role: .cancel) { importMessage = nil }
             }
-            .task { loadSummaries() }
+            .onAppear { loadSummaries() }
+            .onReceive(NotificationCenter.default.publisher(for: .rideJoinsChanged)) { _ in
+                loadSummaries()
+                selection.removeAll()
+                preview = nil
+            }
+            .onChange(of: selection) { _, ids in
+                candidate = nil
+                guard RideJoins.enabled, ids.count >= 2 else { return }
+                let wanted = Set(ids)
+                let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { wanted.contains($0.id) })
+                if let rides = try? modelContext.fetch(descriptor), rides.count == ids.count {
+                    candidate = JoinedActivity.preview(rides)
+                }
+            }
+            .sheet(item: $preview) { activity in
+                NavigationStack {
+                    JoinedRideView(activity: activity, preview: true) {
+                        try RideJoins.join(Set(activity.legs.map(\.id)), in: modelContext.container)
+                        preview = nil
+                        selecting = false
+                        selection.removeAll()
+                        loadSummaries()
+                    }
+                }
+            }
             .onChange(of: searchText) { _, _ in filterRevision += 1 }
             .onChange(of: selectedPersonas) { _, _ in filterRevision += 1 }
             .onChange(of: dateRange) { _, _ in filterRevision += 1 }
@@ -374,15 +425,25 @@ struct HistoryView: View {
             \Ride.isBroadcasted, \Ride.liveShareMode,
             \Ride.routePolyline
         ]
-        summaries = (try? modelContext.fetch(descriptor)
-            .filter { ride in ride.endTime.map { $0 > ride.startTime } ?? false }
-            .map(HistoryRideSummary.init(ride:))) ?? []
+        let rides = ((try? modelContext.fetch(descriptor)) ?? []).filter { ride in
+            ride.endTime.map { $0 > ride.startTime } ?? false
+        }
+        let groups = (try? RideJoins.active(in: modelContext, rides: rides)) ?? []
+        joined = Dictionary(uniqueKeysWithValues: groups.map { ($0.legs[0].id, $0) })
+        let hidden = Set(groups.flatMap { $0.legs.dropFirst().map(\.id) })
+        summaries = rides.filter { !hidden.contains($0.id) }.map { ride in
+            if let group = joined[ride.id] { return HistoryRideSummary(join: group) }
+            return HistoryRideSummary(ride: ride)
+        }
     }
 
     /// The selection's own controls, pinned below the list so the count and the action stay in reach
     /// however far the rider has scrolled.
     private var selectionBar: some View {
         VStack(spacing: 6) {
+            if let candidate {
+                Button(JoinText.join) { preview = candidate }.disabled(isDeletingSelection)
+            }
             if let selectionMessage {
                 Text(selectionMessage).font(.footnote).foregroundColor(.secondary)
             }
@@ -560,6 +621,13 @@ struct HistoryView: View {
     }
 
     private func detail(for id: UUID) -> some View {
+        if let activity = joined[id], RideJoins.enabled {
+            return AnyView(JoinedRideView(activity: activity, preview: false) {
+                try RideJoins.undo(activity.id, in: modelContext.container)
+                navigationPath.removeAll()
+                loadSummaries()
+            })
+        }
         var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         if let ride = try? modelContext.fetch(descriptor).first {

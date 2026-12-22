@@ -189,9 +189,10 @@ struct LiveShareBroadcastHudView: View {
                 .accessibilityLabel(LocalizationHelper.localized("Power saving mode active, location updates spaced out to conserve battery"))
             }
 
-            if liveSharingManager.isZeroViewerHibernating {
+            let idleMinute = liveSharingManager.isIdleMinute
+            if idleMinute || liveSharingManager.isZeroViewerHibernating {
                 broadcastPill(
-                    title: LocalizationHelper.localized("Eco · 30s"),
+                    title: idleMinute ? LocalizationHelper.localized("Eco · 1 min") : LocalizationHelper.localized("Eco · 30s"),
                     systemImage: "clock.fill",
                     background: Color(uiColor: .secondarySystemGroupedBackground),
                     foreground: .secondary

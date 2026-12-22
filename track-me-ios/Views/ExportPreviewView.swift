@@ -27,7 +27,9 @@ struct ExportPreviewView: View {
     /// SCOPE_1.8.9 §9 — Templates is the default tab; Custom is this view exactly as it was.
     @State private var mode: ExportMode = .templates
 
-    enum ExportMode: String, Hashable { case templates, custom }
+    @State private var studioEnabled = FeatureFlagsManager.shared.isEnabled(.rxShareStudio)
+
+    enum ExportMode: String, Hashable { case studio, templates, custom }
 
     enum ExportRatio: String, CaseIterable, Identifiable {
         case square = "1:1", portrait = "4:5", story = "9:16"
@@ -46,20 +48,58 @@ struct ExportPreviewView: View {
         self.snapshotImage = snapshotImage
         self.demoMode = demoMode
         self.onDemoSave = onDemoSave
-        _renderedImage = State(initialValue: snapshotImage)
+        _mode = State(initialValue: !demoMode && FeatureFlagsManager.shared.isEnabled(.rxShareStudio) ? .studio : .templates)
+        _renderedImage = State(
+            initialValue: Self.initialSnapshot(snapshotImage, demoMode: demoMode)
+        )
+    }
+
+    @State private var snapshotGeneration = 0
+
+    /// Non-demo previews start empty so the untrimmed ride-detail snapshot can never be shown or
+    /// shared before the trimmed render finishes (TASK-431 follow-up).
+    static func initialSnapshot(_ snapshotImage: UIImage?, demoMode: Bool) -> UIImage? {
+        demoMode ? snapshotImage : nil
+    }
+
+    static func canShareCustomImage(hasImage: Bool, isRendering: Bool) -> Bool {
+        hasImage && !isRendering
     }
 
     /// Pure seam shared by image and video export so the toggle cannot drift
     /// between the two presentation paths.
-    static func renderPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint] {
+    static func renderResult(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> RoutePrivacyTrim.Outcome {
         let sorted = points.sorted { $0.timestamp < $1.timestamp }
-        return privacyTrim ? RoutePrivacyTrim.trim(sorted, trimMeters: trimMeters) : sorted
+        return privacyTrim
+            ? RoutePrivacyTrim.trimWithOutcome(sorted, trimMeters: trimMeters)
+            : RoutePrivacyTrim.Outcome(points: sorted, hiddenTooShortToTrim: false)
+    }
+
+    static func renderPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint] {
+        renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters).points
+    }
+
+    /// Pure decision for Custom snapshot rendering: returns `nil` when trim hides the route so
+    /// the caller clears any previously rendered (or untrimmed initial) image without calling MapKit.
+    static func snapshotPoints(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> [GPSPoint]? {
+        let outcome = renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters)
+        return outcome.hiddenTooShortToTrim ? nil : outcome.points
+    }
+
+    static func shouldClearSnapshot(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> Bool {
+        privacyTrim && renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters).hiddenTooShortToTrim
+    }
+
+    static func canExportVideo(_ points: [GPSPoint], privacyTrim: Bool, trimMeters: Double = 200.0) -> Bool {
+        let outcome = renderResult(points, privacyTrim: privacyTrim, trimMeters: trimMeters)
+        return !outcome.hiddenTooShortToTrim && outcome.points.count >= 2
     }
     
     var body: some View {
         VStack {
             if !demoMode {
                 Picker("", selection: $mode) {
+                    if studioEnabled { Text("Share Studio").tag(ExportMode.studio) }
                     Text(LocalizationHelper.localized("Templates")).tag(ExportMode.templates)
                     Text(LocalizationHelper.localized("Custom")).tag(ExportMode.custom)
                 }
@@ -69,7 +109,9 @@ struct ExportPreviewView: View {
             }
             // The onboarding demo exists to show one clean outcome, so it keeps the single Custom
             // surface it was built around; every real ride opens on Templates.
-            if mode == .templates && !demoMode {
+            if mode == .studio && studioEnabled && !demoMode {
+                ShareStudioView(ride: ride)
+            } else if mode == .templates && !demoMode {
                 TemplateExportPanel(ride: ride, ratio: $selectedRatio, privacyTrim: $privacyTrim) { url, template in
                     shareTemplate(url: url, template: template)
                 }
@@ -90,6 +132,10 @@ struct ExportPreviewView: View {
         .onChange(of: darkOverlay) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "theme") }
         .onChange(of: selectedRatio) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "ratio") }
         .onChange(of: mode) { _, _ in TelemetryManager.shared.trackExportStyleChanged(control: "mode") }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            studioEnabled = FeatureFlagsManager.shared.isEnabled(.rxShareStudio)
+            if !studioEnabled && mode == .studio { mode = .templates }
+        }
         .background(Color(UIColor.systemGroupedBackground))
         .sheet(item: $sharePayload) { payload in
             // ShareSheet rather than ActivityView: it is the one that reports completion, which is
@@ -115,9 +161,18 @@ struct ExportPreviewView: View {
             ratioDebounce = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
         }
-        .onChange(of: privacyTrim) { _, _ in
+        .onChange(of: privacyTrim) { _, newValue in
             guard !demoMode else { return }
             ratioDebounce?.cancel()
+            if newValue {
+                snapshotGeneration += 1
+                renderedImage = nil
+            }
+            if Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: newValue) {
+                isRendering = false
+                return
+            }
+            isRendering = true
             let work = DispatchWorkItem { regenerateSnapshot(for: selectedRatio) }
             ratioDebounce = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
@@ -147,6 +202,11 @@ struct ExportPreviewView: View {
                 Toggle(LocalizationHelper.localized("Show distance"), isOn: $showDistance)
                 if !demoMode {
                     Toggle(LocalizationHelper.localized("Privacy trim (200 m)"), isOn: $privacyTrim)
+                    if privacyTrim && Self.renderResult(ride.points ?? [], privacyTrim: true).hiddenTooShortToTrim {
+                        Text(LocalizationHelper.localized("Route hidden: too short to trim"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 Toggle(LocalizationHelper.localized("Dark overlay"), isOn: $darkOverlay)
             }
@@ -169,10 +229,14 @@ struct ExportPreviewView: View {
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
                 .padding()
-                .background(renderedImage != nil ? BrandColor.primaryFill : BrandColor.primaryFill.opacity(0.4))
+                .background(
+                    Self.canShareCustomImage(hasImage: renderedImage != nil, isRendering: isRendering)
+                        ? BrandColor.primaryFill
+                        : BrandColor.primaryFill.opacity(0.4)
+                )
                 .cornerRadius(12)
             }
-            .disabled(renderedImage == nil)
+            .disabled(!Self.canShareCustomImage(hasImage: renderedImage != nil, isRendering: isRendering))
             .padding(.horizontal)
 
             if !demoMode {
@@ -199,7 +263,11 @@ struct ExportPreviewView: View {
                 .disabled(!hasEnoughPointsForVideo)
                 .padding(.horizontal)
                 if !hasEnoughPointsForVideo {
-                    Text(LocalizationHelper.localized("Not enough GPS points to export video"))
+                    Text(LocalizationHelper.localized(
+                        isRouteHiddenForTrim
+                            ? "Route hidden: too short to trim"
+                            : "Not enough GPS points to export video"
+                    ))
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .padding(.horizontal)
@@ -301,11 +369,18 @@ struct ExportPreviewView: View {
     }
 
     private func regenerateSnapshot(for ratio: ExportRatio) {
+        snapshotGeneration += 1
+        let generation = snapshotGeneration
+        guard let renderPoints = Self.snapshotPoints(ride.points ?? [], privacyTrim: privacyTrim) else {
+            renderedImage = nil
+            isRendering = false
+            return
+        }
         isRendering = true
-        let renderPoints = Self.renderPoints(ride.points ?? [], privacyTrim: privacyTrim)
         ImageExporter.generateSnapshot(points: renderPoints, size: ratio.snapshotSize) { image in
             Task { @MainActor in
-                if let image { renderedImage = image }
+                guard generation == snapshotGeneration else { return }
+                renderedImage = image
                 isRendering = false
             }
         }
@@ -355,8 +430,12 @@ struct ExportPreviewView: View {
         onDemoSave?()
     }
 
+    private var isRouteHiddenForTrim: Bool {
+        Self.shouldClearSnapshot(ride.points ?? [], privacyTrim: privacyTrim)
+    }
+
     private var hasEnoughPointsForVideo: Bool {
-        (ride.points ?? []).count >= 2
+        Self.canExportVideo(ride.points ?? [], privacyTrim: privacyTrim)
     }
 
     @MainActor
@@ -366,7 +445,7 @@ struct ExportPreviewView: View {
             return
         }
         let untrimmed = (ride.points ?? []).sorted { $0.timestamp < $1.timestamp }
-        guard untrimmed.count >= 2 else { return }
+        guard Self.canExportVideo(untrimmed, privacyTrim: privacyTrim) else { return }
         let width = 1080
         let height = max(1, Int((CGFloat(width) / selectedRatio.aspect).rounded()))
         let aggregate = ride.aggregateSnapshot

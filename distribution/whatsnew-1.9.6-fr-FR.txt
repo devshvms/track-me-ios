@@ -1,0 +1,5 @@
+TrackMe 1.9.6
+• Explorez chaque trajet : carte et graphique côte à côte, accès à chaque instant et à toutes les pauses.
+• Course et marche : repères km, premiers 5 et 10 km et records personnels.
+• Nouvelles cartes à partager : carte postale, reçu d’entraînement ou stickers photo. Ajoutez le lieu pour l’afficher.
+• Correction d’un plantage pouvant interrompre l’enregistrement à la fin de Live Share.

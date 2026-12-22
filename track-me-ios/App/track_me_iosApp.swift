@@ -42,6 +42,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // This must be the first launch action. Cleanup and SDK initialization below can write
         // defaults, which would make a fresh install indistinguishable from an upgrade.
         OnboardingGate.resolveAtLaunch()
+        // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolveAtLaunch().
+        HandsFreePreferencesMigration.migrateIfNeeded()
         AppLaunchEnvironment.configureFirebase()
         if FirestoreLaunchPersistencePolicy.shouldUseMemoryOnlyCache(
             isProtectedDataAvailable: application.isProtectedDataAvailable,
@@ -66,6 +68,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 CrashlyticsErrorLogger.shared.setUserId(user?.uid)
             }
             TrustedWatchersManager.shared.bindToAuth()
+            // TASK-418: read config/feature_flags strictly after OnboardingGate.resolveAtLaunch()
+            // and independently of telemetry delivery / consent.
+            FeatureFlagsManager.shared.startRemoteSync()
             TelemetryManager.shared.initializePostHog(deferRemoteConfig: !application.isProtectedDataAvailable)
         }
         UNUserNotificationCenter.current().delegate = self
@@ -234,6 +239,9 @@ struct track_me_iosApp: App {
                                 onboardingState: state,
                                 title: LocalizationHelper.localized("Sample ride")
                             )
+                            // TASK-422 Slice 2b: silent award recompute once the store is open, and
+                            // again whenever a switch changes.
+                            if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()

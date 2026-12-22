@@ -1,0 +1,5 @@
+TrackMe 1.9.6
+• Explore qualquer trajeto: mapa e gráfico lado a lado. Vá a qualquer momento e veja todas as pausas.
+• Corridas e caminhadas: marcas de km na rota, primeiros 5 e 10 km e recordes pessoais.
+• Novos cartões para compartilhar: postal, recibo de treino ou figurinhas de foto. O local só aparece se você o incluir.
+• Corrigida uma falha que podia interromper a gravação ao encerrar o Live Share.

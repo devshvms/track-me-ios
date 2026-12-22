@@ -114,7 +114,7 @@ enum RideGaps {
     static let gapThresholdSeconds: TimeInterval = 25
 
     /// Ceilings, not typical speeds — a cyclist descending touches 80 km/h.
-    static func maxPlausibleSpeedMetersPerSecond(for persona: RidePersona) -> Double {
+    nonisolated static func maxPlausibleSpeedMetersPerSecond(for persona: RidePersona) -> Double {
         switch persona {
         case .walk: return 12 / 3.6
         case .run: return 30 / 3.6

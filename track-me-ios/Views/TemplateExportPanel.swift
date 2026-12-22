@@ -57,6 +57,12 @@ struct TemplateExportPanel: View {
                 .padding(.horizontal)
             strip
             options
+            if privacyTrim && ExportPreviewView.shouldClearSnapshot(ride.points ?? [], privacyTrim: true) {
+                Text(LocalizationHelper.localized("Route hidden: too short to trim"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal)
+            }
             if choice.place != .off {
                 Text(LocalizationHelper.localized("Place names are looked up once by your phone's map service, then kept on this device."))
                     .font(.footnote)

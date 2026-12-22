@@ -112,6 +112,26 @@ final class ChartAccessibilityTests: EnglishCopyTestCase {
         XCTAssertTrue(description.contains("22.4 mph"), description)
     }
 
+    func testMissingAltitudeKeepsSpeedAndGapInformation() {
+        let summary = ChartAccessibility.description(for: [
+            sample(0, speed: 5, altitude: 0),
+            sample(30, speed: 5, altitude: .nan),
+            sample(32, speed: 5, altitude: .infinity)
+        ])
+        XCTAssertTrue(summary.hasPrefix("Speed chart."))
+        XCTAssertFalse(summary.lowercased().contains("altitude"))
+        XCTAssertTrue(summary.contains("18.0 km/h"))
+        XCTAssertTrue(summary.contains("1 GPS signal gap."))
+    }
+
+    func testBelowSeaLevelRemainsAudible() {
+        let summary = ChartAccessibility.description(for: [
+            sample(0, speed: 5, altitude: .nan),
+            sample(10, speed: 5, altitude: -12)
+        ])
+        XCTAssertTrue(summary.contains("from -12 to -12 meters"))
+    }
+
     func testAltitudeRangeIsMinToMax() {
         let samples = [
             sample(0, speed: 5, altitude: 12.4),

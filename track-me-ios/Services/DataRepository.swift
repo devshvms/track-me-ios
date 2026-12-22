@@ -58,6 +58,7 @@ final class DataRepository {
                             sourceInfo: d.sourceInfo, isSynced: true, title: d.title)
             ride.endTime = d.endTime
             ride.persona = d.persona
+            ride.source = d.source
             if ride.ridePersona != .auto, RideTitleGenerator.isGeneratedTitle(ride.title) {
                 ride.title = RideTitleGenerator.make(
                     startTime: ride.startTime,
@@ -76,12 +77,14 @@ final class DataRepository {
             ride.isBroadcasted = d.isBroadcasted || (d.liveShareMode != nil)
             ride.liveShareMode = d.liveShareMode
             ride.liveShareIntervalsJson = d.liveShareIntervalsJson
+            ride.earnedAchievementsJson = d.earnedAchievementsJson
             ctx.insert(ride)
             var importedPoints: [GPSPoint] = []
             for p in d.points {
                 let point = GPSPoint(latitude: p.latitude, longitude: p.longitude,
                                      altitude: p.altitude, accuracy: p.accuracy,
                                      speed: p.speed, timestamp: p.timestamp, isPaused: p.isPaused,
+                                     pauseOrigin: p.pauseOrigin,
                                      displayLatitude: p.displayLatitude,
                                      displayLongitude: p.displayLongitude)
                 point.cumulativeDistanceMeters = p.cumulativeDistanceMeters
@@ -114,6 +117,7 @@ final class DataRepository {
         spd: Double,
         ts: Date,
         paused: Bool,
+        pauseOrigin: String? = nil,
         displayLat: Double? = nil,
         displayLng: Double? = nil,
         checkpoint: RideAggregateSnapshot? = nil
@@ -138,6 +142,7 @@ final class DataRepository {
                     speed: spd,
                     timestamp: ts,
                     isPaused: paused,
+                    pauseOrigin: paused ? PauseOriginWire.normalize(pauseOrigin) : nil,
                     displayLatitude: displayLat,
                     displayLongitude: displayLng
                 )
@@ -159,6 +164,10 @@ final class DataRepository {
                 }
             }
         }
+    }
+
+    func flushPendingPointWrites() async {
+        await pointWriteChain?.value
     }
 
     /// Detects out-of-space failures (Cocoa `NSFileWriteOutOfSpaceError` or
@@ -232,6 +241,10 @@ final class DataRepository {
 
                 try context.save()
                 HomeDashboardRepository.shared.invalidate()
+
+                // TASK-422 Slice 2b: awards before the upload, so the ride carries them. A failure
+                // here never costs the ride: the recorder only writes its one field.
+                AchievementSyncHost.rideSaved(rideKey: ride.id.uuidString, context: context)
 
                 // Fire and forget cloud sync
                 FirestoreSyncManager.shared.syncRide(ride)
@@ -417,6 +430,8 @@ final class DataRepository {
         // Delete points before rides to avoid dangling relationships regardless of the
         // container's delete rule. Bulk model-delete is available on this deployment target.
         try context.delete(model: GPSPoint.self)
+        try context.delete(model: RideGroupLeg.self)
+        try context.delete(model: RideGroup.self)
         try context.delete(model: Ride.self)
         try context.save()
         HomeDashboardRepository.shared.resetAfterWipe()

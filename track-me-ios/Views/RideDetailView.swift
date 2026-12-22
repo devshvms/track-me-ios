@@ -6,6 +6,7 @@ struct RideDetailView: View {
     @Bindable var ride: Ride
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var unitSettings = UnitSettings.shared
     
     // UI States
@@ -28,7 +29,34 @@ struct RideDetailView: View {
     /// TASK-253: lets the rider put the hidden tail back. Not persisted — it is a way of looking at
     /// one ride, not a preference about all of them.
     @State private var showFullRecording = false
+
+    // TASK-419: G1/G2 Ride Details inspection state (gated by rx_ride_inspection)
+    @State private var rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+    @State private var routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
+    @State private var pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
+    @State private var achievementsEnabled = FeatureFlagsManager.shared.isEnabled(.rxAchievements)
+    @State private var fastestSplitsEnabled = FeatureFlagsManager.shared.isEnabled(.rxFastestSplits)
+    /// TASK-422: cached, because timing a fastest award walks the points and the body redraws while scrubbing.
+    @State private var earnedAwards: [EarnedAchievement] = []
+    @State private var activePassCluster: RouteMarkerCluster? = nil
+    @State private var chartReadModel: RideChartReadModel = .empty
+    @State private var cachedCumDistances: [Double] = []
+    @State private var cachedDisplayRuns: [[CLLocationCoordinate2D]] = []
+    @State private var cachedOverviewClusters: [RouteMarkerCluster] = []
+    @State private var cachedZoomedClusters: [RouteMarkerCluster] = []
+    @State private var chartBuildTask: Task<Void, Never>? = nil
+    @State private var chartViewport: RideChartViewport = .full
+    @State private var showAutoPauses = true
+    @State private var expandedInspect = false
+    @State private var compactVisibleClusters: [RouteMarkerCluster] = []
+    @State private var savedMapRegion: MKCoordinateRegion? = nil
+    @State private var compactMapPosition: MapCameraPosition = .automatic
+    @State private var didSeedMapPosition = false
     
+    private func refreshEarnedAwards() {
+        earnedAwards = EarnedAwards.shown(for: ride, points: allPoints, achievements: achievementsEnabled, fastestSplits: fastestSplitsEnabled)
+    }
+
     /// Everything the device recorded, in order.
     private var allPoints: [GPSPoint] {
         guard let points = ride.points, !points.isEmpty else { return [] }
@@ -125,6 +153,12 @@ struct RideDetailView: View {
                     .padding(.horizontal)
                     .padding(.top, 16)
 
+                if !earnedAwards.isEmpty {
+                    EarnedAwardsCard(awards: earnedAwards, persona: ridePersona, unit: unitSettings.unit)
+                        .padding(.horizontal)
+                        .padding(.top, 12)
+                }
+
                 if !(ride.points?.isEmpty ?? true) {
                     Button(action: { showImagePreview = true }) {
                         HStack(spacing: 8) {
@@ -176,38 +210,98 @@ struct RideDetailView: View {
                         }
 
                         let liveIntervals = liveShareIntervals
-                        CombinedMetricLineChart(
-                            points: sortedPoints,
-                            scrubIndex: scrubIndex ?? (sortedPoints.count - 1),
-                            onScrub: { scrubIndex = $0 },
-                            liveShareIntervals: liveIntervals
-                        )
-                            .padding(.horizontal)
-                            .padding(.top, 16)
-                        
-                        // Scrubber Details
                         let index = min(sortedPoints.count - 1, max(0, scrubIndex ?? (sortedPoints.count - 1)))
                         let elapsed = sortedPoints[index].timestamp.timeIntervalSince(ride.startTime)
                         let inLiveWindow = LiveShareIntervals.containsDate(
                             liveIntervals,
                             date: sortedPoints[index].timestamp
                         )
-                        HStack(spacing: 8) {
-                            Text(LocalizationHelper.formatted(
-                                "Time: %@  |  Dist: %@",
-                                formatDuration(elapsed),
-                                UnitFormatter.distance(meters: cumulativeDistances[index], unit: unitSettings.unit)
-                            ))
-                                .font(.system(.subheadline, design: .default, weight: .bold))
-                                .foregroundColor(.secondary)
+                        let distances = cachedCumDistances.count == sortedPoints.count ? cachedCumDistances : cumulativeDistances
+                        let distAtIndex: (Int) -> String = { idx in
+                            let safe = min(max(idx, 0), max(0, distances.count - 1))
+                            return UnitFormatter.distance(meters: distances.isEmpty ? 0 : distances[safe], unit: unitSettings.unit)
+                        }
 
-                            if inLiveWindow {
-                                Label(LocalizationHelper.localized("Live Share"), systemImage: "antenna.radiowaves.left.and.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(liveCyan.opacity(0.18), in: Capsule())
-                                    .foregroundStyle(liveCyan)
+                        if rideInspectionEnabled, chartReadModel.isPlottable {
+                            // The expand icon lives on the chart's legend row; this bar only appears
+                            // when it has a chip or a zoom to reset, so no empty row sits under the map.
+                            let hasAutoPauses = !chartReadModel.autoPauseIntervals.isEmpty
+                            if hasAutoPauses || chartViewport.isZoomed {
+                                RideChartControlsBar(
+                                    viewport: chartViewport,
+                                    showAutoPauses: showAutoPauses,
+                                    hasAutoPauses: hasAutoPauses,
+                                    onToggleAutoPauses: {
+                                        showAutoPauses.toggle()
+                                        TelemetryManager.shared.trackAutoPauseToggled(shown: showAutoPauses)
+                                    },
+                                    onReset: { chartViewport = .full },
+                                    showFullRide: true
+                                )
+                                .padding(.horizontal)
+                                .padding(.top, 12)
+                            }
+
+                            RideBoundedInspectionChart(
+                                points: sortedPoints,
+                                readModel: chartReadModel,
+                                viewport: $chartViewport,
+                                showAutoPauses: showAutoPauses,
+                                scrubIndex: index,
+                                onScrub: { scrubIndex = $0 },
+                                liveShareIntervals: liveIntervals,
+                                onExpand: {
+                                    TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
+                                    expandedInspect = true
+                                }
+                            )
+                            .padding(.horizontal)
+                            .padding(.top, hasAutoPauses || chartViewport.isZoomed ? 0 : 12)
+
+                            RideInspectorSummaryRow(
+                                readModel: chartReadModel,
+                                scrubIndex: index,
+                                distanceText: distAtIndex(index),
+                                isLiveWindow: inLiveWindow,
+                                showAutoPauses: showAutoPauses,
+                                onFocusPause: { pause in
+                                    if chartReadModel.maxVisualX > 0 {
+                                        let pad = max(pause.endVisualX - pause.startVisualX, chartReadModel.maxVisualX * 0.01) * 0.5
+                                        chartViewport = chartViewport.focusInterval(
+                                            start: (pause.startVisualX - pad) / chartReadModel.maxVisualX,
+                                            end: (pause.endVisualX + pad) / chartReadModel.maxVisualX
+                                        )
+                                    }
+                                }
+                            )
+                            .padding(.horizontal)
+                        } else {
+                            CombinedMetricLineChart(
+                                points: sortedPoints,
+                                scrubIndex: scrubIndex ?? (sortedPoints.count - 1),
+                                onScrub: { scrubIndex = $0 },
+                                liveShareIntervals: liveIntervals
+                            )
+                                .padding(.horizontal)
+                                .padding(.top, 16)
+
+                            HStack(spacing: 8) {
+                                Text(LocalizationHelper.formatted(
+                                    "Time: %@  |  Dist: %@",
+                                    formatDuration(elapsed),
+                                    UnitFormatter.distance(meters: distances.indices.contains(index) ? distances[index] : 0, unit: unitSettings.unit)
+                                ))
+                                    .font(.system(.subheadline, design: .default, weight: .bold))
+                                    .foregroundColor(.secondary)
+
+                                if inLiveWindow {
+                                    Label(LocalizationHelper.localized("Live Share"), systemImage: "antenna.radiowaves.left.and.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(liveCyan.opacity(0.18), in: Capsule())
+                                        .foregroundStyle(liveShareInk)
+                                }
                             }
                         }
 
@@ -288,6 +382,13 @@ struct RideDetailView: View {
         }
         .background(Color(UIColor.systemBackground).edgesIgnoringSafeArea(.all))
         .onAppear {
+            rideInspectionEnabled = FeatureFlagsManager.shared.isEnabled(.rxRideInspection)
+            routeMarkersEnabled = FeatureFlagsManager.shared.isEnabled(.rxRouteMarkers)
+            pathMatchingEnabled = FeatureFlagsManager.shared.isEnabled(.rxPathMatching)
+            achievementsEnabled = FeatureFlagsManager.shared.isEnabled(.rxAchievements)
+            fastestSplitsEnabled = FeatureFlagsManager.shared.isEnabled(.rxFastestSplits)
+            refreshEarnedAwards()
+            rebuildChartReadModel()
             if snapshotImage == nil {
                 ImageExporter.generateSnapshot(for: ride) { img in
                     self.snapshotImage = img
@@ -296,6 +397,14 @@ struct RideDetailView: View {
             if gpxURL == nil {
                 gpxURL = GPXExporter.generateGPX(from: ride)
             }
+        }
+        .onChange(of: ride.earnedAchievementsJson) { _, _ in refreshEarnedAwards() }
+        .onChange(of: ride.distanceMeters) { _, _ in refreshEarnedAwards() }
+        .onChange(of: showFullRecording) { _, _ in
+            rebuildChartReadModel()
+        }
+        .onChange(of: unitSettings.unit) { _, _ in
+            rebuildRunWalkCache(pts: sortedPoints)
         }
         .trackScreen("ride_detail")
         .alert(isPresented: $showDeleteConfirm) {
@@ -411,54 +520,174 @@ struct RideDetailView: View {
                 )
             )
 
-            Map(initialPosition: .region(MKCoordinateRegion(center: center, span: span)), bounds: cameraBounds) {
-                // TASK-257, shvm: a solid line asserts "this is where you went". Across a stretch
-                // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
-                // rode, straight through buildings. Recorded runs stay solid; the joins between them
-                // are dashed, which reads as "we do not know" rather than as a road.
-                ForEach(Array(recordedRuns.enumerated()), id: \.offset) { _, run in
-                    if run.count >= 2 {
-                        MapPolyline(coordinates: run.map(\.coordinate))
-                            .stroke(BrandColor.primary, lineWidth: 5)
+            GeometryReader { layout in
+                MapReader { proxy in
+                    Map(position: $compactMapPosition, bounds: cameraBounds) {
+                        // TASK-257, shvm: a solid line asserts "this is where you went". Across a stretch
+                        // that was never recorded — a manual pause, a tunnel — it asserts a route nobody
+                        // rode, straight through buildings. Recorded runs stay solid; the joins between them
+                        // are dashed, which reads as "we do not know" rather than as a road.
+                        let showRunWalkOverlay = routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)
+                        let isOverviewScale: Bool = {
+                            guard let region = savedMapRegion else { return true }
+                            return max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+                        }()
+                        let runStrokeWidth = showRunWalkOverlay
+                            ? RunWalkRouteOverlay.strokeWidthPt(persona: ridePersona, isZoomedIn: !isOverviewScale)
+                            : 5.0
+                        let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !cachedDisplayRuns.isEmpty
+                            ? cachedDisplayRuns
+                            : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
+
+                        ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, displayCoords in
+                            if displayCoords.count >= 2 {
+                                MapPolyline(coordinates: displayCoords)
+                                    .stroke(BrandColor.primary, lineWidth: runStrokeWidth)
+                            }
+                        }
+                        ForEach(showRunWalkOverlay ? compactVisibleClusters : []) { cluster in
+                            let selectedMarker = scrubIndex.flatMap { idx in cluster.markers.first { $0.rawIndex == idx } }
+                            Annotation(cluster.label, coordinate: cluster.coordinate, anchor: .bottom) {
+                                Button {
+                                    if cluster.isMultiPass {
+                                        activePassCluster = cluster
+                                    } else if let first = cluster.markers.first {
+                                        scrubIndex = min(max(first.rawIndex, 0), max(0, sortedPoints.count - 1))
+                                    }
+                                } label: {
+                                    RouteDistanceShieldView(
+                                        label: cluster.label,
+                                        highlighted: selectedMarker != nil,
+                                        bearingDegrees: selectedMarker?.bearingDegrees
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .annotationTitles(.hidden)
+                        }
+                        ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
+                            MapPolyline(coordinates: join)
+                                .stroke(
+                                    BrandColor.primary.opacity(0.55),
+                                    style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 10])
+                                )
+                        }
+                
+                        Marker("Start", coordinate: coordinates.first!)
+                            .tint(BrandColor.primary)
+                
+                        Marker("Finish", coordinate: coordinates.last!)
+                            .tint(BrandColor.destructive)
+                
+                        if let idx = scrubIndex, idx < coordinates.count {
+                            Annotation("Scrubber", coordinate: coordinates[idx]) {
+                                Circle()
+                                    .fill(BrandColor.primary)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(Circle().stroke(Color.white, lineWidth: 3))
+                                    .shadow(radius: 3)
+                            }
+                        }
                     }
-                }
-                ForEach(Array(gapJoins.enumerated()), id: \.offset) { _, join in
-                    MapPolyline(coordinates: join)
-                        .stroke(
-                            BrandColor.primary.opacity(0.55),
-                            style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 10])
-                        )
-                }
-                
-                Marker("Start", coordinate: coordinates.first!)
-                    .tint(BrandColor.primary)
-                
-                Marker("Finish", coordinate: coordinates.last!)
-                    .tint(BrandColor.destructive)
-                
-                if let idx = scrubIndex, idx < coordinates.count {
-                    Annotation("Scrubber", coordinate: coordinates[idx]) {
-                        Circle()
-                            .fill(BrandColor.primary)
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 3))
-                            .shadow(radius: 3)
+                    .mapStyle(mapStyle.mapKitStyle)
+                    .frame(minWidth: 1) // Prevents zero-width CAMetalLayer initialization warnings
+                    .overlay(alignment: .topTrailing) {
+                        MapStyleMenu(selection: $mapStyle) {
+                            Image(systemName: "map")
+                                .font(.title2)
+                                .foregroundColor(.primary)
+                                .padding(12)
+                                .background(.regularMaterial)
+                                .clipShape(Circle())
+                                .shadow(radius: 4)
+                        }
+                        .padding()
+                    }
+                    .onMapCameraChange(frequency: .continuous) { context in
+                        updateCompactMarkers(proxy, size: layout.size, region: context.region)
+                    }
+                    .onMapCameraChange(frequency: .onEnd) { context in
+                        if rideInspectionEnabled || (routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona)) {
+                            savedMapRegion = context.region
+                        }
+                    }
+                    .onChange(of: layout.size, initial: true) { _, size in
+                        updateCompactMarkers(proxy, size: size, region: savedMapRegion ?? MKCoordinateRegion(center: center, span: span))
+                    }
+                    .onChange(of: cachedZoomedClusters) { _, _ in
+                        updateCompactMarkers(proxy, size: layout.size, region: savedMapRegion ?? MKCoordinateRegion(center: center, span: span))
+                    }
+                    .onAppear {
+                        if !didSeedMapPosition {
+                            didSeedMapPosition = true
+                            compactMapPosition = .region(MKCoordinateRegion(center: center, span: span))
+                        }
+                    }
+                    .onChange(of: expandedInspect) { _, isOpen in
+                        if rideInspectionEnabled, !isOpen, let region = savedMapRegion {
+                            compactMapPosition = .region(region)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if rideInspectionEnabled {
+                            Button(action: {
+                                TelemetryManager.shared.trackRideDetailExpanded(surface: "map")
+                                expandedInspect = true
+                            }) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.primary)
+                                    .padding(10)
+                                    .background(.regularMaterial, in: Circle())
+                                    .shadow(radius: 3)
+                            }
+                            .accessibilityLabel(LocalizationHelper.localized("Expand map"))
+                            .padding(12)
+                        }
                     }
                 }
             }
-            .mapStyle(mapStyle.mapKitStyle)
-            .frame(minWidth: 1) // Prevents zero-width CAMetalLayer initialization warnings
-            .overlay(alignment: .topTrailing) {
-                MapStyleMenu(selection: $mapStyle) {
-                    Image(systemName: "map")
-                        .font(.title2)
-                        .foregroundColor(.primary)
-                        .padding(12)
-                        .background(.regularMaterial)
-                        .clipShape(Circle())
-                        .shadow(radius: 4)
-                }
-                .padding()
+            .fullScreenCover(isPresented: $expandedInspect) {
+                let defaultRegion = MKCoordinateRegion(center: center, span: span)
+                SplitRideInspectionSheet(
+                    recordedRuns: recordedRuns,
+                    gapJoins: gapJoins,
+                    coordinates: coordinates,
+                    bounds: cameraBounds,
+                    cameraRegion: Binding(
+                        get: { savedMapRegion ?? defaultRegion },
+                        set: { savedMapRegion = $0 }
+                    ),
+                    mapStyle: $mapStyle,
+                    defaultRegion: defaultRegion,
+                    showRunWalkOverlay: routeMarkersEnabled && RunWalkRouteOverlay.isEligible(ridePersona),
+                    ridePersona: ridePersona,
+                    displayRuns: cachedDisplayRuns,
+                    overviewClusters: cachedOverviewClusters,
+                    zoomedClusters: cachedZoomedClusters,
+                    rideStartDate: ride.startTime,
+                    unit: unitSettings.unit,
+                    points: sortedPoints,
+                    readModel: chartReadModel,
+                    viewport: $chartViewport,
+                    showAutoPauses: $showAutoPauses,
+                    scrubIndex: $scrubIndex,
+                    distanceTextAt: { index in
+                        UnitFormatter.distance(meters: cachedCumDistances.indices.contains(index)
+                            ? cachedCumDistances[index] : 0, unit: unitSettings.unit)
+                    },
+                    liveShareIntervals: liveShareIntervals
+                )
+            }
+            .sheet(item: $activePassCluster) { cluster in
+                RoutePassPickerSheet(
+                    cluster: cluster,
+                    rideStartDate: ride.startTime,
+                    unit: unitSettings.unit,
+                    onSelectRawIndex: { selectedIdx in
+                        scrubIndex = min(max(selectedIdx, 0), max(0, sortedPoints.count - 1))
+                    }
+                )
             }
         } else {
             Rectangle()
@@ -467,6 +696,14 @@ struct RideDetailView: View {
         }
     }
     
+    private func updateCompactMarkers(_ proxy: MapProxy, size: CGSize, region: MKCoordinateRegion) {
+        guard !expandedInspect, routeMarkersEnabled, RunWalkRouteOverlay.isEligible(ridePersona) else { return }
+        let overview = max(region.span.latitudeDelta, region.span.longitudeDelta) > 0.012
+        let candidates = overview ? cachedOverviewClusters : cachedZoomedClusters
+        let next = InspectionViewport.spaced(candidates, in: size) { proxy.convert($0.coordinate, to: .local) }
+        if compactVisibleClusters != next { compactVisibleClusters = next }
+    }
+
     /// Spoken value for the timeline scrubber at the given sample index.
     private func scrubberAccessibilityValue(index: Int) -> String {
         guard index >= 0, index < sortedPoints.count else { return "" }
@@ -487,6 +724,14 @@ struct RideDetailView: View {
         Color(red: 6.0 / 255.0, green: 182.0 / 255.0, blue: 212.0 / 255.0)
     }
 
+    /// Text ink for Live Share chips, measured on the chip's own cyan fill. Dark: `liveCyan` (about 7:1).
+    /// Light: #155E75, 5.50:1 on the card's badge and 6.15:1 on the chart chip; `liveCyan` was 2.06:1 there.
+    private var liveShareInk: Color {
+        colorScheme == .dark
+            ? liveCyan
+            : Color(red: 21.0 / 255.0, green: 94.0 / 255.0, blue: 117.0 / 255.0)
+    }
+
     @ViewBuilder
     var rideSummaryCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -505,7 +750,7 @@ struct RideDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ride Stats")
                     .font(.title2).bold()
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                     .accessibilityAddTraits(.isHeader)
 
                 // TASK-229: start time reads as a caption under the heading, not as a grid cell. In
@@ -513,10 +758,14 @@ struct RideDetailView: View {
                 // which drops the half a rider is looking for and says less than 1.8.4 did.
                 Text(dateStr)
                     .font(.subheadline)
-                    .foregroundColor(.gray)
+                    .foregroundColor(BrandColor.cardSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if showLiveBadge || showGroupBadge {
+                    let liveInk = liveShareInk
+                    let groupInk = colorScheme == .dark
+                        ? Color(red: 165.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0) // #A5B4FC, 6.89:1 on Dark card
+                        : Color(red: 67.0 / 255.0, green: 56.0 / 255.0, blue: 202.0 / 255.0) // #4338CA, 5.28:1 on Light card
                     HStack(spacing: 8) {
                         if showLiveBadge {
                             let label = ride.liveShareMode == LiveShareIntervals.modePartial
@@ -527,7 +776,7 @@ struct RideDetailView: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(liveCyan.opacity(0.20), in: Capsule())
-                                .foregroundStyle(liveCyan)
+                                .foregroundStyle(liveInk)
                         }
                         if showGroupBadge {
                             let label: String = {
@@ -541,7 +790,7 @@ struct RideDetailView: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(Color.indigo.opacity(0.24), in: Capsule())
-                                .foregroundStyle(Color(red: 165.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0))
+                                .foregroundStyle(groupInk)
                         }
                     }
                     .padding(.top, 2)
@@ -590,7 +839,7 @@ struct RideDetailView: View {
             }
         }
         .padding(16)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
 
@@ -611,7 +860,7 @@ struct RideDetailView: View {
                     }
                     Text(LocalizationHelper.syncStatusTitle(ride.isSynced ? "Synced" : "Unsynced"))
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(BrandColor.cardSecondaryText)
                 }
                 .padding(.top, 8)
             } label: {
@@ -620,7 +869,7 @@ struct RideDetailView: View {
             }
         }
         .padding(20)
-        .background(Color(UIColor.darkGray))
+        .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(16)
     }
     
@@ -636,7 +885,7 @@ struct RideDetailView: View {
         VStack(spacing: 0) {
             Text(LocalizationHelper.localized(title))
                 .font(.caption2.weight(.semibold))
-                .foregroundColor(.gray)
+                .foregroundColor(BrandColor.cardSecondaryText)
                 // TASK-240, Android parity. Two lines, always: without a reserved second line a
                 // cell whose label wraps pushes its value out of line with its neighbours', and
                 // the row reads as misaligned. Sizing for English is not enough — "GPS signal
@@ -645,7 +894,7 @@ struct RideDetailView: View {
                 .multilineTextAlignment(.center)
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -704,6 +953,80 @@ struct RideDetailView: View {
         .accessibilityLabel(LocalizationHelper.localized(text))
     }
     
+    private func rebuildChartReadModel() {
+        chartBuildTask?.cancel()
+        chartBuildTask = nil
+        let pts = sortedPoints
+        cachedCumDistances = cumulativeDistancesFor(pts)
+        rebuildRunWalkCache(pts: pts)
+        guard rideInspectionEnabled else {
+            chartReadModel = .empty
+            return
+        }
+        let rideStartMs = Int64((ride.startTime.timeIntervalSince1970 * 1_000.0).rounded())
+        let samples = RideChartReadModel.snapshotSamples(from: pts)
+        if samples.count <= 512 {
+            chartReadModel = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+        } else {
+            chartBuildTask = Task.detached(priority: .userInitiated) {
+                let built = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    chartReadModel = built
+                }
+            }
+        }
+    }
+
+    private func rebuildRunWalkCache(pts: [GPSPoint]) {
+        guard routeMarkersEnabled, RunWalkRouteOverlay.isEligible(ridePersona), !pts.isEmpty else {
+            cachedDisplayRuns = []
+            cachedOverviewClusters = []
+            cachedZoomedClusters = []
+            return
+        }
+        let runs = RideGaps.recordedRuns(pts, persona: ridePersona)
+        cachedDisplayRuns = runs.compactMap { run in
+            guard run.count >= 2 else { return nil }
+            let rawCoords = run.map(\.coordinate)
+            return RunWalkRouteOverlay.resolveDisplayPath(
+                recordedCoordinates: RunWalkRouteOverlay.dejitterDisplayCoordinates(rawCoords),
+                persona: ridePersona,
+                isPathMatchingEnabled: pathMatchingEnabled
+            )
+        }
+        let samples = RunWalkRouteOverlay.snapshotSamples(from: pts)
+        let markers = RunWalkRouteOverlay.buildDistanceMarkers(
+            samples: samples,
+            imperial: unitSettings.unit == .imperial,
+            authoritativeTotalDistanceMeters: ride.aggregateSnapshot.distanceMeters
+        )
+        cachedOverviewClusters = RunWalkRouteOverlay.clusterMarkers(markers, overviewScale: true)
+        cachedZoomedClusters = RunWalkRouteOverlay.clusterMarkers(markers, overviewScale: false)
+    }
+
+    private func cumulativeDistancesFor(_ pts: [GPSPoint]) -> [Double] {
+        guard !pts.isEmpty else { return [] }
+        if ride.trackingAlgorithmVersion == 2 {
+            var distance = 0.0
+            return pts.map { point in
+                if let checkpoint = point.cumulativeDistanceMeters, checkpoint.isFinite {
+                    distance = max(distance, checkpoint)
+                }
+                return distance
+            }
+        }
+        var distances = [Double](repeating: 0, count: pts.count)
+        var totalDist = 0.0
+        for i in 1..<pts.count {
+            let p1 = CLLocation(latitude: pts[i-1].latitude, longitude: pts[i-1].longitude)
+            let p2 = CLLocation(latitude: pts[i].latitude, longitude: pts[i].longitude)
+            totalDist += p1.distance(from: p2)
+            distances[i] = totalDist
+        }
+        return distances
+    }
+
     private func formatDuration(_ timeInterval: TimeInterval) -> String {
         let totalSeconds = Int(timeInterval)
         let hours = totalSeconds / 3600

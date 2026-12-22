@@ -106,10 +106,23 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
     private func syncDwellDetectorPreferences() {
         let defaults = UserDefaults.standard
-        dwellDetector.isAutoTripChainingEnabled = defaults.bool(forKey: "autoTripChainingEnabled")
+        let legacyEnabled = defaults.bool(forKey: "autoTripChainingEnabled")
+        dwellDetector.isAutoTripChainingEnabled = legacyEnabled
+        if defaults.object(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey) != nil {
+            dwellDetector.autoCompleteEnabledOverride = defaults.bool(forKey: HandsFreePreferencesMigration.autoCompleteEnabledKey)
+        } else {
+            dwellDetector.autoCompleteEnabledOverride = nil
+        }
+        if defaults.object(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey) != nil {
+            dwellDetector.standbyAutoStartEnabledOverride = defaults.bool(forKey: HandsFreePreferencesMigration.standbyAutoStartEnabledKey)
+        } else {
+            dwellDetector.standbyAutoStartEnabledOverride = nil
+        }
         let dwellMins = defaults.integer(forKey: "autoEndDwellMinutes")
-        dwellDetector.autoEndDwellMinutes = dwellMins > 0 ? dwellMins : 10
+        dwellDetector.autoEndDwellMinutes = dwellMins > 0 ? dwellMins : HandsFreePreferencesMigration.defaultUnsetDwellMinutes
         dwellDetector.isAutoEndCropDwellEnabled = defaults.object(forKey: "autoEndCropDwellEnabled") as? Bool ?? true
+        dwellDetector.isWalkDepartureEnabled = FeatureFlagsManager.shared.isEnabled(.rxWalkDeparture)
+        dwellDetector.isFootPersona = selectedPersona == .run || selectedPersona == .walk
     }
 
     static let gpsLossTimeout: TimeInterval = 10.0
@@ -309,7 +322,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         guard state == .idle, currentRideId == nil else { return false }
         guard mappedAuth == .always || mappedAuth == .whenInUse else { return false }
         guard !isLiveShareBlockingDwell else { return false }
-        UserDefaults.standard.set(true, forKey: "autoTripChainingEnabled")
+        HandsFreePreferencesMigration.setHandsFreeEnabled(true)
         syncDwellDetectorPreferences()
         guard dwellDetector.isAutoTripChainingEnabled else { return false }
         enterStandby(anchorCoordinate: locationManager.location?.coordinate, trigger: "home_opt_in")
@@ -1131,7 +1144,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     /// transitions directly into the 2-hour low-power standby loop.
     @MainActor
     func discardNearEmptyRideAndArmStandby() {
-        UserDefaults.standard.set(true, forKey: "autoTripChainingEnabled")
+        HandsFreePreferencesMigration.setHandsFreeEnabled(true)
         syncDwellDetectorPreferences()
 
         let anchorCoord = lastV2RawLocation?.coordinate
@@ -1248,6 +1261,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             spd: 0,
             ts: Date(),
             paused: true,
+            pauseOrigin: PauseOriginWire.manual,
             displayLat: display?.latitude,
             displayLng: display?.longitude,
             checkpoint: trackingAlgorithmVersion == 2 ? RideAggregateSnapshot.live(
@@ -1501,7 +1515,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
                 acc: smoothedLocation.horizontalAccuracy,
                 spd: effectiveSpeed,
                 ts: smoothedLocation.timestamp,
-                paused: isPaused
+                paused: isPaused,
+                pauseOrigin: isPaused ? PauseOriginWire.auto : nil
             )
 
             // 6. Push to Live Sharing Manager
@@ -1610,6 +1625,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             lat: location.coordinate.latitude, lng: location.coordinate.longitude,
             alt: location.altitude, acc: location.horizontalAccuracy, spd: currentSpeed,
             ts: location.timestamp, paused: isAutoPaused,
+            pauseOrigin: isAutoPaused ? PauseOriginWire.auto : nil,
             displayLat: displayCoordinate.latitude,
             displayLng: displayCoordinate.longitude,
             checkpoint: checkpoint)
@@ -1636,7 +1652,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         )
         TelemetryManager.shared.trackRideCompleted(
             durationSeconds: Int64(durationInMillis / 1000),
-            distanceKm: totalDistance / 1000.0
+            distanceKm: totalDistance / 1000.0,
+            persona: selectedPersona.rawValue,
+            sourceKind: RideSource.recorded
         )
 
         let isJunk = totalDistance < 10.0 && durationInMillis < 2 * 60 * 1000

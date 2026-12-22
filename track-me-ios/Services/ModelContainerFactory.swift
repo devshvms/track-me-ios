@@ -31,11 +31,13 @@ import SwiftData
 /// one that says something is broken.
 enum ModelContainerFactory {
 
-    /// The current schema: ride history plus the Home dashboard index. Nothing else.
+    /// The current schema: ride history, Home dashboard index, and additive ride-join tables.
     static let schema = Schema([
         Ride.self,
         GPSPoint.self,
-        HomeDashboardIndex.self
+        HomeDashboardIndex.self,
+        RideGroup.self,
+        RideGroupLeg.self
     ])
 
     static func make() -> ModelContainer {

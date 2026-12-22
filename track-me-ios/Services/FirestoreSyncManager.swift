@@ -90,6 +90,7 @@ nonisolated func parseFirestorePoints(_ value: Any?) -> [DownloadedPoint] {
             speed: decodeFirestoreDouble(p["speed"]) ?? 0,
             timestamp: ts,
             isPaused: (p["isPaused"] as? Bool) ?? false,
+            pauseOrigin: PauseOriginWire.normalize(p["pauseOrigin"] as? String),
             cumulativeDistanceMeters: decodeFirestoreDouble(p["cumulativeDistanceMeters"]),
             displayLatitude: decodeFirestoreDouble(p["displayLat"]),
             displayLongitude: decodeFirestoreDouble(p["displayLng"])
@@ -123,7 +124,7 @@ class FirestoreSyncManager {
         }
         guard isEligible else { return false }
         guard let uid = Auth.auth().currentUser?.uid else { return false }
-        let rideRef = db.collection("users").document(uid).collection("rides").document(ride.id.uuidString)
+        let rideRef = db.collection("users").document(uid).collection("rides").document(ride.joinKey)
         let key = rideRef.path
         await rideOperationGate.acquire(key)
         do {
@@ -155,6 +156,7 @@ class FirestoreSyncManager {
             "startTime": ride.startTime,
             "endTime": ride.endTime ?? NSNull(),
             "sourceInfo": ride.sourceInfo,
+            "source": ride.source,
             "title": ride.title ?? "",
             "persona": ride.persona,
             "startZoneId": ride.startZoneId ?? NSNull(),
@@ -174,6 +176,7 @@ class FirestoreSyncManager {
             "isBroadcasted": ride.isBroadcasted,
             "liveShareMode": ride.liveShareMode ?? NSNull(),
             "liveShareIntervalsJson": ride.liveShareIntervalsJson ?? NSNull(),
+            "earnedAchievementsJson": ride.earnedAchievementsJson ?? NSNull(),
             RideChunkingContract.chunkCountField: chunkCount,
             "contentHash": Self.contentHash(points)
         ]
@@ -204,7 +207,7 @@ class FirestoreSyncManager {
 
         await MainActor.run {
             ride.isSynced = true
-            ride.firestoreId = ride.id.uuidString
+            ride.firestoreId = rideRef.documentID
             ride.cloudChunkCount = chunkCount
             try? DataRepository.shared.container?.mainContext.save()
             UserDefaults.standard.set(Date(), forKey: Self.lastSyncTimestampKey)
@@ -265,6 +268,9 @@ class FirestoreSyncManager {
             "timestamp": point.timestamp,
             "isPaused": point.isPaused
         ]
+        if let origin = PauseOriginWire.normalize(point.pauseOrigin) {
+            payload["pauseOrigin"] = origin
+        }
         if let distance = point.cumulativeDistanceMeters {
             payload["cumulativeDistanceMeters"] = distance
         }
@@ -432,7 +438,22 @@ class FirestoreSyncManager {
     private static let numericStartTimeCeiling: Int64 = 9_999_999_999_999
 
     // MARK: - Download & Insert Helper
-    private func downloadAndInsert(uid: String, limit: Int?, completion: @escaping (Bool) -> Void) {
+    private func downloadAndInsert(uid: String, limit: Int?, completion rawCompletion: @escaping (Bool) -> Void) {
+        let completion: (Bool) -> Void = { success in
+            Task { @MainActor in
+                guard success, RideJoins.enabled, let container = DataRepository.shared.container else {
+                    rawCompletion(success)
+                    return
+                }
+                do {
+                    try await RideJoinSync.reconcile(db: self.db, uid: uid, container: container)
+                } catch {
+                    // Join metadata can be retried independently of a successful ride backup.
+                    CrashlyticsErrorLogger.shared.recordError(error)
+                }
+                rawCompletion(true)
+            }
+        }
         let rides = db.collection("users").document(uid).collection("rides")
 
         guard let limit = limit else {
@@ -767,7 +788,7 @@ class FirestoreSyncManager {
         // Android SOS builds even when the account is deleted from iOS. Deleting a Firestore parent
         // document never deletes its subcollections; without these queries, legacy contact phone
         // numbers and delivery logs become orphaned after Firebase Auth is removed.
-        for legacyCollection in ["emergency_config", "emergency_logs"] {
+        for legacyCollection in ["emergency_config", "emergency_logs", "ride_groups"] {
             let legacy = try await userRef.collection(legacyCollection).getDocuments()
             try await commitDeleteBatches(
                 childRefs: legacy.documents.map(\.reference),
@@ -790,6 +811,11 @@ class FirestoreSyncManager {
     }
 
     // MARK: - Cloud Lifetime Aggregates (TASK-340 / SCOPE_1.8.9 §18.4)
+
+    /// TASK-422 Slice 2b: the rider's cloud ride count from a server read in this session, with the
+    /// account it was read for. Nil until one succeeds; never persisted.
+    private(set) var serverCloudRideCount: (uid: String, count: Int)?
+
     func refreshCloudLifetimeTotals(uid: String) async {
         let rides = db.collection("users").document(uid).collection("rides")
         do {
@@ -806,6 +832,10 @@ class FirestoreSyncManager {
             let distance = (snapshot.get(sumDistanceField) as? NSNumber)?.doubleValue ?? 0.0
 
             UserDefaults.standard.set(count, forKey: "cloudLifetimeRidesCount")
+            // TASK-422 Slice 2b: a server count for this account, read in this session, can open the
+            // achievements gate; the persisted one above can't.
+            serverCloudRideCount = (uid: uid, count: count)
+            AchievementSyncHost.reconcile()
             UserDefaults.standard.set(duration, forKey: "cloudLifetimeActiveDurationMillis")
             UserDefaults.standard.set(distance, forKey: "cloudLifetimeDistanceMeters")
         } catch {
@@ -814,6 +844,7 @@ class FirestoreSyncManager {
     }
 
     func clearCloudLifetimeTotals() {
+        serverCloudRideCount = nil
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeRidesCount")
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeActiveDurationMillis")
         UserDefaults.standard.removeObject(forKey: "cloudLifetimeDistanceMeters")
