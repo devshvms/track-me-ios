@@ -41,9 +41,25 @@ final class RideDetailPointCache {
         return full ? cachedAll : cachedTrimmed
     }
 
+    /// Values derived from the points (gap runs, max G, map bounds, accessibility text), computed
+    /// once per screen. Each walks every point through SwiftData, which on an 8 h ride took
+    /// ~0.1–0.3 s apiece on every redraw. Cleared whenever the points change.
+    private var derived: [String: Any] = [:]
+
+    /// `make`'s result for `key`, computed on first use for this ride's current points.
+    /// `key` must name every input `make` reads besides the points (display window, persona, unit).
+    func memoized<Value>(_ key: String, for ride: Ride, _ make: () -> Value) -> Value {
+        load(ride)
+        if let value = derived[key] as? Value { return value }
+        let value = make()
+        derived[key] = value
+        return value
+    }
+
     private func load(_ ride: Ride) {
         let current = Key(rideID: ride.id, pointCount: ride.pointCount)
         if current == key { return }
+        derived = [:]
         guard let points = ride.points, !points.isEmpty else {
             key = nil
             cachedAll = []

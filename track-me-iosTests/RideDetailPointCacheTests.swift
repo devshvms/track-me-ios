@@ -81,6 +81,26 @@ final class RideDetailPointCacheTests: XCTestCase {
         XCTAssertEqual(cache.all(for: ride).last?.timestamp, extra.timestamp)
     }
 
+    func testDerivedValuesAreComputedOncePerPointSet() throws {
+        let ride = try insertRide(parkedHeadSeconds: 0, ridingSeconds: 300, parkedTailSeconds: 0)
+        let cache = RideDetailPointCache()
+        var computed = 0
+        let make: () -> Int = { computed += 1; return cache.all(for: ride).count }
+
+        XCTAssertEqual(cache.memoized("count", for: ride, make), 300)
+        XCTAssertEqual(cache.memoized("count", for: ride, make), 300)
+        XCTAssertEqual(computed, 1, "a redraw must reuse the value")
+        XCTAssertEqual(cache.memoized("other", for: ride, make), 300)
+        XCTAssertEqual(computed, 2, "each key is its own value")
+
+        let extra = point(at: 300, speed: 6)
+        context.insert(extra)
+        extra.ride = ride
+        ride.pointCount = 301
+        XCTAssertEqual(cache.memoized("count", for: ride, make), 301, "new points clear derived values")
+        XCTAssertEqual(computed, 3)
+    }
+
     func testARideWhosePointsArriveLaterIsStillDrawn() throws {
         let ride = Ride(startTime: start, sourceInfo: "test", title: "Downloaded later")
         context.insert(ride)
