@@ -173,7 +173,7 @@ struct RideBoundedInspectionChart: View {
                 if showAltitude {
                     HStack(spacing: 5) {
                         Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
-                        Text(LocalizationHelper.localized("Altitude"))
+                        Text(LocalizationHelper.localized("Elevation"))
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(.secondary)
                     }
