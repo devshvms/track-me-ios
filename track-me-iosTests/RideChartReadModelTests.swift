@@ -4,6 +4,25 @@ import XCTest
 @MainActor
 final class RideChartReadModelTests: XCTestCase {
 
+    func testRideWithEveryAltitudeAtZeroHasNoAltitudeData() {
+        func samples(_ altitude: (Int) -> Double) -> [RideChartSample] {
+            (0..<6).map { i in
+                RideChartSample(
+                    rawIndex: i,
+                    timestampMillis: 1_700_000_000_000 + Int64(i) * 1_000,
+                    speedMps: 3.0,
+                    altitudeMeters: altitude(i),
+                    cumulativeDistanceMeters: Double(i) * 3.0,
+                    pauseKind: .none
+                )
+            }
+        }
+        XCTAssertFalse(RideChartReadModel.build(samples: samples { _ in 0 }).hasAltitudeData)
+        XCTAssertTrue(RideChartReadModel.build(samples: samples { $0 == 3 ? 0.4 : 0 }).hasAltitudeData)
+        XCTAssertTrue(RideChartReadModel.build(samples: samples { _ in -12 }).hasAltitudeData, "below sea level is still data")
+        XCTAssertFalse(RideChartReadModel.empty.hasAltitudeData)
+    }
+
     func testTwentyFiveMinuteAutoPauseCollapsesIntoOneStripWithMovingVsElapsedSplit() {
         let base: Int64 = 1_700_000_000_000
         var samples: [RideChartSample] = []
