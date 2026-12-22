@@ -57,11 +57,11 @@ struct RideDetailView: View {
         earnedAwards = EarnedAwards.shown(for: ride, points: allPoints, achievements: achievementsEnabled, fastestSplits: fastestSplitsEnabled)
     }
 
+    /// TASK-443: sorted once per screen, not on every read (see `RideDetailPointCache`).
+    @State private var pointCache = RideDetailPointCache()
+
     /// Everything the device recorded, in order.
-    private var allPoints: [GPSPoint] {
-        guard let points = ride.points, !points.isEmpty else { return [] }
-        return points.sorted { $0.timestamp < $1.timestamp }
-    }
+    private var allPoints: [GPSPoint] { pointCache.all(for: ride) }
 
     /// TASK-257: the persona sets the gap rule's speed ceiling.
     private var ridePersona: RidePersona { ride.ridePersona }
@@ -82,7 +82,7 @@ struct RideDetailView: View {
     }
 
     /// TASK-253: the stationary head and tail a rider did not mean to record.
-    private var trim: RideTrim { RideTrimmer.window(for: allPoints) }
+    private var trim: RideTrim { pointCache.trim(for: ride) }
 
     /// What the chart, map and scrubber draw.
     ///
@@ -92,10 +92,7 @@ struct RideDetailView: View {
     /// forgotten time was never in "Duration", and it belongs in "Total" because the ride did span
     /// that wall time.
     private var sortedPoints: [GPSPoint] {
-        let points = allPoints
-        let window = trim
-        guard !showFullRecording, window.isTrimmed, window.endIndex < points.count else { return points }
-        return Array(points[window.startIndex...window.endIndex])
+        pointCache.displayed(for: ride, full: showFullRecording)
     }
     
     private var cumulativeDistances: [Double] {
