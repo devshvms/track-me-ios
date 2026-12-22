@@ -29896,6 +29896,46 @@
         }
       }
     },
+    "Speed chart. Duration %@. Average speed %@. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geschwindigkeitsdiagramm. Dauer %@. Durchschnittsgeschwindigkeit %@. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gráfico de velocidad. Duración %@. Velocidad media %@. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Graphique de vitesse. Durée %@. Vitesse moyenne %@. %@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "गति का चार्ट। अवधि %@। औसत गति %@। %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度グラフ。所要時間%@。平均速度%@。%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度图表。时长%@。平均速度%@。%@"
+          }
+        }
+      }
+    },
     "Speed and altitude chart. Duration %@. Average speed %@ kilometers per hour. Altitude ranges from %@ to %@ meters. %@" : {
       "extractionState" : "stale",
       "localizations" : {
