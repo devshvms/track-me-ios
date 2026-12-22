@@ -24,8 +24,8 @@ final class ShareCardFactsBuilderTests: XCTestCase {
         let facts = ShareCardFactsBuilder.build(ride: ride, awards: [], unit: .metric) { _ in "Mon 21 Dec" }
         XCTAssertEqual(facts.title, "Morning walk")
         XCTAssertEqual(facts.figures[.distance]?.value, UnitFormatter.distance(meters: 3_000, unit: .metric))
-        XCTAssertEqual(facts.figures[.movingTime]?.value, "00:15:00")
-        XCTAssertEqual(facts.figures[.elapsedTime]?.value, "00:20:00")
+        XCTAssertEqual(facts.figures[.movingTime]?.value, "15:00")
+        XCTAssertEqual(facts.figures[.elapsedTime]?.value, "20:00")
         XCTAssertEqual(facts.figures[.effort]?.value, UnitFormatter.pace(mps: 3, unit: .metric))
         XCTAssertEqual(facts.splits.count, facts.splitRows.count)
         let route = try XCTUnwrap(facts.route)
@@ -41,5 +41,22 @@ final class ShareCardFactsBuilderTests: XCTestCase {
         let content = ShareCardContent(facts: facts, choices: ShareCardChoices())
         XCTAssertNil(content.route)
         XCTAssertEqual(content.link, ShareCardLink.make(rideLink: nil))
+    }
+
+    func testCardDurationsUseTheShortForm() {
+        XCTAssertEqual(ShareCardFactsBuilder.clock(2_986), "49:46")
+        XCTAssertEqual(ShareCardFactsBuilder.clock(6_312), "1:45:12")
+        XCTAssertEqual(ShareCardFactsBuilder.clock(0), "0:00")
+    }
+
+    func testLongestDistanceNamesTheActivityOnTheCard() {
+        func award(_ persona: RidePersona) -> EarnedAchievement {
+            EarnedAchievement(type: .longestDistance, persona: persona, value: 8_200, previousBest: 7_600,
+                              earnedAtEpochMillis: 1_000, isCurrentRecord: true)
+        }
+        XCTAssertEqual(ShareCardAwards.cardName(award(.run), localeCode: "en"), "Longest run")
+        XCTAssertEqual(ShareCardAwards.cardName(award(.walk), localeCode: "en"), "Longest walk")
+        XCTAssertEqual(ShareCardAwards.cardName(award(.run), localeCode: "de"), "Längster Lauf")
+        XCTAssertTrue(ShareCardAwards.badges([award(.run)], unit: .metric, localeCode: "en")[0].headline.hasPrefix("Longest run · "))
     }
 }

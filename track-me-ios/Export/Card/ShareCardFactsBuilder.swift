@@ -28,7 +28,7 @@ enum ShareCardFactsBuilder {
         ]
         if aggregate.movingDurationMillis > 0 {
             figures[.movingTime] = ShareCardFigure(
-                label: label("Duration"), value: clock(Int(aggregate.movingDurationMillis / 1_000), padHours: true)
+                label: label("Duration"), value: clock(Int(aggregate.movingDurationMillis / 1_000))
             )
         }
         if aggregate.avgSpeedMps > 0 {
@@ -37,7 +37,7 @@ enum ShareCardFactsBuilder {
             )
         }
         if let elapsed = RideDurations.totalElapsedSeconds(for: ride) {
-            figures[.elapsedTime] = ShareCardFigure(label: label("Total"), value: clock(Int(elapsed), padHours: true))
+            figures[.elapsedTime] = ShareCardFigure(label: label("Total"), value: clock(Int(elapsed)))
         }
         if let gain = aggregate.elevationGainMeters {
             figures[.elevationGain] = ShareCardFigure(
@@ -54,7 +54,7 @@ enum ShareCardFactsBuilder {
             let title = split.isPartial
                 ? UnitFormatter.distance(meters: split.distanceMeters, unit: unit)
                 : "\(UnitFormatter.distanceUnitLabel(unit)) \(split.index)"
-            return ShareCardSplitRow(label: title, value: clock(Int(split.movingMillis / 1_000), padHours: false))
+            return ShareCardSplitRow(label: title, value: clock(Int(split.movingMillis / 1_000)))
         }
         return ShareCardFacts(
             title: ride.title ?? label("Ride Details"),
@@ -95,12 +95,13 @@ enum ShareCardFactsBuilder {
         )
     }
 
-    private static func clock(_ seconds: Int, padHours: Bool) -> String {
+    /// A card's durations (SCOPE_1.9.6 §4): `49:46` under an hour, `1:45:12` from an hour. Ride Details
+    /// keeps `HH:MM:SS`; this is the card exception to EXPORT_SHARE_CONTRACTS §2.
+    static func clock(_ seconds: Int) -> String {
         let total = max(0, seconds)
         let hours = total / 3_600
         let minutes = total / 60 % 60
         let remainder = total % 60
-        if padHours { return String(format: "%02d:%02d:%02d", hours, minutes, remainder) }
         if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, remainder) }
         return String(format: "%d:%02d", minutes, remainder)
     }

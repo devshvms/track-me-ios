@@ -40,6 +40,37 @@ nonisolated struct ShareCardChoices: Equatable {
     var badgeKey: String?
     /// In the rider's order.
     var fields: [ShareCardField] = [.distance, .movingTime, .effort]
+
+    /// The fields that will draw: chosen, supported by this activity, in order, within the limit.
+    func shownFields(supported: Set<ShareCardField>) -> [ShareCardField] {
+        Array(fields.filter(supported.contains).prefix(composition.figureLimit))
+    }
+
+    /// Whether [field] can be switched on: a full card takes no more until one is switched off (§11).
+    func canAdd(_ field: ShareCardField, supported: Set<ShareCardField>) -> Bool {
+        fields.contains(field) || shownFields(supported: supported).count < composition.figureLimit
+    }
+
+    /// Switches a field on or off. Switching on past the limit does nothing.
+    mutating func setField(_ field: ShareCardField, on: Bool, supported: Set<ShareCardField>) {
+        if on {
+            guard !fields.contains(field), canAdd(field, supported: supported) else { return }
+            fields.append(field)
+        } else {
+            fields.removeAll { $0 == field }
+        }
+    }
+
+    /// After a composition change, keeps the first fields that fit, so every toggle that reads on draws.
+    mutating func fitFields(supported: Set<ShareCardField>) {
+        let shown = shownFields(supported: supported)
+        fields = fields.filter { !supported.contains($0) || shown.contains($0) }
+    }
+}
+
+extension ShareCardComposition {
+    /// SCOPE_1.9.6 §11: up to 3 figures on the postcard and stickers, 4 on the receipt.
+    var figureLimit: Int { self == .receipt ? 4 : 3 }
 }
 
 nonisolated struct ShareCardFigure: Equatable {
