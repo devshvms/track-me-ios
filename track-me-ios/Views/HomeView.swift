@@ -2414,6 +2414,19 @@ struct LiveShareActionDrawer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(baseAccessibilityLabel)
+        .overlay {
+            // TASK-428: a tap anywhere outside the speed-dial closes it, as Android's tap outside
+            // and Back do. Between the button and the stack, so a tap on the button closes it too.
+            // The catcher is far larger than any screen and centred on the button. VoiceOver skips
+            // it and closes the stack with the button or the escape gesture.
+            if isOpen, isAuthenticated, isActive, controlsV2 {
+                Color.clear
+                    .frame(width: Self.outsideTapCatcherSize, height: Self.outsideTapCatcherSize)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if isOpen, isAuthenticated, isActive, controlsV2 {
                 speedDial
@@ -2497,6 +2510,8 @@ struct LiveShareActionDrawer: View {
 
     /// The map-control size; the shipped button is 54 pt.
     static let v2Size: CGFloat = 48
+    /// Twice the longest screen side on any iPhone or iPad, so the catcher reaches every edge.
+    static let outsideTapCatcherSize: CGFloat = 4000
     private var buttonSize: CGFloat { controlsV2 ? Self.v2Size : 54 }
 
     /// State shows as colour: the map-control material while idle, sky blue while sharing.
@@ -2544,6 +2559,7 @@ struct LiveShareActionDrawer: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
     }
 
     private func speedDialRow(_ action: LiveShareSpeedDialAction) -> some View {
