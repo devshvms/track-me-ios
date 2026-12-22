@@ -49,6 +49,28 @@ final class ShareCardFactsBuilderTests: XCTestCase {
         XCTAssertEqual(ShareCardFactsBuilder.clock(0), "0:00")
     }
 
+    /// SCOPE §4 "iOS E2E findings" 1: cards use Android's short effort labels. The app's own
+    /// "Average Speed" is "Durchschnittsgeschwindigkeit" in German, which the card cut to "…geschwindig…".
+    func testEffortLabelUsesTheShortCardLabelsInEveryLanguage() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.string(forKey: "appLanguage")
+        defer {
+            if let saved { defaults.set(saved, forKey: "appLanguage") } else { defaults.removeObject(forKey: "appLanguage") }
+        }
+        func effortLabel(_ persona: String, _ language: String) -> String? {
+            defaults.set(language, forKey: "appLanguage")
+            let ride = ride(fixes: 8)
+            ride.persona = persona
+            return ShareCardFactsBuilder.build(ride: ride, awards: [], unit: .metric) { _ in "" }.figures[.effort]?.label
+        }
+        XCTAssertEqual(effortLabel("CYCLING", "en"), "Avg Speed")
+        XCTAssertEqual(effortLabel("CYCLING", "de"), "Ø Geschw.")
+        XCTAssertEqual(effortLabel("CYCLING", "fr"), "Vit. Moy")
+        XCTAssertEqual(effortLabel("WALK", "en"), "Avg Pace")
+        XCTAssertEqual(effortLabel("WALK", "de"), "Ø Tempo")
+        XCTAssertEqual(effortLabel("WALK", "hi"), "औसत गति-दर")
+    }
+
     func testLongestDistanceNamesTheActivityOnTheCard() {
         func award(_ persona: RidePersona) -> EarnedAchievement {
             EarnedAchievement(type: .longestDistance, persona: persona, value: 8_200, previousBest: 7_600,

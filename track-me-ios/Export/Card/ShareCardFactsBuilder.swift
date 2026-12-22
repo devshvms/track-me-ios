@@ -33,7 +33,7 @@ enum ShareCardFactsBuilder {
         }
         if aggregate.avgSpeedMps > 0 {
             figures[.effort] = ShareCardFigure(
-                label: label(usesPace ? "Average Pace" : "Average Speed"), value: effort(aggregate.avgSpeedMps)
+                label: label(usesPace ? "Card Avg Pace" : "Card Avg Speed"), value: effort(aggregate.avgSpeedMps)
             )
         }
         if let elapsed = RideDurations.totalElapsedSeconds(for: ride) {
