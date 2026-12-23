@@ -575,7 +575,7 @@ struct RideDetailView: View {
                                 )
                         }
                 
-                        Marker("Start", coordinate: coordinates.first!)
+                        Marker(LocalizationHelper.localized("Map Start"), coordinate: coordinates.first!)
                             .tint(BrandColor.primary)
                 
                         Marker(LocalizationHelper.localized("Finish"), coordinate: coordinates.last!)
