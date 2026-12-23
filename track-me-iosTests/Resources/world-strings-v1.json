@@ -1,0 +1,455 @@
+{
+ "note": "Draft by Claude (Product) for 1.9.8. Level names reuse the app's gamificationLevel1-6 and nav strings reuse navHistory/navCommunity/navSettings. hi, ja, zh need a native check.",
+ "languages": [
+  "en",
+  "hi",
+  "es",
+  "fr",
+  "de",
+  "ja",
+  "zh"
+ ],
+ "strings": {
+  "world_place_marina": {
+   "en": "Marina",
+   "hi": "मरीना",
+   "es": "Marina",
+   "fr": "Marina",
+   "de": "Hafenpromenade",
+   "ja": "マリーナ",
+   "zh": "滨海码头"
+  },
+  "world_place_lighthouse": {
+   "en": "Lighthouse",
+   "hi": "लाइटहाउस",
+   "es": "Faro",
+   "fr": "Phare",
+   "de": "Leuchtturm",
+   "ja": "灯台",
+   "zh": "灯塔"
+  },
+  "world_place_park": {
+   "en": "City Park",
+   "hi": "सिटी पार्क",
+   "es": "Parque de la ciudad",
+   "fr": "Parc de la ville",
+   "de": "Stadtpark",
+   "ja": "市民公園",
+   "zh": "城市公园"
+  },
+  "world_place_oldtown": {
+   "en": "Old Town",
+   "hi": "पुराना शहर",
+   "es": "Casco antiguo",
+   "fr": "Vieille ville",
+   "de": "Altstadt",
+   "ja": "旧市街",
+   "zh": "老城区"
+  },
+  "world_place_gate": {
+   "en": "City Gate",
+   "hi": "नगर द्वार",
+   "es": "Puerta de la ciudad",
+   "fr": "Porte de la ville",
+   "de": "Stadttor",
+   "ja": "城門",
+   "zh": "城门"
+  },
+  "world_place_sunflower": {
+   "en": "Sunflower Fields",
+   "hi": "सूरजमुखी के खेत",
+   "es": "Campos de girasoles",
+   "fr": "Champs de tournesols",
+   "de": "Sonnenblumenfelder",
+   "ja": "ひまわり畑",
+   "zh": "向日葵田"
+  },
+  "world_place_windmill": {
+   "en": "Old Windmill",
+   "hi": "पुरानी पवनचक्की",
+   "es": "Viejo molino",
+   "fr": "Vieux moulin",
+   "de": "Alte Windmühle",
+   "ja": "古い風車",
+   "zh": "老风车"
+  },
+  "world_place_orchard": {
+   "en": "Orchard",
+   "hi": "बाग़",
+   "es": "Huerto",
+   "fr": "Verger",
+   "de": "Obstgarten",
+   "ja": "果樹園",
+   "zh": "果园"
+  },
+  "world_place_bridge": {
+   "en": "River Bridge",
+   "hi": "नदी का पुल",
+   "es": "Puente del río",
+   "fr": "Pont de la rivière",
+   "de": "Flussbrücke",
+   "ja": "川の橋",
+   "zh": "河桥"
+  },
+  "world_place_millpond": {
+   "en": "Mill Pond",
+   "hi": "चक्की का तालाब",
+   "es": "Estanque del molino",
+   "fr": "Étang du moulin",
+   "de": "Mühlteich",
+   "ja": "水車池",
+   "zh": "磨坊池塘"
+  },
+  "world_place_pines": {
+   "en": "Pine Forest",
+   "hi": "चीड़ का जंगल",
+   "es": "Pinar",
+   "fr": "Pinède",
+   "de": "Kiefernwald",
+   "ja": "松林",
+   "zh": "松林"
+  },
+  "world_place_waterfall": {
+   "en": "Waterfall",
+   "hi": "झरना",
+   "es": "Cascada",
+   "fr": "Cascade",
+   "de": "Wasserfall",
+   "ja": "滝",
+   "zh": "瀑布"
+  },
+  "world_place_fort": {
+   "en": "Hilltop Fort",
+   "hi": "पहाड़ी किला",
+   "es": "Fuerte de la colina",
+   "fr": "Fort de la colline",
+   "de": "Hügelfestung",
+   "ja": "丘の砦",
+   "zh": "山顶堡垒"
+  },
+  "world_place_canyon": {
+   "en": "Red Canyon",
+   "hi": "लाल घाटी",
+   "es": "Cañón rojo",
+   "fr": "Canyon rouge",
+   "de": "Roter Canyon",
+   "ja": "赤い峡谷",
+   "zh": "红色峡谷"
+  },
+  "world_place_desertgate": {
+   "en": "Desert Gate",
+   "hi": "रेगिस्तान द्वार",
+   "es": "Puerta del desierto",
+   "fr": "Porte du désert",
+   "de": "Wüstentor",
+   "ja": "砂漠の門",
+   "zh": "沙漠之门"
+  },
+  "world_place_mesa": {
+   "en": "Mesa Rock",
+   "hi": "मेसा चट्टान",
+   "es": "Roca mesa",
+   "fr": "Rocher de la mesa",
+   "de": "Tafelfels",
+   "ja": "メサロック",
+   "zh": "桌山岩"
+  },
+  "world_place_dryfalls": {
+   "en": "Dry Falls",
+   "hi": "सूखा झरना",
+   "es": "Cascada seca",
+   "fr": "Chutes sèches",
+   "de": "Trockene Fälle",
+   "ja": "枯れ滝",
+   "zh": "干涸瀑布"
+  },
+  "world_place_camp": {
+   "en": "Foothills Camp",
+   "hi": "तलहटी शिविर",
+   "es": "Campamento base",
+   "fr": "Camp des contreforts",
+   "de": "Vorgebirgslager",
+   "ja": "山麓キャンプ",
+   "zh": "山麓营地"
+  },
+  "world_place_switchback": {
+   "en": "Switchback Road",
+   "hi": "घुमावदार सड़क",
+   "es": "Camino en zigzag",
+   "fr": "Route en lacets",
+   "de": "Serpentinenstraße",
+   "ja": "つづら折りの道",
+   "zh": "盘山公路"
+  },
+  "world_place_eagle": {
+   "en": "Eagle Pass",
+   "hi": "ईगल दर्रा",
+   "es": "Paso del Águila",
+   "fr": "Col de l’Aigle",
+   "de": "Adlerpass",
+   "ja": "イーグル峠",
+   "zh": "雄鹰山口"
+  },
+  "world_place_glacier": {
+   "en": "Glacier Lake",
+   "hi": "हिमनद झील",
+   "es": "Lago glaciar",
+   "fr": "Lac glaciaire",
+   "de": "Gletschersee",
+   "ja": "氷河湖",
+   "zh": "冰川湖"
+  },
+  "world_place_ridge": {
+   "en": "Ice Ridge",
+   "hi": "बर्फ़ीली धार",
+   "es": "Cresta de hielo",
+   "fr": "Crête de glace",
+   "de": "Eisgrat",
+   "ja": "氷の尾根",
+   "zh": "冰脊"
+  },
+  "world_place_summit": {
+   "en": "Summit",
+   "hi": "शिखर",
+   "es": "Cumbre",
+   "fr": "Sommet",
+   "de": "Gipfel",
+   "ja": "山頂",
+   "zh": "顶峰"
+  },
+  "world_place_launch": {
+   "en": "Launch Station",
+   "hi": "लॉन्च स्टेशन",
+   "es": "Estación de lanzamiento",
+   "fr": "Station de lancement",
+   "de": "Startstation",
+   "ja": "発射ステーション",
+   "zh": "发射站"
+  },
+  "world_region_coast": {
+   "en": "The Coast",
+   "hi": "तट",
+   "es": "La Costa",
+   "fr": "La Côte",
+   "de": "Die Küste",
+   "ja": "海岸",
+   "zh": "海岸"
+  },
+  "world_region_plains": {
+   "en": "The Plains",
+   "hi": "मैदान",
+   "es": "Las Llanuras",
+   "fr": "Les Plaines",
+   "de": "Die Ebene",
+   "ja": "平原",
+   "zh": "平原"
+  },
+  "world_region_valley": {
+   "en": "River Valley",
+   "hi": "नदी घाटी",
+   "es": "Valle del Río",
+   "fr": "Vallée de la Rivière",
+   "de": "Flusstal",
+   "ja": "川の谷",
+   "zh": "河谷"
+  },
+  "world_region_desert": {
+   "en": "Red Desert",
+   "hi": "लाल रेगिस्तान",
+   "es": "Desierto Rojo",
+   "fr": "Désert Rouge",
+   "de": "Rote Wüste",
+   "ja": "赤い砂漠",
+   "zh": "红色沙漠"
+  },
+  "world_region_mountains": {
+   "en": "High Mountains",
+   "hi": "ऊँचे पहाड़",
+   "es": "Altas Montañas",
+   "fr": "Hautes Montagnes",
+   "de": "Hochgebirge",
+   "ja": "高山",
+   "zh": "高山"
+  },
+  "world_region_summit": {
+   "en": "The Summit",
+   "hi": "शिखर",
+   "es": "La Cumbre",
+   "fr": "Le Sommet",
+   "de": "Der Gipfel",
+   "ja": "山頂",
+   "zh": "顶峰"
+  },
+  "world_next_checkpoint": {
+   "en": "NEXT CHECKPOINT",
+   "hi": "अगला चेकपॉइंट",
+   "es": "PRÓXIMO PUNTO",
+   "fr": "PROCHAINE ÉTAPE",
+   "de": "NÄCHSTER CHECKPOINT",
+   "ja": "次のチェックポイント",
+   "zh": "下一个检查点"
+  },
+  "world_min_to_go": {
+   "en": "%1$s min to go",
+   "hi": "%1$s मिनट बाकी",
+   "es": "faltan %1$s min",
+   "fr": "encore %1$s min",
+   "de": "noch %1$s Min.",
+   "ja": "あと%1$s分",
+   "zh": "还差%1$s分钟"
+  },
+  "world_this_week": {
+   "en": "this week",
+   "hi": "इस हफ़्ते",
+   "es": "esta semana",
+   "fr": "cette semaine",
+   "de": "diese Woche",
+   "ja": "今週",
+   "zh": "本周"
+  },
+  "hub_groups": {
+   "en": "Groups",
+   "hi": "ग्रुप",
+   "es": "Grupos",
+   "fr": "Groupes",
+   "de": "Gruppen",
+   "ja": "グループ",
+   "zh": "群组"
+  },
+  "hub_live_share": {
+   "en": "Live share",
+   "hi": "लाइव शेयर",
+   "es": "En vivo",
+   "fr": "En direct",
+   "de": "Live teilen",
+   "ja": "ライブ共有",
+   "zh": "实时共享"
+  },
+  "hub_mode_walk": {
+   "en": "Walk",
+   "hi": "पैदल",
+   "es": "Caminar",
+   "fr": "Marche",
+   "de": "Gehen",
+   "ja": "ウォーク",
+   "zh": "步行"
+  },
+  "world_you": {
+   "en": "You",
+   "hi": "आप",
+   "es": "Tú",
+   "fr": "Vous",
+   "de": "Du",
+   "ja": "あなた",
+   "zh": "你"
+  },
+  "world_n_of_total": {
+   "en": "%1$s of %2$s",
+   "hi": "%2$s में से %1$s",
+   "es": "%1$s de %2$s",
+   "fr": "%1$s sur %2$s",
+   "de": "%1$s von %2$s",
+   "ja": "%1$s/%2$s",
+   "zh": "%1$s/%2$s"
+  },
+  "world_postcard_unlocked": {
+   "en": "POSTCARD UNLOCKED",
+   "hi": "पोस्टकार्ड अनलॉक",
+   "es": "POSTAL DESBLOQUEADA",
+   "fr": "CARTE POSTALE DÉBLOQUÉE",
+   "de": "POSTKARTE FREIGESCHALTET",
+   "ja": "ポストカード獲得",
+   "zh": "解锁明信片"
+  },
+  "world_launch_next": {
+   "en": "Launch to the next world",
+   "hi": "अगली दुनिया की ओर लॉन्च",
+   "es": "Despegar al siguiente mundo",
+   "fr": "Décoller vers le monde suivant",
+   "de": "Start in die nächste Welt",
+   "ja": "次の世界へ打ち上げ",
+   "zh": "发射前往下一个世界"
+  },
+  "world_launch_locked": {
+   "en": "Unlocks at the Summit",
+   "hi": "शिखर पर अनलॉक होगा",
+   "es": "Se desbloquea en la cumbre",
+   "fr": "Débloqué au sommet",
+   "de": "Am Gipfel freigeschaltet",
+   "ja": "山頂で解放",
+   "zh": "到达顶峰后解锁"
+  },
+  "world_coach_first_walk": {
+   "en": "Walk %1$s minutes to reach %2$s",
+   "hi": "%2$s तक पहुँचने के लिए %1$s मिनट चलें",
+   "es": "Camina %1$s minutos para llegar a %2$s",
+   "fr": "Marchez %1$s minutes pour atteindre %2$s",
+   "de": "Geh %1$s Minuten bis %2$s",
+   "ja": "%1$s分歩いて%2$sへ",
+   "zh": "步行%1$s分钟到达%2$s"
+  },
+  "world_next_cairn": {
+   "en": "Next cairn in %1$s min",
+   "hi": "अगला पड़ाव %1$s मिनट में",
+   "es": "Próximo hito en %1$s min",
+   "fr": "Prochain cairn dans %1$s min",
+   "de": "Nächster Steinmann in %1$s Min.",
+   "ja": "次のケルンまで%1$s分",
+   "zh": "下一个石堆还需%1$s分钟"
+  },
+  "world_on_the_way": {
+   "en": "ON THE WAY TO",
+   "hi": "की ओर",
+   "es": "DE CAMINO A",
+   "fr": "EN ROUTE VERS",
+   "de": "UNTERWEGS ZU",
+   "ja": "目的地",
+   "zh": "前往"
+  },
+  "world_fresh_start": {
+   "en": "New week, fresh start",
+   "hi": "नया हफ़्ता, नई शुरुआत",
+   "es": "Nueva semana, nuevo comienzo",
+   "fr": "Nouvelle semaine, nouveau départ",
+   "de": "Neue Woche, neuer Start",
+   "ja": "新しい週、新しいスタート",
+   "zh": "新的一周，新的开始"
+  },
+  "world_week_resets": {
+   "en": "Your weekly goal resets every Monday.",
+   "hi": "आपका साप्ताहिक लक्ष्य हर सोमवार नया होता है।",
+   "es": "Tu meta semanal se reinicia cada lunes.",
+   "fr": "Votre objectif hebdomadaire repart à zéro chaque lundi.",
+   "de": "Dein Wochenziel startet jeden Montag neu.",
+   "ja": "週の目標は毎週月曜日にリセットされます。",
+   "zh": "每周目标在每周一重置。"
+  },
+  "world_map_view": {
+   "en": "Map view",
+   "hi": "मैप व्यू",
+   "es": "Vista de mapa",
+   "fr": "Vue carte",
+   "de": "Kartenansicht",
+   "ja": "マップ表示",
+   "zh": "地图视图"
+  },
+  "world_auto_notify_badge_a11y": {
+   "en": "%1$s trusted watchers get an automatic alert",
+   "hi": "%1$s भरोसेमंद लोगों को अपने-आप सूचना मिलती है",
+   "es": "%1$s contactos de confianza reciben un aviso automático",
+   "fr": "%1$s contacts de confiance reçoivent une alerte automatique",
+   "de": "%1$s vertraute Kontakte werden automatisch benachrichtigt",
+   "ja": "見守りの人%1$s人に自動で通知されます",
+   "zh": "%1$s 位信任的守护人会自动收到通知"
+  },
+  "world_a11y_summary": {
+   "en": "%1$s, %2$s. Next: %3$s in %4$s minutes. %5$s of %6$s outings this week.",
+   "hi": "%1$s, %2$s। अगला: %3$s, %4$s मिनट में। इस हफ़्ते %6$s में से %5$s आउटिंग।",
+   "es": "%1$s, %2$s. Siguiente: %3$s en %4$s minutos. %5$s de %6$s salidas esta semana.",
+   "fr": "%1$s, %2$s. Prochaine étape : %3$s dans %4$s minutes. %5$s sorties sur %6$s cette semaine.",
+   "de": "%1$s, %2$s. Nächstes Ziel: %3$s in %4$s Minuten. %5$s von %6$s Ausflügen diese Woche.",
+   "ja": "%1$s、%2$s。次は%3$s、あと%4$s分。今週の外出 %5$s/%6$s。",
+   "zh": "%1$s，%2$s。下一站：%3$s，还需%4$s分钟。本周外出 %5$s/%6$s。"
+  }
+ }
+}
