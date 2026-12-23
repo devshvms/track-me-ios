@@ -164,6 +164,17 @@ nonisolated enum HomePresentationModePolicy {
     }
 }
 
+/// TASK-446: Apple's Maps logo and Legal link are drawn inside the map's safe area, and Apple
+/// requires them to stay visible. The ride HUD and the group-map controls sit over the bottom of
+/// the map, so the map is inset by their measured height. Idle Home is left alone here: its map
+/// is faded and blurred as a whole, which is a separate decision (Product, TASK-446).
+nonisolated enum HomeMapAttributionInset {
+    static func bottom(mode: HomePresentationMode, bottomChromeHeight: CGFloat) -> CGFloat {
+        guard mode != .idleDashboard, bottomChromeHeight.isFinite else { return 0 }
+        return max(0, bottomChromeHeight)
+    }
+}
+
 nonisolated enum HomeDashboardSelector {
     private static let chartWeeks = 8
     private static let insightActiveWeeks = 8

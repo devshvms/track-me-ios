@@ -95,6 +95,8 @@ struct HomeView: View {
     }
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
+    /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
+    @State private var bottomChromeHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -278,6 +280,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, trackingManager.state == .idle ? 12 : 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
                 value: presentationMode
@@ -742,6 +745,12 @@ struct HomeView: View {
         // scrim's. HomeMapScrim drops to match; fading and then re-darkening would be grey by
         // another route. `compositingGroup` above means this fades the composed layer once.
         .opacity(presentationMode == .idleDashboard ? HomeMapScrim.idleMapOpacity : 1)
+        // TASK-446: keeps Apple's Maps logo and Legal link above the ride HUD. MapKit lays its
+        // attribution out inside the map's safe area, so padding the safe area moves it.
+        .safeAreaPadding(.bottom, HomeMapAttributionInset.bottom(
+            mode: presentationMode,
+            bottomChromeHeight: bottomChromeHeight
+        ))
         .ignoresSafeArea(edges: .top)
         .accessibilityLabel(LocalizationHelper.localized("Map"))
         .accessibilityHidden(!isMapInteractive)
