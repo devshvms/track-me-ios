@@ -7,8 +7,10 @@ import WebKit
 // script come from the app bundle (TASK-454 ships `world/world.html` + `world.bundle.js`).
 
 enum WorldAssets {
+    /// A `world/` folder reference, or the bundle root (synchronized groups flatten resources).
     static func pageURL(in bundle: Bundle = .main) -> URL? {
         bundle.url(forResource: "world", withExtension: "html", subdirectory: "world")
+            ?? bundle.url(forResource: "world", withExtension: "html")
     }
 }
 
