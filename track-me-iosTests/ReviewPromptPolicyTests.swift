@@ -7,15 +7,26 @@ final class ReviewPromptPolicyTests: XCTestCase {
     private let now: Int64 = 1_700_000_000_000
     private let day: Int64 = 24 * 60 * 60 * 1000
 
-    func testEligibleWhenEnoughRidesNeverPromptedNewVersion() {
+    func testThresholdIsTwoGoodRides() {
+        // TASK-450: asked after the second good ride, not the third.
+        XCTAssertEqual(ReviewPromptPolicy.minGoodRides, 2)
+    }
+
+    func testEligibleAtTwoGoodRidesNeverPromptedNewVersion() {
         XCTAssertTrue(ReviewPromptPolicy.isEligible(
-            goodRideCount: 3, lastPromptedAtMillis: 0, lastPromptedVersion: nil,
+            goodRideCount: 2, lastPromptedAtMillis: 0, lastPromptedVersion: nil,
             currentVersion: "1.6.0", nowMillis: now))
     }
 
-    func testNotEligibleBelowRideThreshold() {
+    func testNotEligibleAfterOneGoodRide() {
         XCTAssertFalse(ReviewPromptPolicy.isEligible(
-            goodRideCount: 2, lastPromptedAtMillis: 0, lastPromptedVersion: nil,
+            goodRideCount: 1, lastPromptedAtMillis: 0, lastPromptedVersion: nil,
+            currentVersion: "1.6.0", nowMillis: now))
+    }
+
+    func testNotEligibleWithNoGoodRides() {
+        XCTAssertFalse(ReviewPromptPolicy.isEligible(
+            goodRideCount: 0, lastPromptedAtMillis: 0, lastPromptedVersion: nil,
             currentVersion: "1.6.0", nowMillis: now))
     }
 
