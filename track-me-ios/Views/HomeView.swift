@@ -2388,6 +2388,8 @@ struct LiveShareActionDrawer: View {
 
     @State private var isOpen = false
     @State private var startedByUser = false
+    /// TASK-428: the map-control button and speed-dial, behind `rx_live_controls_v2`.
+    @State private var controlsV2 = FeatureFlagsManager.shared.isEnabled(.rxLiveControlsV2)
 
     var body: some View {
         Button {
@@ -2412,12 +2414,15 @@ struct LiveShareActionDrawer: View {
                         ProgressView().tint(BrandColor.navy900)
                     } else {
                         Image(systemName: baseSystemImage)
-                            .font(.title3.bold())
+                            .font(controlsV2 ? .title2 : .title3.bold())
+                            .dynamicTypeSize(...(controlsV2 ? Self.largestIconTypeSize : .accessibility5))
                     }
                 }
-                .foregroundStyle(BrandColor.navy900)
-                .frame(width: 54, height: 54)
-                .background(baseBackground, in: Circle())
+                .foregroundStyle(controlsV2 ? v2Foreground : BrandColor.navy900)
+                .frame(width: buttonSize, height: buttonSize)
+                .background(controlsV2 ? v2Background : AnyShapeStyle(baseBackground), in: Circle())
+                .contentShape(Circle())
+                .shadow(color: .black.opacity(controlsV2 ? 0.2 : 0), radius: 4, y: 2)
 
                 if isActive, !isOpen {
                     if activeViewers > 0 {
@@ -2440,8 +2445,26 @@ struct LiveShareActionDrawer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(baseAccessibilityLabel)
+        .overlay {
+            // TASK-428: a tap anywhere outside the speed-dial closes it, as Android's tap outside
+            // and Back do. Between the button and the stack, so a tap on the button closes it too.
+            // The catcher is far larger than any screen and centred on the button. VoiceOver skips
+            // it and closes the stack with the button or the escape gesture.
+            if isOpen, isAuthenticated, isActive, controlsV2 {
+                Color.clear
+                    .frame(width: Self.outsideTapCatcherSize, height: Self.outsideTapCatcherSize)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
-            if isOpen, isAuthenticated, isActive {
+            if isOpen, isAuthenticated, isActive, controlsV2 {
+                speedDial
+                    .offset(y: -(Self.v2Size + 12))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
+            } else if isOpen, isAuthenticated, isActive {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 6) {
                         Circle()
@@ -2490,8 +2513,11 @@ struct LiveShareActionDrawer: View {
                 .zIndex(20)
             }
         }
-        .frame(width: 54, height: 54)
+        .frame(width: buttonSize, height: buttonSize)
         .zIndex(20)
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            controlsV2 = FeatureFlagsManager.shared.isEnabled(.rxLiveControlsV2)
+        }
         .onChange(of: isStarting) { _, starting in
             if starting {
                 isOpen = false
@@ -2509,6 +2535,48 @@ struct LiveShareActionDrawer: View {
                 if !active { startedByUser = false }
             }
         }
+    }
+
+    // MARK: TASK-428 speed-dial (rx_live_controls_v2)
+
+    /// The map-control size; the shipped button is 54 pt.
+    static let v2Size: CGFloat = 48
+    /// Icons grow with Dynamic Type only this far, so they stay inside their 48 pt circles.
+    static let largestIconTypeSize: DynamicTypeSize = .xxLarge
+    /// Twice the longest screen side on any iPhone or iPad, so the catcher reaches every edge.
+    static let outsideTapCatcherSize: CGFloat = 4000
+    private var buttonSize: CGFloat { controlsV2 ? Self.v2Size : 54 }
+
+    /// State shows as colour: the map-control material while idle, sky blue while sharing.
+    private var v2Background: AnyShapeStyle {
+        if !isAuthenticated { return AnyShapeStyle(Color(.systemGray3).opacity(0.7)) }
+        if isOpen { return AnyShapeStyle(Color(.systemGray4)) }
+        if isActive || isStarting { return AnyShapeStyle(BrandColor.cyanBright) }
+        return AnyShapeStyle(.regularMaterial)
+    }
+
+    private var v2Foreground: Color {
+        if !isAuthenticated { return .secondary }
+        if isOpen { return .primary }
+        if isActive || isStarting { return BrandColor.navy900 }
+        return .primary
+    }
+
+    /// Viewer status, then the actions as map-control circles with caption chips, Stop on top.
+    private var speedDial: some View {
+        LiveShareSpeedDialStack(
+            activeViewers: activeViewers,
+            onAction: { action in
+                Haptics.impact(.medium)
+                withAnimation(.easeOut(duration: 0.18)) { isOpen = false }
+                switch action {
+                case .share: onShare()
+                case .copy: onCopy()
+                case .stop: onStop()
+                }
+            },
+            onClose: { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
+        )
     }
 
     private var baseSystemImage: String {
@@ -2559,6 +2627,121 @@ struct LiveShareActionDrawer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(LocalizationHelper.localized(label))
+    }
+}
+
+/// TASK-428: the Live Share speed-dial's actions, in the two orders the spec sets.
+nonisolated enum LiveShareSpeedDialAction: CaseIterable, Hashable {
+    case share, copy, stop
+
+    /// Top to bottom on screen. Stop is farthest from the thumb, which rests on the button below.
+    static let visualOrder: [Self] = [.stop, .copy, .share]
+    /// The order screen readers use: the order of use, not the visual stack.
+    static let readingOrder: [Self] = [.share, .copy, .stop]
+    /// The viewer status is read before every action.
+    static let statusSortPriority = Double(readingOrder.count + 1)
+
+    /// SwiftUI reads higher priorities first.
+    var accessibilitySortPriority: Double {
+        Double(Self.readingOrder.count - (Self.readingOrder.firstIndex(of: self) ?? 0))
+    }
+
+    /// Existing strings only (TASK-428).
+    var labelKey: String {
+        switch self {
+        case .share: "Share link"
+        case .copy: "Copy link"
+        case .stop: "Stop sharing"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .share: "square.and.arrow.up"
+        case .copy: "doc.on.doc"
+        case .stop: "stop.fill"
+        }
+    }
+
+    var isDestructive: Bool { self == .stop }
+}
+
+/// TASK-428: the speed-dial drawn above the Live Share button: viewer status, then Stop (farthest
+/// from the thumb, extra 8 pt gap), Copy, Share. VoiceOver reads status, Share, Copy, Stop.
+struct LiveShareSpeedDialStack: View {
+    let activeViewers: Int
+    let onAction: (LiveShareSpeedDialAction) -> Void
+    let onClose: () -> Void
+
+    /// The stack's own width. It sits in an overlay on the 48 pt button, which offers only the
+    /// button's width; without this the captions truncate to nothing.
+    static let width: CGFloat = 280
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(activeViewers > 0 ? BrandColor.success : BrandColor.cyanBright)
+                    .frame(width: 8, height: 8)
+                Text(
+                    activeViewers > 0
+                        ? LocalizationHelper.formatted("%@ watching live", String(activeViewers))
+                        : LocalizationHelper.localized("No viewers yet — link active")
+                )
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+            .accessibilityElement(children: .combine)
+            .accessibilitySortPriority(LiveShareSpeedDialAction.statusSortPriority)
+
+            ForEach(LiveShareSpeedDialAction.visualOrder, id: \.self) { action in
+                speedDialRow(action)
+                    .padding(.bottom, action.isDestructive ? 8 : 0)
+                    .accessibilitySortPriority(action.accessibilitySortPriority)
+            }
+        }
+        .frame(width: Self.width, alignment: .trailing)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { onClose() }
+    }
+
+    private func speedDialRow(_ action: LiveShareSpeedDialAction) -> some View {
+        let label = LocalizationHelper.localized(action.labelKey)
+        let tint: Color = action.isDestructive ? BrandColor.destructiveText : .primary
+        return Button {
+            onAction(action)
+        } label: {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+                Image(systemName: action.systemImage)
+                    .font(.title3)
+                    .dynamicTypeSize(...LiveShareActionDrawer.largestIconTypeSize)
+                    .frame(width: LiveShareActionDrawer.v2Size, height: LiveShareActionDrawer.v2Size)
+                    .background(.regularMaterial, in: Circle())
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            }
+            .foregroundStyle(tint)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
