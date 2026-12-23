@@ -103,6 +103,10 @@ struct HomeView: View {
         ZStack(alignment: .bottom) {
             mapLayer
 
+            // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
+            // own opacity and blur, so Apple's attribution at the bottom is never faded.
+            HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
+
             HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
 
             dashboardLayer
@@ -735,16 +739,6 @@ struct HomeView: View {
             isEnabled: isMapInteractive,
             onGesture: clearCameraFollow
         ))
-        // The idle map remains a real, parked backdrop, but its labels must not compete with
-        // the dashboard. Apply the blur to the map layer before HomeMapScrim in the parent ZStack.
-        .compositingGroup()
-        .blur(radius: presentationMode == .idleDashboard ? 14 : 0)
-        // TASK-244/249, shvm: the idle backdrop is ~90% transparent. The map fades toward the
-        // app background rather than being buried under more black — the spec's own amendment says
-        // "a heavier scrim would flatten it into grey", so the lever is the map's opacity, not the
-        // scrim's. HomeMapScrim drops to match; fading and then re-darkening would be grey by
-        // another route. `compositingGroup` above means this fades the composed layer once.
-        .opacity(presentationMode == .idleDashboard ? HomeMapScrim.idleMapOpacity : 1)
         // TASK-446: keeps Apple's Maps logo and Legal link above the ride HUD. MapKit lays its
         // attribution out inside the map's safe area, so padding the safe area moves it.
         .safeAreaPadding(.bottom, HomeMapAttributionInset.bottom(
@@ -757,6 +751,13 @@ struct HomeView: View {
     }
 
     private var dashboardLayer: some View {
+        dashboardDeck
+            // TASK-446: the deck ends above the attribution strip, so no card covers Apple's
+            // Maps logo or Legal link, scrolled or not.
+            .padding(.bottom, HomeIdleBackdrop.attributionStrip)
+    }
+
+    private var dashboardDeck: some View {
         HomeDashboardDeck(
             summary: dashboard.summary,
             isReconciling: dashboard.isReconciling,
@@ -1564,22 +1565,10 @@ private struct HomeMapScrim: View {
     let mode: HomePresentationMode
     let reduceMotion: Bool
 
-    /// TASK-249: how much of the idle backdrop map still shows — ~90% transparent, per shvm, raised
-    /// from the ~80% TASK-244 shipped. The brief is "glass like": street labels should not be
-    /// readable, but the road and route lines should still register as structure behind the deck.
-    ///
-    /// Alpha alone is what moves. The blur above already destroys small shapes while leaving long
-    /// lines legible — text is fine detail and dies first, roads are continuous strokes and survive
-    /// — so fading further trades brightness without flattening the structure. A heavier scrim
-    /// would grey the whole thing, the failure TASK-221's amendment named.
-    ///
-    /// Matches Android's `IDLE_MAP_ALPHA`.
-    static let idleMapOpacity: Double = 0.1
-
     var body: some View {
         LinearGradient(
             colors: mode == .idleDashboard
-                // The map is already faded to `idleMapOpacity`, so the scrim only has to give the
+                // HomeIdleMapScrim already fades the map to ~10%, so this only has to give the
                 // deck a little depth.
                 ? [.black.opacity(0.18), .black.opacity(0.06)]
                 : [.black.opacity(0.28), .black.opacity(0.08)],
@@ -1593,6 +1582,38 @@ private struct HomeMapScrim: View {
             reduceMotion ? nil : .linear(duration: 0.42),
             value: mode
         )
+    }
+}
+
+/// TASK-446: the app background at 90% over the full-strength idle map, clear over the strip at the
+/// bottom of the safe area, where MapKit draws Apple's Maps logo and Legal link (HomeIdleBackdrop).
+/// MapKit draws the map itself into the safe areas too (under the status bar and the tab bar), so
+/// those get the plain scrim and only the strip is clear.
+private struct HomeIdleMapScrim: View {
+    let isIdle: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scrim = Color(.systemBackground).opacity(HomeIdleBackdrop.scrimOpacity)
+            VStack(spacing: 0) {
+                scrim.frame(height: geometry.safeAreaInsets.top)
+                LinearGradient(
+                    stops: HomeIdleBackdrop.stops(height: geometry.size.height).map {
+                        Gradient.Stop(color: Color(.systemBackground).opacity($0.opacity), location: $0.location)
+                    },
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: geometry.size.height)
+                scrim.frame(height: geometry.safeAreaInsets.bottom)
+            }
+            .ignoresSafeArea()
+        }
+        .opacity(isIdle ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(reduceMotion ? nil : .linear(duration: 0.42), value: isIdle)
     }
 }
 
