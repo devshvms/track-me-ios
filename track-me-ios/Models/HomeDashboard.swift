@@ -216,8 +216,13 @@ nonisolated enum HomeDashboardSelector {
         let recorded = Set(earned.map(\.localId))
         let groupedCount = joinedLegs.reduce(0) { $0 + max(0, qualifying.intersection($1).count - 1) }
         let groupedEarned = joinedLegs.reduce(0) { $0 + max(0, recorded.intersection($1).count - 1) }
-        let progressDuration: Int64 = joinedLegs.isEmpty ? cloudLifetimeDurationMillis : 0
-        let progressCount = joinedLegs.isEmpty ? cloudLifetimeActivityCount : 0
+        // TASK-442: the cloud floors stay when joins exist. A phone can hold only part of the
+        // history (periodic sync loads the newest 10), so zeroing them dropped levels the moment a
+        // rider joined two rides. A join adds no cloud credit: legs stay separate cloud rides, the
+        // caller already removes the duplicate legs from the count, and duration doesn't double.
+        // (The cloud total has always included imports; joins don't change that.)
+        let progressDuration = cloudLifetimeDurationMillis
+        let progressCount = cloudLifetimeActivityCount
         return HomeDashboardSummary(
             currentWeek: currentWeek,
             lifetimeActivityCount: max(sorted.count - groupedCount, cloudLifetimeActivityCount),
