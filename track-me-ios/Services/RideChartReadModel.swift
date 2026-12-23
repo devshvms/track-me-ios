@@ -141,7 +141,7 @@ nonisolated struct RideChartReadModel: Sendable {
     /// False when no sample carries an altitude: every one is exactly 0.0 m, which is how a missing
     /// or non-finite altitude is stored. The chart then hides the altitude series and its legend
     /// chip instead of drawing a flat zero line (SCOPE_1.9.6 §4 "Ride Details polish" 3).
-    var hasAltitudeData: Bool { samples.contains { $0.altitudeMeters != 0 } }
+    var hasAltitudeData: Bool { ElevationGainStat.hasAltitudeData(samples.lazy.map(\.altitudeMeters)) }
 
     var isPlottable: Bool { samples.count >= 2 && maxVisualX > 0.0 }
     var autoPauseIntervals: [RideChartPauseInterval] { pauseIntervals.filter { $0.kind == .auto } }
@@ -541,4 +541,18 @@ nonisolated func formatInspectionDuration(_ durationMillis: Int64) -> String {
     } else {
         return String(format: "%02d:%02d", minutes, seconds)
     }
+}
+
+/// TASK-444: Ride Details shows elevation gain as "—", not "0 m", when the ride has no altitude
+/// data. "No altitude data" is the test that hides the chart's altitude line: every altitude is
+/// 0 m, which is what a fix without altitude records. Android: `ElevationGainStat`.
+nonisolated enum ElevationGainStat {
+    static let unavailableText = "—"
+
+    static func hasAltitudeData<S: Sequence>(_ altitudes: S) -> Bool where S.Element == Double {
+        altitudes.contains { $0 != 0 }
+    }
+
+    /// Until the points are read (nil) the figure shows, as it did before this change.
+    static func showsFigure(hasAltitudeData: Bool?) -> Bool { hasAltitudeData ?? true }
 }

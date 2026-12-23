@@ -41,6 +41,8 @@ struct RideDetailView: View {
     @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
     @State private var cachedCumDistances: [Double] = []
+    /// TASK-444: whether any point has altitude; nil until the points are read.
+    @State private var rideHasAltitudeData: Bool? = nil
     @State private var cachedDisplayRuns: [[CLLocationCoordinate2D]] = []
     @State private var cachedOverviewClusters: [RouteMarkerCluster] = []
     @State private var cachedZoomedClusters: [RouteMarkerCluster] = []
@@ -831,7 +833,15 @@ struct RideDetailView: View {
                     statItem(title: usesPace ? "Best Pace" : "Max Speed", value: peakText)
                     if let elevation = ride.elevationGainMeters {
                         Spacer()
-                        statItem(title: "Elevation Gain", value: formatElevation(elevation))
+                        if ElevationGainStat.showsFigure(hasAltitudeData: rideHasAltitudeData) {
+                            statItem(title: "Elevation Gain", value: formatElevation(elevation))
+                        } else {
+                            statItem(
+                                title: "Elevation Gain",
+                                value: ElevationGainStat.unavailableText,
+                                accessibilityValue: LocalizationHelper.localized("Unknown")
+                            )
+                        }
                     }
                     Spacer()
                     statItem(title: "Total", value: totalText)
@@ -874,7 +884,7 @@ struct RideDetailView: View {
     }
     
     @ViewBuilder
-    func statItem(title: String, value: String) -> some View {
+    func statItem(title: String, value: String, accessibilityValue: String? = nil) -> some View {
         // TASK-252: the reserved second label line stays. It is what TASK-240 added to stop a
         // wrapping label pushing its value out of line with its neighbours', and dropping it to
         // save height would re-open that defect in exactly the locales that exposed it.
@@ -899,7 +909,7 @@ struct RideDetailView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(LocalizationHelper.localized(title))
-        .accessibilityValue(value)
+        .accessibilityValue(accessibilityValue ?? value)
     }
 
     private func formatElevation(_ meters: Double) -> String {
@@ -958,6 +968,7 @@ struct RideDetailView: View {
         chartBuildTask = nil
         let pts = sortedPoints
         cachedCumDistances = cumulativeDistancesFor(pts)
+        rideHasAltitudeData = pts.isEmpty ? nil : ElevationGainStat.hasAltitudeData(pts.lazy.map(\.altitude))
         rebuildRunWalkCache(pts: pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty

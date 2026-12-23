@@ -98,7 +98,7 @@ enum CombinedMetricChartPolicy {
 /// Reusable speed/elevation chart shared by ride detail and the onboarding history demo.
 struct CombinedMetricLineChart: View {
     static var speedSeriesName: String { LocalizationHelper.localized("Speed") }
-    static var altitudeSeriesName: String { LocalizationHelper.localized("Altitude") }
+    static var altitudeSeriesName: String { LocalizationHelper.localized("Elevation") }
 
     let points: [GPSPoint]
     let scrubIndex: Int?
