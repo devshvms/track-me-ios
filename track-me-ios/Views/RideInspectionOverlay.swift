@@ -737,7 +737,7 @@ private struct SplitRideMapPane: View {
                     Marker("Start", coordinate: first).tint(BrandColor.primary)
                 }
                 if let last = coordinates.last {
-                    Marker("Finish", coordinate: last).tint(BrandColor.destructive)
+                    Marker(LocalizationHelper.localized("Finish"), coordinate: last).tint(BrandColor.destructive)
                 }
                 if let idx = scrubIndex, coordinates.indices.contains(idx) {
                     Annotation("Scrubber", coordinate: coordinates[idx]) {

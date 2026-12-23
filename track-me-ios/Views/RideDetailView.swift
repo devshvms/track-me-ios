@@ -576,7 +576,7 @@ struct RideDetailView: View {
                         Marker("Start", coordinate: coordinates.first!)
                             .tint(BrandColor.primary)
                 
-                        Marker("Finish", coordinate: coordinates.last!)
+                        Marker(LocalizationHelper.localized("Finish"), coordinate: coordinates.last!)
                             .tint(BrandColor.destructive)
                 
                         if let idx = scrubIndex, idx < coordinates.count {
