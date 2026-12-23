@@ -42,9 +42,24 @@ nonisolated struct AchievementRecorder {
 
     let store: any AchievementStore
 
+    /// TASK-440: one refresh at a time across every context. `rideSaved` runs in the save's context
+    /// and `reconcile` in a background one; unserialized, a reconcile that read the history before a
+    /// save could write stale record markers over the ones the save just wrote. The twin of
+    /// Android's recorder `Mutex`.
+    private static let refreshLock = NSLock()
+
     /// `fastestSplits` is `rx_fastest_splits`. Off, efforts are not timed and stored fastest awards stay as they are.
-    func refresh(fastestSplits: Bool) -> Outcome {
+    ///
+    /// `skipIf` is asked under the lock, after the history is read, and a true answer ends the run
+    /// with nothing written (nil). TASK-440: that's how a silent recompute stands aside for a ride
+    /// that is still being finalized.
+    func refresh(fastestSplits: Bool, skipIf: () -> Bool = { false }) -> Outcome? {
+        Self.refreshLock.withLock { refreshLocked(fastestSplits: fastestSplits, skipIf: skipIf) }
+    }
+
+    private func refreshLocked(fastestSplits: Bool, skipIf: () -> Bool) -> Outcome? {
         let stored = store.runsAndWalks()
+        if skipIf() { return nil }
         let rides = stored.map { ride -> AchievementRide in
             guard fastestSplits, ride.facts.isEligible else { return ride.facts }
             let samples = store.effortSamples(rideKey: ride.rideKey)

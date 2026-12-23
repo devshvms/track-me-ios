@@ -196,6 +196,14 @@ final class DataRepository {
             await pendingWrites?.value
             guard self != nil else { return }
 
+            // TASK-440: achievement reconciles stand aside from here until `rideSaved` has run, so a
+            // flag or sign-in change meanwhile can't store this ride's awards silently.
+            let rideKey = rideId.uuidString
+            AchievementFinalizingGate.shared.begin(rideKey)
+            defer {
+                if AchievementFinalizingGate.shared.end(rideKey) { AchievementSyncHost.reconcile() }
+            }
+
             let context = ModelContext(container)
             let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
             do {
