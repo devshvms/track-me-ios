@@ -994,12 +994,6 @@
             "value" : "週間インサイト開放まで 3回中 %1$@回"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ de 3 viagens para tendências semanais"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3800,12 +3794,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "2回の移動を保存（合計 %1$@）。あと1回でパーソナルインサイトが開放されます。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "2 viagens salvas (%1$@ no total). Mais 1 viagem desbloqueia suas tendências pessoais."
           }
         },
         "zh-Hans" : {
@@ -12945,12 +12933,6 @@
             "value" : "最初の%1$@を保存しました（%2$@）。あと2回記録すると週間トレンドが開放されます。"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Primeira atividade (%1$@, %2$@) salva. Mais 2 viagens desbloqueiam suas tendências semanais."
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -20315,12 +20297,6 @@
             "value" : "次に散歩や自転車、ドライブに出かけるときは「開始」をタップしてください。ルートは端末内に非公開で保存され、オフラインでも動作します。"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Da próxima vez que sair para caminhar, pedalar ou dirigir, toque em Iniciar — suas rotas ficam privadas no seu telefone e funcionam offline."
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -24244,12 +24220,6 @@
             "value" : "最初の移動を記録してみませんか？"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pronto para sua primeira viagem?"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -27853,12 +27823,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ルートカードを共有"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compartilhar cartão da rota"
           }
         },
         "zh-Hans" : {

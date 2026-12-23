@@ -10,6 +10,14 @@ final class LocalizationBundleTests: XCTestCase {
 
     private let shipped = ["en", "es", "fr", "de", "hi", "ja", "zh-Hans"]
 
+    /// TASK-448. The App Store lists every language the binary carries a `.lproj` for. Six stray
+    /// pt-BR strings once made it list Portuguese for an app that is English to those riders, so
+    /// the bundle must carry exactly the languages we translate, no partial ones.
+    func testTheBundleShipsExactlyTheTranslatedLanguages() {
+        let bundled = Set(Bundle.main.localizations).subtracting(["Base"])
+        XCTAssertEqual(bundled, Set(shipped), "Unexpected .lproj folders: \(bundled.subtracting(shipped).sorted())")
+    }
+
     func testEveryShippedLanguageResolvesToItsOwnBundle() {
         for code in shipped {
             let bundle = LocalizationHelper.bundle(forLanguage: code)
