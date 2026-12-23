@@ -1,0 +1,6 @@
+TrackMe 1.9.7
+• Lange Fahrten öffnen sich in den Fahrtdetails viel schneller, und das Löschen friert den Bildschirm nicht mehr ein.
+• Abzeichen, die du auf einer Fahrt verdienst, werden jetzt am Ende der Fahrt gefeiert.
+• Fahrtdetails: Ohne Höhendaten zeigt der Höhengewinn „—“ statt 0 m, und das Diagramm heißt „Höhe“.
+• Start: Karten verdecken nicht mehr die Kartenhinweise und das TrackMe-Logo.
+• Kleinere Korrekturen.
