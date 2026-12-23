@@ -173,7 +173,7 @@ struct RideBoundedInspectionChart: View {
                 if showAltitude {
                     HStack(spacing: 5) {
                         Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
-                        Text(LocalizationHelper.localized("Elevation"))
+                        Text(CombinedMetricLineChart.altitudeSeriesName)
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(.secondary)
                     }
@@ -734,7 +734,7 @@ private struct SplitRideMapPane: View {
                         )
                 }
                 if let first = coordinates.first {
-                    Marker("Start", coordinate: first).tint(BrandColor.primary)
+                    Marker(LocalizationHelper.localized("Map Start"), coordinate: first).tint(BrandColor.primary)
                 }
                 if let last = coordinates.last {
                     Marker(LocalizationHelper.localized("Finish"), coordinate: last).tint(BrandColor.destructive)

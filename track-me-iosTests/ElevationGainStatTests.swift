@@ -44,6 +44,21 @@ final class ElevationGainStatTests: XCTestCase {
     }
 
     func testTheLegendSaysElevation() {
-        XCTAssertEqual(CombinedMetricLineChart.altitudeSeriesName, LocalizationHelper.localized("Elevation"))
+        XCTAssertEqual(CombinedMetricLineChart.altitudeSeriesName, LocalizationHelper.localized("Chart Elevation"))
+        XCTAssertEqual(LocalizationHelper.localized("Chart Elevation", localeCode: "en"), "Elevation")
+    }
+
+    /// TASK-449 (Product, 23 Dec): the German legend is "Höhe"; "Höhenmeter" stays for the gain.
+    func testTheGermanLegendIsHoeheAndTheGainLabelIsUnchanged() {
+        XCTAssertEqual(LocalizationHelper.localized("Chart Elevation", localeCode: "de"), "Höhe")
+        XCTAssertEqual(LocalizationHelper.localized("Elevation", localeCode: "de"), "Höhenmeter")
+    }
+
+    /// TASK-449: the map's start marker is a noun with its own key; the verb "Start" has none.
+    func testTheStartMarkerIsTranslatedAsANoun() {
+        XCTAssertEqual(LocalizationHelper.localized("Map Start", localeCode: "en"), "Start")
+        XCTAssertEqual(LocalizationHelper.localized("Map Start", localeCode: "fr"), "Départ")
+        XCTAssertEqual(LocalizationHelper.localized("Map Start", localeCode: "es"), "Inicio")
+        XCTAssertEqual(LocalizationHelper.localized("Map Start", localeCode: "zh-Hans"), "起点")
     }
 }

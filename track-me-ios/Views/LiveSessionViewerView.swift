@@ -174,7 +174,7 @@ struct LiveSessionViewerView: View {
                 }
 
                 if let start = rawCoordinates.first {
-                    Annotation(LocalizationHelper.localized("Start"), coordinate: start) {
+                    Annotation(LocalizationHelper.localized("Map Start"), coordinate: start) {
                         ZStack {
                             Circle()
                                 .fill(Color.white)
