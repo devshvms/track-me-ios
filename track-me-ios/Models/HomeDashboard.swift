@@ -164,6 +164,39 @@ nonisolated enum HomePresentationModePolicy {
     }
 }
 
+/// TASK-446 (Product, 23 Dec, option A): the idle Home backdrop. TASK-244/249 faded the map itself
+/// to 10% and blurred it, and Apple's Maps logo and Legal link, drawn inside the map, faded and
+/// blurred with it. The map is now drawn at full strength under the app background at 90% (the same
+/// ~10% look), clear over a strip at the map's bottom where the attribution sits, and the dashboard
+/// stops above that strip. Matches Android's `HomeIdleBackdrop`.
+nonisolated enum HomeIdleBackdrop {
+    /// The app background's share over the map: 90%, so the map shows at ~10%, as it did.
+    static let scrimOpacity: Double = 0.9
+    /// The clear strip at the map's bottom. Apple's mark sits ~11 pt up and is ~16 pt tall.
+    static let attributionStrip: CGFloat = 32
+    /// The scrim fades out over this height just above the strip, instead of ending in a hard edge.
+    static let fade: CGFloat = 24
+
+    /// Gradient stops, top to bottom, as (location, scrim opacity) for a map `height` points tall.
+    static func stops(height: CGFloat) -> [(location: CGFloat, opacity: Double)] {
+        guard height > 0, height.isFinite else { return [(0, scrimOpacity), (1, scrimOpacity)] }
+        let clearFrom = 1 - min(1, attributionStrip / height)
+        let fadeFraction = min(clearFrom, fade / height)
+        return [(0, scrimOpacity), (clearFrom - fadeFraction, scrimOpacity), (clearFrom, 0), (1, 0)]
+    }
+}
+
+/// TASK-446: Apple's Maps logo and Legal link are drawn inside the map's safe area, and Apple
+/// requires them to stay visible. The ride HUD and the group-map controls sit over the bottom of
+/// the map, so the map is inset by their measured height. Idle Home is left alone here: its map
+/// is faded and blurred as a whole, which is a separate decision (Product, TASK-446).
+nonisolated enum HomeMapAttributionInset {
+    static func bottom(mode: HomePresentationMode, bottomChromeHeight: CGFloat) -> CGFloat {
+        guard mode != .idleDashboard, bottomChromeHeight.isFinite else { return 0 }
+        return max(0, bottomChromeHeight)
+    }
+}
+
 nonisolated enum HomeDashboardSelector {
     private static let chartWeeks = 8
     private static let insightActiveWeeks = 8
