@@ -86,6 +86,17 @@ final class WorldHostStateTests: XCTestCase {
         XCTAssertEqual(state.phase, .fallback(.webContentTerminated))
     }
 
+    func testVisibilityPausesOffScreenOrInBackgroundAndResumesOnce() {
+        var visibility = WorldVisibility()
+        XCTAssertNil(visibility.update(sceneActive: true, onScreen: true), "starts running")
+        XCTAssertEqual(visibility.update(sceneActive: false, onScreen: true), .pause)
+        XCTAssertNil(visibility.update(sceneActive: false, onScreen: true), "no repeat while paused")
+        XCTAssertNil(visibility.update(sceneActive: true, onScreen: false), "still off screen")
+        XCTAssertEqual(visibility.update(sceneActive: true, onScreen: true), .resume)
+        XCTAssertEqual(visibility.update(sceneActive: true, onScreen: false), .pause)
+        XCTAssertTrue(visibility.isPaused)
+    }
+
     func testCheckpointEventsDontChangeThePhase() {
         var state = WorldHostState()
         state.apply(.ready(firstFrameMs: 900, tier: .medium))

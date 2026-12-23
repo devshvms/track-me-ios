@@ -28,6 +28,7 @@ final class WorldHostController: NSObject {
     @ObservationIgnored private var pending: [WorldCommand] = []
     @ObservationIgnored private var readyDeadline: Task<Void, Never>?
     @ObservationIgnored private var restoreDeadline: Task<Void, Never>?
+    @ObservationIgnored private var visibility = WorldVisibility()
 
     init(initOptions: WorldInitOptions, pageURL: URL? = WorldAssets.pageURL(), deadlines: WorldHostDeadlines = .init()) {
         self.initOptions = initOptions
@@ -81,6 +82,13 @@ final class WorldHostController: NSObject {
         // error, but one that throws (module missing or broken) is.
         webView.callAsyncJavaScript("\(script); return null;", arguments: [:], in: nil, in: .page) { [weak self] result in
             if case .failure = result { self?.state.fail(.bridgeCallFailed) }
+        }
+    }
+
+    /// Pauses or resumes the world as the app and the screen come and go.
+    func setVisible(sceneActive: Bool, onScreen: Bool) {
+        if let command = visibility.update(sceneActive: sceneActive, onScreen: onScreen) {
+            send(command)
         }
     }
 

@@ -9,13 +9,25 @@ struct WorldHostView<Fallback: View>: View {
     let controller: WorldHostController
     @ViewBuilder let fallback: () -> Fallback
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onScreen = false
+
     var body: some View {
-        if controller.state.isShowingFallback {
-            fallback()
-        } else {
-            WorldWebView(controller: controller)
-                .ignoresSafeArea()
+        Group {
+            if controller.state.isShowingFallback {
+                fallback()
+            } else {
+                WorldWebView(controller: controller)
+                    .ignoresSafeArea()
+            }
         }
+        .onAppear { onScreen = true; updateVisibility() }
+        .onDisappear { onScreen = false; updateVisibility() }
+        .onChange(of: scenePhase) { updateVisibility() }
+    }
+
+    private func updateVisibility() {
+        controller.setVisible(sceneActive: scenePhase == .active, onScreen: onScreen)
     }
 }
 

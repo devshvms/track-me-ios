@@ -22,7 +22,7 @@ enum WorldCameraPreset: String, CaseIterable {
 }
 
 /// Arguments of `init`.
-struct WorldInitOptions {
+struct WorldInitOptions: Equatable {
     var dpr: Double
     var quality: WorldQuality
     var reduceMotion: Bool
@@ -35,7 +35,7 @@ struct WorldInitOptions {
 }
 
 /// Host → world calls (§4). Each call is idempotent on the world side.
-enum WorldCommand {
+enum WorldCommand: Equatable {
     case initialize(WorldInitOptions)
     case setProgress(minutes: Int, glowFromMinutes: Int?)
     case setSeason(country: String, month: Int)

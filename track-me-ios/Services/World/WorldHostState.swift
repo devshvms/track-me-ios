@@ -91,3 +91,19 @@ struct WorldHostState: Equatable {
         phase = .fallback(reason)
     }
 }
+
+/// Whether the world should be rendering. The world renders nothing while paused (SCOPE_1.9.8 §3,
+/// render on demand), so the host pauses it whenever the World isn't on screen: the app is in the
+/// background or inactive, or another screen covers Home.
+struct WorldVisibility: Equatable {
+    private(set) var isPaused = false
+
+    /// Returns the call to send, or nil when nothing changed (calls are idempotent, but repeating
+    /// them on every phase tick is noise).
+    mutating func update(sceneActive: Bool, onScreen: Bool) -> WorldCommand? {
+        let shouldPause = !(sceneActive && onScreen)
+        guard shouldPause != isPaused else { return nil }
+        isPaused = shouldPause
+        return shouldPause ? .pause : .resume
+    }
+}
