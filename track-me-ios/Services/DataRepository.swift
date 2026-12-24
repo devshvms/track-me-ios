@@ -36,6 +36,16 @@ final class DataRepository {
         return (try? ctx.fetch(FetchDescriptor<Ride>())) ?? []
     }
 
+    /// TASK-445: whether at least one completed non-sample local ride exists on this install.
+    func hasCompletedRealRide() -> Bool {
+        guard let ctx = container?.mainContext else { return false }
+        var descriptor = FetchDescriptor<Ride>(
+            predicate: #Predicate { !$0.isSample && !$0.pendingDelete && $0.endTime != nil }
+        )
+        descriptor.fetchLimit = 1
+        return ((try? ctx.fetchCount(descriptor)) ?? 0) > 0
+    }
+
     /// Every identifier that already represents a locally-present cloud ride:
     /// firestoreId (once set on upload) + id.uuidString (covers legacy rides whose
     /// doc id equals their UUID but whose firestoreId was never set).
