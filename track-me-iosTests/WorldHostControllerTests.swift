@@ -63,6 +63,36 @@ final class WorldHostControllerTests: XCTestCase {
         controller.tearDown()
     }
 
+    func testReadyDeadlineCountsFromPageLoadNotFromCreatingTheWebView() throws {
+        // A cold start: the page takes 1 s to load (web content process launch, parsing), then
+        // the world answers `init` at once. That is slow, not broken, so it must reach `ready`.
+        let page = try writePage("""
+        const loadStart = Date.now(); while (Date.now() - loadStart < 1000) {}
+        window.TrackMeWorld = {
+          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 1100, tier: 'low'})); }
+        };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(load: 5, ready: 0.5, restore: 3))
+        _ = controller.makeWebView()
+        waitUntil { controller.state.phase != .loading }
+        XCTAssertEqual(controller.state.phase, .ready(tier: .low))
+        controller.tearDown()
+    }
+
+    func testPageThatNeverFinishesLoadingFallsBackAtTheLoadDeadline() throws {
+        let page = try writePage("""
+        const loadStart = Date.now(); while (Date.now() - loadStart < 1500) {}
+        window.TrackMeWorld = { init() {} };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(load: 0.5, ready: 5, restore: 3))
+        _ = controller.makeWebView()
+        waitUntil { controller.state.isShowingFallback }
+        XCTAssertEqual(controller.state.phase, .fallback(.loadFailed))
+        controller.tearDown()
+    }
+
     func testTrackMeHostExistsBeforeTheWorldScriptRuns() throws {
         // The world posts at load time; the document-start shim must already be there.
         let page = try writePage("""

@@ -9,9 +9,9 @@ import Foundation
 enum WorldFallbackReason: Equatable {
     /// The world posted `error {code}`, e.g. "no_webgl".
     case worldError(code: String)
-    /// The bundled world page is missing or failed to load.
+    /// The bundled world page is missing, failed to load, or didn't finish before the load deadline.
     case loadFailed
-    /// No `ready` arrived before the ready deadline.
+    /// No `ready` arrived within the ready deadline after the page loaded.
     case readyTimeout
     /// `contextLost` without `contextRestored` before the restore deadline.
     case contextNotRestored
@@ -32,8 +32,14 @@ enum WorldHostPhase: Equatable {
 }
 
 /// Deadlines the host arms while waiting. Tunable; not in the spec yet (see the PR).
+/// While the host waits, Home already shows the cached frame or the 2.5D world, so these only
+/// catch a world that is never coming: they sit well above §5's 2.5 s warm budget, since a cold
+/// start also launches the web content and GPU processes.
 struct WorldHostDeadlines: Equatable {
-    var ready: TimeInterval = 5
+    /// From creating the web view to the page finishing its load.
+    var load: TimeInterval = 10
+    /// From the page finishing its load to `ready`.
+    var ready: TimeInterval = 8
     var restore: TimeInterval = 3
     /// How long the snapshot for the next first paint may hold back `pause`.
     var pauseSnapshot: TimeInterval = 1

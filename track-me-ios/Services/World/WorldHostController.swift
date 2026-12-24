@@ -29,6 +29,7 @@ final class WorldHostController: NSObject {
     @ObservationIgnored private(set) var webView: WKWebView?
     @ObservationIgnored private var pageLoaded = false
     @ObservationIgnored private var pending: [WorldCommand] = []
+    @ObservationIgnored private var loadDeadline: Task<Void, Never>?
     @ObservationIgnored private var readyDeadline: Task<Void, Never>?
     @ObservationIgnored private var restoreDeadline: Task<Void, Never>?
     @ObservationIgnored private var visibility = WorldVisibility()
@@ -79,7 +80,9 @@ final class WorldHostController: NSObject {
             state.fail(.loadFailed)
             return webView
         }
-        armReadyDeadline()
+        // The ready deadline starts once the page has loaded: a cold start spends seconds
+        // launching the web content and GPU processes, and that isn't the world failing.
+        armLoadDeadline()
         webView.loadFileURL(pageURL, allowingReadAccessTo: pageURL.deletingLastPathComponent())
         return webView
     }
@@ -167,8 +170,7 @@ final class WorldHostController: NSObject {
 
     func tearDown() {
         pauseTask?.cancel()
-        readyDeadline?.cancel()
-        restoreDeadline?.cancel()
+        stopTimers()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: WorldBridge.messageHandlerName)
         webView?.navigationDelegate = nil
         webView = nil
@@ -182,6 +184,7 @@ final class WorldHostController: NSObject {
         state.apply(event)
         switch (event, state.phase) {
         case (.ready, _):
+            loadDeadline?.cancel()
             readyDeadline?.cancel()
         case (.contextLost, .restoring) where !wasRestoring:
             armRestoreDeadline()
@@ -197,10 +200,24 @@ final class WorldHostController: NSObject {
 
     private func pageDidLoad() {
         pageLoaded = true
+        loadDeadline?.cancel()
+        armReadyDeadline()
         let queued = pending
         pending = []
         send(.initialize(initOptions))
         queued.forEach(send)
+    }
+
+    /// A page that never finishes loading falls back like one that fails to load.
+    private func armLoadDeadline() {
+        loadDeadline?.cancel()
+        let seconds = deadlines.load
+        loadDeadline = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, !self.pageLoaded else { return }
+            self.state.fail(.loadFailed)
+            self.stopTimers()
+        }
     }
 
     private func armReadyDeadline() {
@@ -224,6 +241,7 @@ final class WorldHostController: NSObject {
     }
 
     private func stopTimers() {
+        loadDeadline?.cancel()
         readyDeadline?.cancel()
         restoreDeadline?.cancel()
     }
