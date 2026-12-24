@@ -1,0 +1,6 @@
+TrackMe 1.9.7
+• Long rides open much faster in Ride Details, and deleting one no longer freezes the screen.
+• Badges you earn on a ride now get their celebration when the ride ends.
+• Ride Details: rides without altitude data show "—" for elevation gain instead of 0 m.
+• Home: cards no longer cover the map's attribution or the TrackMe mark.
+• German text fixes and smaller polish.
