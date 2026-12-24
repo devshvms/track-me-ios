@@ -113,30 +113,43 @@ nonisolated enum Week1FunnelTelemetry {
         }
     }
 
-    /// Resolves a pending Always-upgrade prompt when the app returns active without a
-    /// `locationManagerDidChangeAuthorization` callback ("Keep Only While Using" leaves status at
-    /// `.authorizedWhenInUse`).
-    static func resolvePendingAlwaysDialogOnBecomeActive(
+    /// What to do about a pending Always-upgrade prompt once the app has been active again for a
+    /// moment. "Keep Only While Using" leaves the status at `.authorizedWhenInUse`, so Core Location
+    /// may never call `locationManagerDidChangeAuthorization`; the host checks this shortly after
+    /// `didBecomeActive` instead.
+    enum PendingAlwaysDialogDecision: Equatable {
+        /// Nothing to do: no prompt is pending (the delegate already reported the answer), or the
+        /// app isn't active, so a system prompt is still on screen. A `didBecomeActive` from the
+        /// While Using prompt can arrive after the Always request; this keeps it from answering
+        /// for the rider.
+        case none
+        /// Stop waiting, and report this answer when there is one.
+        case resolve(LocationDialogResolution?)
+    }
+
+    static func pendingAlwaysDialogDecision(
         awaitingAlwaysDialog: Bool,
+        appIsActive: Bool,
         isOnboardingFinished: Bool,
         status: CLAuthorizationStatus,
         accuracy: CLAccuracyAuthorization,
         hasAskedAlways: Bool
-    ) -> LocationDialogResolution? {
-        guard awaitingAlwaysDialog, isOnboardingFinished else { return nil }
-        guard let classified = classifyLocationPermission(
-            status: status,
-            accuracy: accuracy,
-            hasAskedAlways: hasAskedAlways
-        ) else {
-            return nil
+    ) -> PendingAlwaysDialogDecision {
+        guard awaitingAlwaysDialog, appIsActive else { return .none }
+        guard isOnboardingFinished,
+              let classified = classifyLocationPermission(
+                  status: status,
+                  accuracy: accuracy,
+                  hasAskedAlways: hasAskedAlways
+              ) else {
+            return .resolve(nil)
         }
-        return LocationDialogResolution(
+        return .resolve(LocationDialogResolution(
             result: classified.result,
             background: classified.background,
             surface: .start,
             stateKey: "\(classified.result.rawValue)|\(classified.background.rawValue)"
-        )
+        ))
     }
 
     static func onboardingStepViewedProperties(step: String, stepIndex: Int) -> [String: Any] {

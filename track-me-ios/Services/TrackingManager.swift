@@ -193,6 +193,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     private static let lastNotificationStateKey = "funnel.lastNotificationPermissionState"
     private var awaitingWhenInUseDialog = false
     private var awaitingAlwaysDialog = false
+    private var alwaysDialogSettleTask: Task<Void, Never>?
     private var rideStartTapUptime: TimeInterval = 0
     private var hasEmittedRideFixOutcome = false
     private var isCurrentRideFirstRide = false
@@ -201,19 +202,33 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.string(forKey: OnboardingGate.stateKey) != OnboardingState.pending.rawValue
     }
 
-    private func resolvePendingAlwaysDialogIfNeeded() {
+    /// How long the app must have been active before an unanswered Always prompt counts as "Keep
+    /// Only While Using". Long enough for a "Change to Always Allow" callback to land first, and
+    /// for a prompt requested at the same moment to take the app out of `.active`.
+    static let alwaysDialogSettleDelay: Duration = .seconds(1)
+
+    private func scheduleAlwaysDialogResolution() {
         guard awaitingAlwaysDialog else { return }
-        let wasAwaiting = awaitingAlwaysDialog
-        awaitingAlwaysDialog = false
-        guard let resolution = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
-            awaitingAlwaysDialog: wasAwaiting,
+        alwaysDialogSettleTask?.cancel()
+        alwaysDialogSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.alwaysDialogSettleDelay)
+            guard !Task.isCancelled else { return }
+            self?.resolvePendingAlwaysDialogIfNeeded()
+        }
+    }
+
+    private func resolvePendingAlwaysDialogIfNeeded() {
+        let decision = Week1FunnelTelemetry.pendingAlwaysDialogDecision(
+            awaitingAlwaysDialog: awaitingAlwaysDialog,
+            appIsActive: UIApplication.shared.applicationState == .active,
             isOnboardingFinished: isOnboardingFinished(),
             status: locationManager.authorizationStatus,
             accuracy: locationManager.accuracyAuthorization,
             hasAskedAlways: hasAskedAlways
-        ) else {
-            return
-        }
+        )
+        guard case .resolve(let resolution) = decision else { return }
+        awaitingAlwaysDialog = false
+        guard let resolution else { return }
         UserDefaults.standard.set(resolution.stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
         TelemetryManager.shared.trackLocationPermissionResult(
             result: resolution.result,
@@ -488,7 +503,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
                 Task { @MainActor in
                     self?.enforceStandbyExpiryIfNeeded()
                     if name == UIApplication.didBecomeActiveNotification {
-                        self?.resolvePendingAlwaysDialogIfNeeded()
+                        self?.scheduleAlwaysDialogResolution()
                     } else if name == UIApplication.willEnterForegroundNotification {
                         self?.checkSettingsReturnPermissions()
                     }

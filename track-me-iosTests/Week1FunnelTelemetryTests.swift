@@ -92,27 +92,41 @@ final class Week1FunnelTelemetryTests: XCTestCase {
         XCTAssertEqual(denied?.background, .notAsked)
     }
 
-    func testResolvePendingAlwaysDialogOnBecomeActiveReportsKeepOnlyWhileUsing() {
-        let keepWhileUsing = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
-            awaitingAlwaysDialog: true,
-            isOnboardingFinished: true,
-            status: .authorizedWhenInUse,
+    private func alwaysDecision(
+        awaiting: Bool = true,
+        active: Bool = true,
+        onboardingFinished: Bool = true,
+        status: CLAuthorizationStatus = .authorizedWhenInUse
+    ) -> Week1FunnelTelemetry.PendingAlwaysDialogDecision {
+        Week1FunnelTelemetry.pendingAlwaysDialogDecision(
+            awaitingAlwaysDialog: awaiting,
+            appIsActive: active,
+            isOnboardingFinished: onboardingFinished,
+            status: status,
             accuracy: .fullAccuracy,
             hasAskedAlways: true
         )
-        XCTAssertEqual(keepWhileUsing?.result, .precise)
-        XCTAssertEqual(keepWhileUsing?.background, .denied)
-        XCTAssertEqual(keepWhileUsing?.surface, .start)
-        XCTAssertEqual(keepWhileUsing?.stateKey, "precise|denied")
+    }
 
-        let alreadyHandledByDelegate = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
-            awaitingAlwaysDialog: false,
-            isOnboardingFinished: true,
-            status: .authorizedAlways,
-            accuracy: .fullAccuracy,
-            hasAskedAlways: true
-        )
-        XCTAssertNil(alreadyHandledByDelegate)
+    func testKeepOnlyWhileUsingIsReportedOnceTheAppIsActiveAgain() {
+        XCTAssertEqual(alwaysDecision(), .resolve(.init(
+            result: .precise, background: .denied, surface: .start, stateKey: "precise|denied"
+        )))
+    }
+
+    func testNothingIsReportedWhileAPromptIsStillOnScreen() {
+        // A didBecomeActive from the While Using prompt can land after the Always request. The
+        // Always prompt then holds the app inactive: no answer yet, so keep waiting.
+        XCTAssertEqual(alwaysDecision(active: false), .none)
+    }
+
+    func testNothingIsReportedWhenTheDelegateAlreadyReportedTheAnswer() {
+        // "Change to Always Allow" calls the delegate, which reports and clears the flag first.
+        XCTAssertEqual(alwaysDecision(awaiting: false, status: .authorizedAlways), .none)
+    }
+
+    func testAPendingPromptIsClearedSilentlyBeforeOnboardingFinishes() {
+        XCTAssertEqual(alwaysDecision(onboardingFinished: false), .resolve(nil))
     }
 
     func testOnboardingStepViewedFiresOncePerStepAndOnlyAllowedKeys() {
