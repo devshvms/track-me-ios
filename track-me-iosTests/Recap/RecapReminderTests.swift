@@ -1,0 +1,130 @@
+import XCTest
+@testable import track_me_ios
+
+/// TASK-465 (iOS): the recap reminder's schedule, its stored state and the recap's telemetry
+/// (SCOPE_1.9.8 §13). The schedule cases are Android's `RecapReminderScheduleTest`, so both phones
+/// announce the same recap on the same day.
+final class RecapReminderTests: XCTestCase {
+    private var utc: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+
+    private func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int = 0) -> Date {
+        utc.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+    }
+
+    private func due(_ now: Date, enabled: Bool = true, notified: @escaping (RecapPeriod) -> String? = { _ in nil },
+                     eligible: @escaping (RecapWindow) -> Bool = { _ in true }) -> RecapWindow? {
+        RecapReminderSchedule.duePeriod(now: now, calendar: utc, remindersEnabled: enabled, lastNotifiedKey: notified, isEligible: eligible)
+    }
+
+    // MARK: Schedule
+
+    func testWeekReminderIsMondayFrom0900AndGoesOutOnce() {
+        XCTAssertNil(due(at(2026, 12, 21, 8, 55)), "Monday before 09:00")
+        let monday = at(2026, 12, 21, 9, 5)
+        XCTAssertEqual(due(monday)?.period, .week)
+        XCTAssertEqual(due(monday)?.key, "2026-W51")
+        XCTAssertNil(due(monday, notified: { $0 == .week ? "2026-W51" : nil }), "already announced")
+        XCTAssertNil(due(monday, enabled: false), "the Settings switch is off")
+        XCTAssertNil(due(at(2026, 12, 22, 9, 5)), "Tuesday")
+    }
+
+    func testJanuaryFirstAnnouncesTheYearThenTheMonth() {
+        let jan1 = at(2027, 1, 1, 10)
+        XCTAssertEqual(due(jan1)?.period, .year)
+        XCTAssertEqual(due(jan1)?.key, "2026")
+        let month = due(jan1, notified: { $0 == .year ? "2026" : nil })
+        XCTAssertEqual(month?.period, .month)
+        XCTAssertEqual(month?.key, "2026-12")
+    }
+
+    func testTheYearIsAnnouncedOnAnyJanuaryDayAndOn31December() {
+        XCTAssertEqual(due(at(2027, 1, 19, 9))?.key, "2026", "a January day that is no Monday or 1st")
+        XCTAssertEqual(due(at(2027, 12, 31, 9))?.key, "2027")
+        XCTAssertNil(due(at(2027, 12, 30, 9)), "30 Dec 2027 is a Thursday: nothing is due")
+        XCTAssertNil(due(at(2027, 6, 15, 9)), "out of season")
+    }
+
+    func testARecapBelowTheFloorIsSkippedAndTheNextPeriodGetsItsTurn() {
+        // 1 Feb 2027 is a Monday and a 1st: the month is below the floor, so the week goes out.
+        let feb1 = at(2027, 2, 1, 9)
+        let week = due(feb1, eligible: { $0.period != .month })
+        XCTAssertEqual(week?.period, .week)
+        XCTAssertEqual(week?.key, "2027-W04")
+        XCTAssertNil(due(feb1, eligible: { _ in false }))
+    }
+
+    func testMondayFollowsTheRidersTimeZone() {
+        // Monday 21 Dec 09:01 in Asia/Kolkata (UTC+5:30) is 03:31 UTC: due there, not in UTC.
+        var kolkata = Calendar(identifier: .gregorian)
+        kolkata.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let mondayNineIST = kolkata.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 9, minute: 1))!
+        let window = RecapReminderSchedule.duePeriod(now: mondayNineIST, calendar: kolkata, remindersEnabled: true,
+                                                     lastNotifiedKey: { _ in nil }, isEligible: { _ in true })
+        XCTAssertEqual(window?.key, "2026-W51")
+        XCTAssertNil(due(mondayNineIST), "still Monday 03:31 in UTC")
+    }
+
+    // MARK: Stored state
+
+    private func freshDefaults() -> UserDefaults {
+        let name = "RecapReminderTests-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    func testRemindersAreOnUntilTurnedOff() {
+        let prefs = RecapPreferences(defaults: freshDefaults())
+        XCTAssertTrue(prefs.remindersEnabled)
+        prefs.remindersEnabled = false
+        XCTAssertFalse(prefs.remindersEnabled)
+        prefs.remindersEnabled = true
+        XCTAssertTrue(prefs.remindersEnabled)
+    }
+
+    func testAnnouncedAndReadyRecapsAreKeptPerPeriod() throws {
+        let defaults = freshDefaults()
+        let prefs = RecapPreferences(defaults: defaults)
+        let week = try XCTUnwrap(RecapWindows.latestReady(.week, now: at(2026, 12, 21, 10), calendar: utc))
+        let month = try XCTUnwrap(RecapWindows.latestReady(.month, now: at(2026, 12, 21, 10), calendar: utc))
+        XCTAssertNil(prefs.lastNotifiedKey(.week))
+        prefs.recordNotified(week)
+        XCTAssertEqual(RecapPreferences(defaults: defaults).lastNotifiedKey(.week), week.key)
+        XCTAssertNil(prefs.lastNotifiedKey(.month))
+
+        XCTAssertTrue(prefs.recordReady(month), "first time: send recap_ready")
+        XCTAssertFalse(prefs.recordReady(month), "same recap: don't send it again")
+        XCTAssertTrue(prefs.recordReady(week))
+        XCTAssertEqual(prefs.lastReadyKey(.month), "2026-11")
+    }
+
+    // MARK: Telemetry
+
+    func testRecapEventsCarryOnlyEnums() {
+        XCTAssertEqual(RecapTelemetry.ready(.month), RecapTelemetryEvent(name: "recap_ready", properties: ["period": "month"]))
+        XCTAssertEqual(RecapTelemetry.opened(.week, source: .worldHub).properties, ["period": "week", "source": "world_hub"])
+        XCTAssertEqual(RecapTelemetry.exported(.year, durationSeconds: 48.7, result: .success),
+                       RecapTelemetryEvent(name: "recap_exported", properties: ["period": "year", "duration_bucket": "45_50", "result": "success"]))
+        XCTAssertEqual(RecapTelemetry.shared(.month, target: .saved).properties, ["period": "month", "target": "saved"])
+
+        let allowed: Set<String> = ["period", "source", "duration_bucket", "result", "target"]
+        for event in [RecapTelemetry.ready(.week), RecapTelemetry.opened(.week, source: .notification),
+                      RecapTelemetry.exported(.week, durationSeconds: 12, result: .cancelled),
+                      RecapTelemetry.shared(.week, target: .instagram)] {
+            XCTAssertTrue(Set(event.properties.keys).isSubset(of: allowed), "\(event.name): no places, no km, no coordinates")
+        }
+    }
+
+    func testDurationBucketsMatchAndroid() {
+        XCTAssertEqual(RecapTelemetry.durationBucket(0), "lt15")
+        XCTAssertEqual(RecapTelemetry.durationBucket(14.99), "lt15")
+        XCTAssertEqual(RecapTelemetry.durationBucket(15), "15_30")
+        XCTAssertEqual(RecapTelemetry.durationBucket(30), "30_45")
+        XCTAssertEqual(RecapTelemetry.durationBucket(45), "45_50")
+        XCTAssertEqual(RecapTelemetry.durationBucket(50), "45_50")
+    }
+}
