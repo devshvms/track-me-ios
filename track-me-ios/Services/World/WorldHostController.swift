@@ -42,6 +42,8 @@ final class WorldHostController: NSObject {
         if let webView { return webView }
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(WeakScriptMessageHandler(self), name: WorldBridge.messageHandlerName)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: WorldBridge.hostShimSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self

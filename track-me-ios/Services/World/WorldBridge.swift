@@ -3,8 +3,10 @@ import Foundation
 // TASK-456 (1.9.8 spike, draft only): the iOS side of the SCOPE_1.9.8 §4 bridge contract.
 // The contract is identical on Android (TASK-455); change it only through a product note.
 //
-// Assumption to confirm with TASK-454 (world module): the module exposes its API on
-// `window.TrackMeWorld` and posts `{type, ...}` objects to the `trackmeWorld` message handler.
+// Names (ruled 24 Dec, SCOPE_1.9.8 §4): the world exposes its API on `window.TrackMeWorld` and
+// posts every message as `window.TrackMeHost.postMessage(JSON.stringify(msg))`. On iOS a
+// document-start user script maps `TrackMeHost` onto the `trackmeHost` message handler, so the
+// world code never checks the platform.
 
 /// Quality the host asks for in `init`.
 enum WorldQuality: String, CaseIterable {
@@ -190,8 +192,16 @@ enum WorldEvent: Equatable {
 }
 
 enum WorldBridge {
-    /// Global object the world module exposes its API on (to confirm with TASK-454).
+    /// Global object the world module exposes its API on.
     static let namespace = "TrackMeWorld"
-    /// `WKUserContentController` message handler name the world posts to.
-    static let messageHandlerName = "trackmeWorld"
+    /// Global object the world posts its messages through, on both platforms.
+    static let hostObjectName = "TrackMeHost"
+    /// `WKUserContentController` message handler behind `window.TrackMeHost` on iOS.
+    static let messageHandlerName = "trackmeHost"
+
+    /// Runs at document start, before the world's script, so `TrackMeHost` exists when it loads.
+    /// Android gets the same object from `addJavascriptInterface(bridge, "TrackMeHost")`.
+    static let hostShimSource = """
+    window.\(hostObjectName) = Object.freeze({ postMessage: function (s) { window.webkit.messageHandlers.\(messageHandlerName).postMessage(s); } });
+    """
 }

@@ -17,11 +17,11 @@ final class WorldHostControllerTests: XCTestCase {
         let page = try writePage("""
         window.TrackMeWorld = {
           init(o) {
-            window.webkit.messageHandlers.trackmeWorld.postMessage({type: 'ready', firstFrameMs: 42.4, tier: 'medium', lang: o.lang});
+            TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 42.4, tier: 'medium', lang: o.lang}));
             return Promise.resolve('a value the host ignores');
           },
           camera(o) {
-            window.webkit.messageHandlers.trackmeWorld.postMessage({type: 'checkpointTap', id: o.preset});
+            TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: o.preset}));
           }
         };
         """)
@@ -63,9 +63,26 @@ final class WorldHostControllerTests: XCTestCase {
         controller.tearDown()
     }
 
+    func testTrackMeHostExistsBeforeTheWorldScriptRuns() throws {
+        // The world posts at load time; the document-start shim must already be there.
+        let page = try writePage("""
+        window.TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: typeof window.webkit.messageHandlers.trackmeWorld}));
+        window.TrackMeWorld = { init() {} };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        _ = controller.makeWebView()
+        waitUntil { !hudEvents.isEmpty }
+        // The old `trackmeWorld` handler is gone.
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "undefined")])
+        XCTAssertFalse(controller.state.isShowingFallback)
+        controller.tearDown()
+    }
+
     func testWorldErrorMessageFallsBack() throws {
         let page = try writePage("""
-        window.TrackMeWorld = { init() { window.webkit.messageHandlers.trackmeWorld.postMessage({type: 'error', code: 'no_webgl'}); } };
+        window.TrackMeWorld = { init() { window.TrackMeHost.postMessage(JSON.stringify({type: 'error', code: 'no_webgl'})); } };
         """)
         let controller = WorldHostController(initOptions: Self.options, pageURL: page)
         _ = controller.makeWebView()

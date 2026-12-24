@@ -131,8 +131,14 @@ final class WorldBridgeTests: XCTestCase {
     }
 
     func testHandlerAndNamespaceNamesAreStable() {
-        // Changing either breaks the world module and Android parity (TASK-454/455).
+        // Ruled 24 Dec (SCOPE_1.9.8 §4); changing any breaks the world module and Android parity.
         XCTAssertEqual(WorldBridge.namespace, "TrackMeWorld")
-        XCTAssertEqual(WorldBridge.messageHandlerName, "trackmeWorld")
+        XCTAssertEqual(WorldBridge.hostObjectName, "TrackMeHost")
+        XCTAssertEqual(WorldBridge.messageHandlerName, "trackmeHost")
+    }
+
+    func testHostShimMapsTrackMeHostOntoTheHandler() {
+        XCTAssertEqual(WorldBridge.hostShimSource,
+                       "window.TrackMeHost = Object.freeze({ postMessage: function (s) { window.webkit.messageHandlers.trackmeHost.postMessage(s); } });")
     }
 }
