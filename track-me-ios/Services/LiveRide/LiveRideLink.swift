@@ -63,6 +63,13 @@ enum LiveRideLink {
         return "\(base)/live/\(sessionId)"
     }
 
+    /// An old-style group invite (`/g/#<token>`), as `GroupRideManager.inviteShareURL` shares it
+    /// today. Used for a restored group with no live share; `parse` reads it back.
+    static func legacyGroupInviteURL(token: String, baseURL: String = APIConfig.baseURL) -> String {
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        return "\(base)/g/#\(token)"
+    }
+
     /// The group relay's invite token: 22 characters of base64url (16 random bytes).
     static func isValidToken(_ token: String?) -> Bool {
         guard let token, token.count == 22 else { return false }
