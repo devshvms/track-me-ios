@@ -351,8 +351,6 @@ struct HomeView: View {
                 }
             }
         }
-        // §6: in Gamified the tab bar slides away; switching back brings it back.
-        .toolbar(showsWorld ? .hidden : .visible, for: .tabBar)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: showsWorld)
         .sheet(item: $liveShareSharePayload) { payload in
             ShareSheet(activityItems: payload.activityItems)
@@ -623,7 +621,9 @@ struct HomeView: View {
                 )
             }
         }
-        .toolbar(presentationMode == .activeTrackingMap ? .hidden : .visible, for: .tabBar)
+        // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
+        // One modifier for both: an inner .hidden loses to this one's .visible.
+        .toolbar(presentationMode == .activeTrackingMap || showsWorld ? .hidden : .visible, for: .tabBar)
         .trackScreen("home")
         .task(id: groupRide.state.isActive && isMapInteractive) {
             guard groupRide.state.isActive && isMapInteractive else { return }
