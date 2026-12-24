@@ -201,6 +201,27 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.string(forKey: OnboardingGate.stateKey) != OnboardingState.pending.rawValue
     }
 
+    private func resolvePendingAlwaysDialogIfNeeded() {
+        guard awaitingAlwaysDialog else { return }
+        let wasAwaiting = awaitingAlwaysDialog
+        awaitingAlwaysDialog = false
+        guard let resolution = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
+            awaitingAlwaysDialog: wasAwaiting,
+            isOnboardingFinished: isOnboardingFinished(),
+            status: locationManager.authorizationStatus,
+            accuracy: locationManager.accuracyAuthorization,
+            hasAskedAlways: hasAskedAlways
+        ) else {
+            return
+        }
+        UserDefaults.standard.set(resolution.stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+        TelemetryManager.shared.trackLocationPermissionResult(
+            result: resolution.result,
+            background: resolution.background,
+            surface: resolution.surface
+        )
+    }
+
     private func checkSettingsReturnPermissions() {
         guard isOnboardingFinished() else { return }
         if !awaitingWhenInUseDialog && !awaitingAlwaysDialog,
@@ -466,7 +487,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             ) { [weak self] _ in
                 Task { @MainActor in
                     self?.enforceStandbyExpiryIfNeeded()
-                    if name == UIApplication.willEnterForegroundNotification {
+                    if name == UIApplication.didBecomeActiveNotification {
+                        self?.resolvePendingAlwaysDialogIfNeeded()
+                    } else if name == UIApplication.willEnterForegroundNotification {
                         self?.checkSettingsReturnPermissions()
                     }
                 }

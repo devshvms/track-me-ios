@@ -92,6 +92,29 @@ final class Week1FunnelTelemetryTests: XCTestCase {
         XCTAssertEqual(denied?.background, .notAsked)
     }
 
+    func testResolvePendingAlwaysDialogOnBecomeActiveReportsKeepOnlyWhileUsing() {
+        let keepWhileUsing = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
+            awaitingAlwaysDialog: true,
+            isOnboardingFinished: true,
+            status: .authorizedWhenInUse,
+            accuracy: .fullAccuracy,
+            hasAskedAlways: true
+        )
+        XCTAssertEqual(keepWhileUsing?.result, .precise)
+        XCTAssertEqual(keepWhileUsing?.background, .denied)
+        XCTAssertEqual(keepWhileUsing?.surface, .start)
+        XCTAssertEqual(keepWhileUsing?.stateKey, "precise|denied")
+
+        let alreadyHandledByDelegate = Week1FunnelTelemetry.resolvePendingAlwaysDialogOnBecomeActive(
+            awaitingAlwaysDialog: false,
+            isOnboardingFinished: true,
+            status: .authorizedAlways,
+            accuracy: .fullAccuracy,
+            hasAskedAlways: true
+        )
+        XCTAssertNil(alreadyHandledByDelegate)
+    }
+
     func testOnboardingStepViewedFiresOncePerStepAndOnlyAllowedKeys() {
         TelemetryManager.shared.trackOnboardingStepViewed(step: "welcome", stepIndex: 0, defaults: testDefaults)
         TelemetryManager.shared.trackOnboardingStepViewed(step: "welcome", stepIndex: 0, defaults: testDefaults)

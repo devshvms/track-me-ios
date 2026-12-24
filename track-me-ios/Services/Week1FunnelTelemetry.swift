@@ -84,6 +84,13 @@ nonisolated enum Week1FunnelTelemetry {
         }
     }
 
+    struct LocationDialogResolution: Equatable {
+        let result: LocationPermissionResult
+        let background: BackgroundLocationState
+        let surface: PermissionSurface
+        let stateKey: String
+    }
+
     static func classifyLocationPermission(
         status: CLAuthorizationStatus,
         accuracy: CLAccuracyAuthorization,
@@ -104,6 +111,32 @@ nonisolated enum Week1FunnelTelemetry {
         @unknown default:
             return nil
         }
+    }
+
+    /// Resolves a pending Always-upgrade prompt when the app returns active without a
+    /// `locationManagerDidChangeAuthorization` callback ("Keep Only While Using" leaves status at
+    /// `.authorizedWhenInUse`).
+    static func resolvePendingAlwaysDialogOnBecomeActive(
+        awaitingAlwaysDialog: Bool,
+        isOnboardingFinished: Bool,
+        status: CLAuthorizationStatus,
+        accuracy: CLAccuracyAuthorization,
+        hasAskedAlways: Bool
+    ) -> LocationDialogResolution? {
+        guard awaitingAlwaysDialog, isOnboardingFinished else { return nil }
+        guard let classified = classifyLocationPermission(
+            status: status,
+            accuracy: accuracy,
+            hasAskedAlways: hasAskedAlways
+        ) else {
+            return nil
+        }
+        return LocationDialogResolution(
+            result: classified.result,
+            background: classified.background,
+            surface: .start,
+            stateKey: "\(classified.result.rawValue)|\(classified.background.rawValue)"
+        )
     }
 
     static func onboardingStepViewedProperties(step: String, stepIndex: Int) -> [String: Any] {
