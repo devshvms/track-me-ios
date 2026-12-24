@@ -35,6 +35,20 @@ struct WorldHomeModel: Equatable {
     var topCard: WorldTopCard?
 }
 
+extension WorldHomeModel {
+    /// Built from what Classic Home already shows: the Moving level's minutes (the world's levels
+    /// are today's thresholds) and this week's trips against the catalog's default goal.
+    /// The Last trip postcard waits for its TASK-460 string; until then it doesn't show.
+    static func make(gamificationMillis: Int64, weekTrips: Int, catalog: WorldCatalog,
+                     localeCode: String? = nil) -> WorldHomeModel {
+        let minutes = Int(max(0, gamificationMillis) / 60_000)
+        let content = WorldHudContent(progress: catalog.progress(atMinutes: Double(minutes)), catalog: catalog,
+                                      weekDone: weekTrips, weekGoal: catalog.weeklyGoal.default,
+                                      localeCode: localeCode)
+        return WorldHomeModel(content: content, minutes: minutes, lastTrip: nil, weekLines: [], topCard: nil)
+    }
+}
+
 /// The calls the screen makes to the World when it starts and when Home's numbers change.
 enum WorldHomeSync {
     static func commands(minutes: Int, now: Date, locale: Locale = .current,

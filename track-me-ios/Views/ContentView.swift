@@ -25,6 +25,11 @@ struct ContentView: View {
     @Bindable private var broadcasts = BroadcastStore.shared
     @Bindable private var bulletin = BulletinStore.shared
     @State private var selectedTab: AppTab = .home
+    /// TASK-456/461 (SCOPE_1.9.8 §6): Classic or Gamified Home, remembered on the device.
+    @State private var homeView: HomeViewKind = HomeViewChoice.effective()
+    @State private var showsHomeToggle = HomeViewChoice.showsToggle(
+        flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+    )
     @State private var tabScrollToTopRequest = 0
     // TASK-226. Per-tab so double-tapping History cannot pop Settings as a side effect.
     @State private var tabDoubleTap = TabDoubleTapDetector()
@@ -40,6 +45,9 @@ struct ContentView: View {
             HomeView(
                 onNavigateHistory: { selectedTab = .history },
                 onNavigateCommunity: { selectedTab = .community },
+                onNavigateSettings: { selectedTab = .settings },
+                homeView: $homeView,
+                showsHomeToggle: showsHomeToggle,
                 scrollToTopRequest: tabScrollToTopRequest,
                 popToRootRequest: tabPopToRootRequest[.home] ?? 0
             )
@@ -65,6 +73,15 @@ struct ContentView: View {
                 // .badge shows a dot for an empty string and nothing at all for nil.
                 .badge(bulletin.unread().isEmpty ? nil : "")
                 .tag(AppTab.settings)
+        }
+        .onChange(of: homeView) { _, view in HomeViewStore().remember(view) }
+        .onChange(of: scenePhase) { _, phase in
+            // The flag can change while the app is away; off shows Classic and hides the toggle.
+            guard phase == .active else { return }
+            homeView = HomeViewChoice.effective()
+            showsHomeToggle = HomeViewChoice.showsToggle(
+                flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+            )
         }
         .background(TabBarReselectObserver { index in
             // §4.4's scroll-to-top is unchanged and still fires first; TASK-226 sits on top of it.

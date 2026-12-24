@@ -72,4 +72,16 @@ final class WorldHomeScreenTests: XCTestCase {
         XCTAssertTrue(controller.state.isShowingFallback)
         XCTAssertTrue(webViews(in: window).isEmpty)
     }
+
+    func testModelUsesTheMovingLevelMinutesAndThisWeeksTripsAgainstTheDefaultGoal() throws {
+        let catalog = try WorldCatalog.bundled()
+        let model = WorldHomeModel.make(gamificationMillis: 125 * 60_000 + 59_000, weekTrips: 2, catalog: catalog, localeCode: "en")
+        XCTAssertEqual(model.minutes, 125, "whole minutes, rounded down")
+        XCTAssertEqual(model.content, WorldHudContent(progress: catalog.progress(atMinutes: 125), catalog: catalog,
+                                                      weekDone: 2, weekGoal: 3, localeCode: "en"))
+        XCTAssertEqual(model.content.weekRingText, "2/3")
+        XCTAssertNil(model.lastTrip, "waits for the TASK-460 string")
+        XCTAssertEqual(WorldHomeModel.make(gamificationMillis: -5, weekTrips: 0, catalog: catalog).minutes, 0)
+    }
+
 }
