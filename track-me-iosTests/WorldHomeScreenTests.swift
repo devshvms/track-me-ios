@@ -75,13 +75,41 @@ final class WorldHomeScreenTests: XCTestCase {
 
     func testModelUsesTheMovingLevelMinutesAndThisWeeksTripsAgainstTheDefaultGoal() throws {
         let catalog = try WorldCatalog.bundled()
-        let model = WorldHomeModel.make(gamificationMillis: 125 * 60_000 + 59_000, weekTrips: 2, catalog: catalog, localeCode: "en")
+        let week = WorldWeekNumbers(trips: 2, distanceMeters: 24_640, activeMillis: (60 + 42) * 60_000)
+        let model = WorldHomeModel.make(gamificationMillis: 125 * 60_000 + 59_000, week: week, lastTrip: nil,
+                                        unit: .metric, catalog: catalog, localeCode: "en")
         XCTAssertEqual(model.minutes, 125, "whole minutes, rounded down")
         XCTAssertEqual(model.content, WorldHudContent(progress: catalog.progress(atMinutes: 125), catalog: catalog,
                                                       weekDone: 2, weekGoal: 3, localeCode: "en"))
         XCTAssertEqual(model.content.weekRingText, "2/3")
         XCTAssertNil(model.lastTrip, "waits for the TASK-460 string")
-        XCTAssertEqual(WorldHomeModel.make(gamificationMillis: -5, weekTrips: 0, catalog: catalog).minutes, 0)
+        XCTAssertEqual(model.weekLines, [UnitFormatter.distance(meters: 24_640, unit: .metric, decimals: 1),
+                                          dashboardDuration((60 + 42) * 60_000)])
+        let empty = WorldHomeModel.make(gamificationMillis: -5, week: WorldWeekNumbers(trips: 0, distanceMeters: 0, activeMillis: 0),
+                                        lastTrip: nil, unit: .metric, catalog: catalog)
+        XCTAssertEqual(empty.minutes, 0)
+    }
+
+
+    func testLastTripPostcardShowsOnlyOnceItsKickerStringExists() throws {
+        let catalog = try WorldCatalog.bundled()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let sunday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 7))!
+        let trip = WorldLastTrip(persona: .walk, distanceMeters: 3_240, startedAt: sunday)
+        let week = WorldWeekNumbers(trips: 1, distanceMeters: 3_240, activeMillis: 40 * 60_000)
+
+        let waiting = WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: trip, unit: .metric, catalog: catalog,
+                                          localeCode: "en", calendar: calendar)
+        XCTAssertNil(waiting.lastTrip, "no TASK-460 kicker yet: no invented text")
+
+        let card = WorldTripPostcard.make(trip, kickerFormat: "Last trip · %1$@", unit: .metric, localeCode: "en", calendar: calendar)
+        let distance = UnitFormatter.distance(meters: 3_240, unit: .metric, decimals: 1)
+        XCTAssertEqual(card.kicker, "Last trip · Sun")
+        XCTAssertEqual(card.title, "Walk · \(distance)")
+        XCTAssertEqual(card.accessibilityLabel, "Walk, \(distance), Sunday")
+        let german = WorldTripPostcard.make(trip, kickerFormat: "Letzte Fahrt · %1$@", unit: .metric, localeCode: "de", calendar: calendar)
+        XCTAssertTrue(german.kicker.hasPrefix("Letzte Fahrt · So"), "the weekday in the app language, \(german.kicker)")
     }
 
 }

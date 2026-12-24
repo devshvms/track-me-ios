@@ -112,9 +112,19 @@ struct HomeView: View {
 
     private var worldModel: WorldHomeModel? {
         guard let catalog = Self.worldCatalog else { return nil }
+        let summary = dashboard.summary
         return WorldHomeModel.make(
-            gamificationMillis: dashboard.summary?.gamificationActiveDurationMillis ?? 0,
-            weekTrips: dashboard.summary?.currentWeek.activityCount ?? 0,
+            gamificationMillis: summary?.gamificationActiveDurationMillis ?? 0,
+            week: WorldWeekNumbers(
+                trips: summary?.currentWeek.activityCount ?? 0,
+                distanceMeters: summary?.currentWeek.distanceMeters ?? 0,
+                activeMillis: summary?.currentWeek.activeDurationMillis ?? 0
+            ),
+            lastTrip: summary?.latestActivity.map {
+                WorldLastTrip(persona: $0.persona, distanceMeters: $0.distanceMeters,
+                              startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
+            },
+            unit: UnitSettings.shared.unit,
             catalog: catalog
         )
     }

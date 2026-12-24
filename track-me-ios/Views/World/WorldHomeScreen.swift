@@ -35,17 +35,66 @@ struct WorldHomeModel: Equatable {
     var topCard: WorldTopCard?
 }
 
+/// This week's numbers, as Classic Home's This week card has them.
+struct WorldWeekNumbers: Equatable {
+    var trips: Int
+    var distanceMeters: Double
+    var activeMillis: Int64
+}
+
+/// The latest trip, as Classic Home's dashboard has it.
+struct WorldLastTrip: Equatable {
+    var persona: RidePersona
+    var distanceMeters: Double
+    var startedAt: Date
+}
+
 extension WorldHomeModel {
     /// Built from what Classic Home already shows: the Moving level's minutes (the world's levels
     /// are today's thresholds) and this week's trips against the catalog's default goal.
-    /// The Last trip postcard waits for its TASK-460 string; until then it doesn't show.
-    static func make(gamificationMillis: Int64, weekTrips: Int, catalog: WorldCatalog,
-                     localeCode: String? = nil) -> WorldHomeModel {
+    /// - The This week postcard: this week's distance and moving time, in Classic's own formats.
+    /// - The Last trip postcard needs its TASK-460 kicker ("Last trip · %1$@", the weekday). With
+    ///   no kicker it doesn't show: no invented text.
+    static func make(gamificationMillis: Int64, week: WorldWeekNumbers, lastTrip: WorldLastTrip?,
+                     unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
+                     localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {
         let minutes = Int(max(0, gamificationMillis) / 60_000)
         let content = WorldHudContent(progress: catalog.progress(atMinutes: Double(minutes)), catalog: catalog,
-                                      weekDone: weekTrips, weekGoal: catalog.weeklyGoal.default,
+                                      weekDone: week.trips, weekGoal: catalog.weeklyGoal.default,
                                       localeCode: localeCode)
-        return WorldHomeModel(content: content, minutes: minutes, lastTrip: nil, weekLines: [], topCard: nil)
+        let weekLines = [
+            UnitFormatter.distance(meters: max(0, week.distanceMeters), unit: unit, decimals: 1),
+            dashboardDuration(week.activeMillis),
+        ]
+        let postcard = lastTrip.flatMap { trip in
+            lastTripKickerFormat.map {
+                WorldTripPostcard.make(trip, kickerFormat: $0, unit: unit, localeCode: localeCode, calendar: calendar)
+            }
+        }
+        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: nil)
+    }
+}
+
+extension WorldTripPostcard {
+    /// "Last trip · Sun" over "Walk · 3.2 km"; VoiceOver reads "Walk, 3.2 km, Sunday".
+    static func make(_ trip: WorldLastTrip, kickerFormat: String, unit: UnitSystem,
+                     localeCode: String? = nil, calendar: Calendar = .current) -> WorldTripPostcard {
+        let locale = Locale(identifier: localeCode ?? LocalizationHelper.selectedLanguageCode)
+        func weekday(_ format: String) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.setLocalizedDateFormatFromTemplate(format)
+            return formatter.string(from: trip.startedAt)
+        }
+        let activity = LocalizationHelper.localized(trip.persona.displayName)
+        let distance = UnitFormatter.distance(meters: max(0, trip.distanceMeters), unit: unit, decimals: 1)
+        return WorldTripPostcard(
+            kicker: String(format: kickerFormat, locale: locale, weekday("EEE")),
+            title: "\(activity) · \(distance)",
+            accessibilityLabel: "\(activity), \(distance), \(weekday("EEEE"))"
+        )
     }
 }
 

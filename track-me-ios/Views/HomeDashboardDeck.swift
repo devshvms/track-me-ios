@@ -886,7 +886,8 @@ private extension View {
     }
 }
 
-private func dashboardDuration(_ millis: Int64) -> String {
+/// Also the World HUD's This week postcard (TASK-456), so both Homes say the same.
+func dashboardDuration(_ millis: Int64) -> String {
     let minutesTotal = max(0, millis) / 60_000
     let hours = minutesTotal / 60
     let minutes = minutesTotal % 60
