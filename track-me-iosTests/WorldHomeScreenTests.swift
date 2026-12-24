@@ -1,0 +1,75 @@
+import SwiftUI
+import WebKit
+import XCTest
+@testable import track_me_ios
+
+/// TASK-456: the Gamified Home's start-up calls, the app's init for the World, and that the
+/// screen falls back to the sky when there is no World page (SCOPE_1.9.8 §3, §6).
+@MainActor
+final class WorldHomeScreenTests: XCTestCase {
+    private var directories: [URL] = []
+
+    override func tearDown() {
+        directories.forEach { try? FileManager.default.removeItem(at: $0) }
+        super.tearDown()
+    }
+
+    func testAppInitUsesTheAppLanguageStringsAndBundledCheckpoints() throws {
+        let options = try XCTUnwrap(WorldInitOptions.forApp(reduceMotion: true, displayScale: 3, localeCode: "de"))
+        XCTAssertEqual(options.lang, "de")
+        XCTAssertEqual(options.quality, .auto)
+        XCTAssertTrue(options.reduceMotion)
+        XCTAssertEqual(options.dpr, 3)
+        XCTAssertEqual(options.strings, WorldStrings.forWorld(localeCode: "de"))
+        let catalog = try WorldCatalog.decode(options.data)
+        XCTAssertEqual(catalog, try WorldCatalog.bundled())
+        XCTAssertEqual(WorldInitOptions.forApp(reduceMotion: false, displayScale: 0)?.dpr, 1)
+        XCTAssertNil(WorldInitOptions.forApp(reduceMotion: false, displayScale: 2, bundle: Bundle(for: XCTestCase.self)),
+                     "no checkpoints in the bundle: nil, so the host shows the 2.5D image")
+    }
+
+    func testStartUpSendsProgressThenTheLocalSeasonAndHour() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 17, minute: 30))!
+        let commands = WorldHomeSync.commands(minutes: 125, now: now, locale: Locale(identifier: "en_IN"), calendar: calendar)
+        XCTAssertEqual(commands, [
+            .setProgress(minutes: 125, glowFromMinutes: nil),
+            .setSeason(country: "IN", month: 11),
+            .setTime(hour: 17.5),
+        ])
+        XCTAssertEqual(WorldHomeSync.commands(minutes: -4, now: now, calendar: calendar).first,
+                       .setProgress(minutes: 0, glowFromMinutes: nil))
+    }
+
+    func testScreenWithoutAWorldPageShowsTheSkyAndNoWebView() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("world-home-\(UUID().uuidString)", isDirectory: true)
+        directories.append(directory)
+        let options = WorldInitOptions(dpr: 2, quality: .low, reduceMotion: true, lang: "en", strings: [:], data: Data("{}".utf8))
+        let controller = WorldHostController(initOptions: options, pageURL: nil, frameCache: WorldFrameCache(directory: directory))
+        let catalog = try WorldCatalog.bundled()
+        let model = WorldHomeModel(
+            content: WorldHudContent(progress: catalog.progress(atMinutes: 0), catalog: catalog, weekDone: 0, weekGoal: 3, localeCode: "en"),
+            minutes: 0, lastTrip: nil, weekLines: [], topCard: nil
+        )
+        let screen = WorldHomeScreen(controller: controller, model: model, actions: WorldHudActions(),
+                                     toggle: { Text(verbatim: "toggle") },
+                                     activityChip: { Text(verbatim: "chip") },
+                                     startControl: { Text(verbatim: "Start") })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: screen)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        defer { window.isHidden = true; controller.tearDown() }
+
+        func webViews(in view: UIView) -> [WKWebView] {
+            (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews)
+        }
+        // No page in the bundle here: the host falls back, so the 2.5D image shows and no web
+        // view is kept on screen.
+        XCTAssertTrue(controller.state.isShowingFallback)
+        XCTAssertTrue(webViews(in: window).isEmpty)
+    }
+}
