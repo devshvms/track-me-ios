@@ -189,6 +189,114 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     private var skipsNextDistanceSegmentAfterManualPause = false
     private let liveShareIntervalTracker = LiveShareIntervalTracker()
 
+    // TASK-445: week-1 funnel tracking state
+    private static let lastNotificationStateKey = "funnel.lastNotificationPermissionState"
+    private var awaitingWhenInUseDialog = false
+    private var awaitingAlwaysDialog = false
+    private var alwaysDialogSettleTask: Task<Void, Never>?
+    private var rideStartTapUptime: TimeInterval = 0
+    private var hasEmittedRideFixOutcome = false
+    private var isCurrentRideFirstRide = false
+
+    private func isOnboardingFinished() -> Bool {
+        UserDefaults.standard.string(forKey: OnboardingGate.stateKey) != OnboardingState.pending.rawValue
+    }
+
+    /// How long the app must have been active before an unanswered Always prompt counts as "Keep
+    /// Only While Using". Long enough for a "Change to Always Allow" callback to land first, and
+    /// for a prompt requested at the same moment to take the app out of `.active`.
+    static let alwaysDialogSettleDelay: Duration = .seconds(1)
+
+    private func scheduleAlwaysDialogResolution() {
+        guard awaitingAlwaysDialog else { return }
+        alwaysDialogSettleTask?.cancel()
+        alwaysDialogSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.alwaysDialogSettleDelay)
+            guard !Task.isCancelled else { return }
+            self?.resolvePendingAlwaysDialogIfNeeded()
+        }
+    }
+
+    private func resolvePendingAlwaysDialogIfNeeded() {
+        let decision = Week1FunnelTelemetry.pendingAlwaysDialogDecision(
+            awaitingAlwaysDialog: awaitingAlwaysDialog,
+            appIsActive: UIApplication.shared.applicationState == .active,
+            isOnboardingFinished: isOnboardingFinished(),
+            status: locationManager.authorizationStatus,
+            accuracy: locationManager.accuracyAuthorization,
+            hasAskedAlways: hasAskedAlways
+        )
+        guard case .resolve(let resolution) = decision else { return }
+        awaitingAlwaysDialog = false
+        guard let resolution else { return }
+        UserDefaults.standard.set(resolution.stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+        TelemetryManager.shared.trackLocationPermissionResult(
+            result: resolution.result,
+            background: resolution.background,
+            surface: resolution.surface
+        )
+    }
+
+    private func checkSettingsReturnPermissions() {
+        guard isOnboardingFinished() else { return }
+        if !awaitingWhenInUseDialog && !awaitingAlwaysDialog,
+           let classified = Week1FunnelTelemetry.classifyLocationPermission(
+               status: locationManager.authorizationStatus,
+               accuracy: locationManager.accuracyAuthorization,
+               hasAskedAlways: hasAskedAlways
+           ) {
+            let stateKey = "\(classified.result.rawValue)|\(classified.background.rawValue)"
+            let prev = UserDefaults.standard.string(forKey: OnboardingGate.lastReportedLocationStateKey)
+            if let prev, prev != stateKey {
+                UserDefaults.standard.set(stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+                TelemetryManager.shared.trackLocationPermissionResult(
+                    result: classified.result,
+                    background: classified.background,
+                    surface: .settingsReturn
+                )
+            } else if prev == nil {
+                UserDefaults.standard.set(stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+            }
+        }
+        Task { @MainActor in
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard settings.authorizationStatus != .notDetermined else { return }
+            let granted = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            let current: Week1FunnelTelemetry.NotificationPermissionResult = granted ? .granted : .denied
+            let prev = UserDefaults.standard.string(forKey: Self.lastNotificationStateKey)
+            if let prev, prev != current.rawValue {
+                UserDefaults.standard.set(current.rawValue, forKey: Self.lastNotificationStateKey)
+                TelemetryManager.shared.trackNotificationPermissionResult(
+                    result: current,
+                    surface: .settingsReturn
+                )
+            } else if prev == nil {
+                UserDefaults.standard.set(current.rawValue, forKey: Self.lastNotificationStateKey)
+            }
+        }
+    }
+
+    private func emitRideFirstFixIfNeeded(accuracyMeters: Double) {
+        guard !hasEmittedRideFixOutcome else { return }
+        hasEmittedRideFixOutcome = true
+        let waitMillis = max(0, (ProcessInfo.processInfo.systemUptime - rideStartTapUptime) * 1000.0)
+        TelemetryManager.shared.trackRideFirstFix(
+            waitMillis: waitMillis,
+            accuracyMeters: accuracyMeters,
+            isFirstRide: isCurrentRideFirstRide
+        )
+    }
+
+    private func emitRideNoFixIfNeeded() {
+        guard currentRideId != nil, !hasEmittedRideFixOutcome else { return }
+        hasEmittedRideFixOutcome = true
+        let waitedMillis = max(0, (ProcessInfo.processInfo.systemUptime - rideStartTapUptime) * 1000.0)
+        TelemetryManager.shared.trackRideNoFix(
+            waitedMillis: waitedMillis,
+            isFirstRide: isCurrentRideFirstRide
+        )
+    }
+
     @MainActor
     func noteLiveShareWillStart() {
         dwellDetector.reset()
@@ -394,6 +502,11 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             ) { [weak self] _ in
                 Task { @MainActor in
                     self?.enforceStandbyExpiryIfNeeded()
+                    if name == UIApplication.didBecomeActiveNotification {
+                        self?.scheduleAlwaysDialogResolution()
+                    } else if name == UIApplication.willEnterForegroundNotification {
+                        self?.checkSettingsReturnPermissions()
+                    }
                 }
             }
         }
@@ -414,6 +527,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         guard LocationStartDecision.shouldRequestAlwaysUpgrade(
                 status: mappedAuth, hasAskedAlways: hasAskedAlways) else { return }
         hasAskedAlways = true
+        awaitingAlwaysDialog = true
         locationManager.requestAlwaysAuthorization()
     }
 
@@ -426,6 +540,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         switch LocationStartDecision.action(for: mappedAuth) {
         case .requestWhenInUse:
             pendingTrackingStart = true
+            awaitingWhenInUseDialog = true
             locationManager.requestWhenInUseAuthorization()
         case .begin:
             beginTracking()
@@ -462,6 +577,36 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         enforceStandbyExpiryIfNeeded()
+        if isOnboardingFinished(),
+           let classified = Week1FunnelTelemetry.classifyLocationPermission(
+               status: manager.authorizationStatus,
+               accuracy: manager.accuracyAuthorization,
+               hasAskedAlways: hasAskedAlways
+           ) {
+            let stateKey = "\(classified.result.rawValue)|\(classified.background.rawValue)"
+            if awaitingWhenInUseDialog || awaitingAlwaysDialog {
+                awaitingWhenInUseDialog = false
+                awaitingAlwaysDialog = false
+                UserDefaults.standard.set(stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+                TelemetryManager.shared.trackLocationPermissionResult(
+                    result: classified.result,
+                    background: classified.background,
+                    surface: .start
+                )
+            } else {
+                let prev = UserDefaults.standard.string(forKey: OnboardingGate.lastReportedLocationStateKey)
+                if let prev, prev != stateKey {
+                    UserDefaults.standard.set(stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+                    TelemetryManager.shared.trackLocationPermissionResult(
+                        result: classified.result,
+                        background: classified.background,
+                        surface: .settingsReturn
+                    )
+                } else if prev == nil {
+                    UserDefaults.standard.set(stateKey, forKey: OnboardingGate.lastReportedLocationStateKey)
+                }
+            }
+        }
         if GroupRideManager.shared.state.isActive,
            mappedAuth == .denied || mappedAuth == .restricted {
             GroupRideManager.shared.updateLatestLocation(nil, moving: false, riding: currentRideId != nil)
@@ -582,6 +727,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             : nil
         currentRideId = newRide.id
         UserDefaults.standard.set(newRide.id.uuidString, forKey: Self.activeRideKey)
+        rideStartTapUptime = ProcessInfo.processInfo.systemUptime
+        hasEmittedRideFixOutcome = false
+        isCurrentRideFirstRide = !DataRepository.shared.hasCompletedRealRide()
         liveShareIntervalTracker.beginRide(rideId: newRide.id)
         if LiveSharingManager.shared.isActive {
             liveShareIntervalTracker.markLiveShareStarted(
@@ -688,15 +836,26 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     }
 
     private func requestTrackingNotification() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            BroadcastSubscription.sync()
-            let content = UNMutableNotificationContent()
-            content.title = "Tracking Ride"
-            content.body = "TrackMe is currently recording your route."
-            content.sound = nil
-            let request = UNNotificationRequest(identifier: "TrackingStarted", content: content, trigger: nil)
-            UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let wasNotDetermined = settings.authorizationStatus == .notDetermined
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                if wasNotDetermined {
+                    let result: Week1FunnelTelemetry.NotificationPermissionResult = granted ? .granted : .denied
+                    UserDefaults.standard.set(result.rawValue, forKey: Self.lastNotificationStateKey)
+                    TelemetryManager.shared.trackNotificationPermissionResult(
+                        result: result,
+                        surface: .start
+                    )
+                }
+                guard granted else { return }
+                BroadcastSubscription.sync()
+                let content = UNMutableNotificationContent()
+                content.title = "Tracking Ride"
+                content.body = "TrackMe is currently recording your route."
+                content.sound = nil
+                let request = UNNotificationRequest(identifier: "TrackingStarted", content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(request)
+            }
         }
     }
 
@@ -838,6 +997,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
         // Rebuild live state and continue the SAME ride so new points append to it.
         currentRideId = rideId
+        hasEmittedRideFixOutcome = !sorted.isEmpty
+        rideStartTapUptime = ProcessInfo.processInfo.systemUptime
+        isCurrentRideFirstRide = !DataRepository.shared.hasCompletedRealRide()
         liveShareIntervalTracker.bindExistingOrRestoreRide(rideId: rideId)
         if !LiveSharingManager.shared.isActive {
             liveShareIntervalTracker.markLiveShareEnded(at: last.timestamp)
@@ -934,9 +1096,11 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         let endedAt = endedAtOverride ?? Date()
         if let id = currentRideId {
             if discard {
+                emitRideNoFixIfNeeded()
                 liveShareIntervalTracker.clear()
                 DataRepository.shared.deleteRide(rideId: id)
             } else {
+                emitRideNoFixIfNeeded()
                 if LiveSharingManager.shared.isActive {
                     liveShareIntervalTracker.markLiveShareEnded(at: endedAt)
                 }
@@ -1114,6 +1278,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         )
 
         // Deliberately skips finishRide/ride_completed/reveal generation for an explicit start abort.
+        emitRideNoFixIfNeeded()
         liveShareIntervalTracker.clear()
         DataRepository.shared.deleteRide(rideId: id)
         currentRideId = nil
@@ -1173,6 +1338,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         )
 
         if let id = currentRideId {
+            emitRideNoFixIfNeeded()
             liveShareIntervalTracker.clear()
             DataRepository.shared.deleteRide(rideId: id)
         }
@@ -1504,6 +1670,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             }
 
             points.append(smoothedLocation)
+            emitRideFirstFixIfNeeded(accuracyMeters: smoothedLocation.horizontalAccuracy)
 
 
             // 5. Offline-First Database Write
@@ -1619,6 +1786,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             speed: currentSpeed,
             timestamp: location.timestamp
         ))
+        emitRideFirstFixIfNeeded(accuracyMeters: location.horizontalAccuracy)
         let checkpoint = RideAggregateSnapshot.live(distanceMeters: totalDistance,
             movingDurationMillis: durationInMillis, maxSpeedMps: maxSpeedMps, pointCount: points.count)
         DataRepository.shared.savePointBackground(rideId: rideId,

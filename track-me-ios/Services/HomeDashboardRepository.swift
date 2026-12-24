@@ -132,8 +132,10 @@ actor HomeDashboardWorker {
     /// doing so — samples staying out of every aggregate is the whole reason the empty state exists.
     /// One bounded fetch, no route points.
     func hasSampleRide() throws -> Bool {
+        // TASK-441: a QA fixture is a sample too, but isn't the onboarding sample.
+        let qaFixture = RideSource.qaFixture
         var descriptor = FetchDescriptor<Ride>(
-            predicate: #Predicate { $0.isSample && !$0.pendingDelete }
+            predicate: #Predicate { $0.isSample && !$0.pendingDelete && $0.source != qaFixture }
         )
         descriptor.fetchLimit = 1
         return try !modelContext.fetch(descriptor).isEmpty

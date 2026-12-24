@@ -36,6 +36,16 @@ final class DataRepository {
         return (try? ctx.fetch(FetchDescriptor<Ride>())) ?? []
     }
 
+    /// TASK-445: whether at least one completed non-sample local ride exists on this install.
+    func hasCompletedRealRide() -> Bool {
+        guard let ctx = container?.mainContext else { return false }
+        var descriptor = FetchDescriptor<Ride>(
+            predicate: #Predicate { !$0.isSample && !$0.pendingDelete && $0.endTime != nil }
+        )
+        descriptor.fetchLimit = 1
+        return ((try? ctx.fetchCount(descriptor)) ?? 0) > 0
+    }
+
     /// Every identifier that already represents a locally-present cloud ride:
     /// firestoreId (once set on upload) + id.uuidString (covers legacy rides whose
     /// doc id equals their UUID but whose firestoreId was never set).
@@ -196,6 +206,14 @@ final class DataRepository {
             await pendingWrites?.value
             guard self != nil else { return }
 
+            // TASK-440: achievement reconciles stand aside from here until `rideSaved` has run, so a
+            // flag or sign-in change meanwhile can't store this ride's awards silently.
+            let rideKey = rideId.uuidString
+            AchievementFinalizingGate.shared.begin(rideKey)
+            defer {
+                if AchievementFinalizingGate.shared.end(rideKey) { AchievementSyncHost.reconcile() }
+            }
+
             let context = ModelContext(container)
             let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
             do {
@@ -341,9 +359,11 @@ final class DataRepository {
             let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
             do {
                 guard let ride = try context.fetch(descriptor).first else { return }
-                context.delete(ride)
+                // TASK-443: also drains queued cloud deletes, which can be long rides.
+                RideRemoval.hide(ride)
                 try context.save()
                 HomeDashboardRepository.shared.invalidate()
+                RideRemoval.schedulePurge()
             } catch {
                 NSLog("TrackMe: failed to discard near-empty ride: %@", error.localizedDescription)
             }
@@ -358,7 +378,9 @@ final class DataRepository {
         let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
         guard let ride = try? context.fetch(descriptor).first else { return false }
         ride.pendingDelete = true
-        ride.refreshDashboardMetadata()
+        // TASK-443: `pendingDelete` only turns stats off. `refreshDashboardMetadata()` would also
+        // re-read every point for the route shape: seconds on the main thread for a long ride.
+        ride.qualifiesForStats = false
         do {
             try context.save()
             HomeDashboardRepository.shared.invalidate()
@@ -373,7 +395,8 @@ final class DataRepository {
     func restorePendingDelete(rideId: UUID) {
         guard let context = container?.mainContext else { return }
         let descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == rideId })
-        guard let ride = try? context.fetch(descriptor).first else { return }
+        // A ride the rider already deleted locally stays deleted (TASK-443).
+        guard let ride = try? context.fetch(descriptor).first, !ride.purgePending else { return }
         ride.pendingDelete = false
         ride.refreshDashboardMetadata()
         do {
@@ -386,7 +409,8 @@ final class DataRepository {
     }
 
     func pendingDeleteRides() -> [Ride] {
-        allRides().filter(\.pendingDelete)
+        // TASK-443: a hidden ride's cloud copy is already gone; only its local purge remains.
+        allRides().filter { $0.pendingDelete && !$0.purgePending }
     }
 
     /// Corrects titles created before persona-aware naming landed. Only known

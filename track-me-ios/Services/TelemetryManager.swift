@@ -164,6 +164,9 @@ class TelemetryManager {
     private var remoteAllowed: Bool = true
     private var configListener: ListenerRegistration?
     private var isInitialized = false
+    private static let onboardingStepsSentKey = "funnel.onboardingStepsSent"
+    var funnelCaptureSinkForTests: ((String, [String: Any]) -> Void)?
+    var funnelEnabledOverrideForTests: Bool?
     
     private init() {}
 
@@ -891,6 +894,95 @@ class TelemetryManager {
     func trackOnboardingCompleted(_ outcome: OnboardingOutcome) {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture("onboarding_completed", properties: outcome.telemetryProperties)
+    }
+
+    // MARK: - TASK-445: Week-1 funnel events (SCOPE_1.9.7 C2 step 2)
+
+    private func isFunnelTelemetryEnabled() -> Bool {
+        funnelEnabledOverrideForTests ?? shouldTrack()
+    }
+
+    private func emitFunnelEvent(_ name: String, _ properties: [String: Any]) {
+        if let sink = funnelCaptureSinkForTests {
+            sink(name, properties)
+        } else {
+            PostHogSDK.shared.capture(name, properties: properties)
+        }
+    }
+
+    func resetFunnelTestState(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: Self.onboardingStepsSentKey)
+        funnelCaptureSinkForTests = nil
+        funnelEnabledOverrideForTests = nil
+    }
+
+    func trackOnboardingStepViewed(step: String, stepIndex: Int, defaults: UserDefaults = .standard) {
+        guard isFunnelTelemetryEnabled() else { return }
+        var sent = defaults.stringArray(forKey: Self.onboardingStepsSentKey) ?? []
+        guard !sent.contains(step) else { return }
+        sent.append(step)
+        defaults.set(sent, forKey: Self.onboardingStepsSentKey)
+        emitFunnelEvent(
+            Week1FunnelTelemetry.eventOnboardingStepViewed,
+            Week1FunnelTelemetry.onboardingStepViewedProperties(step: step, stepIndex: stepIndex)
+        )
+    }
+
+    func trackLocationPermissionResult(
+        result: Week1FunnelTelemetry.LocationPermissionResult,
+        background: Week1FunnelTelemetry.BackgroundLocationState,
+        surface: Week1FunnelTelemetry.PermissionSurface
+    ) {
+        guard isFunnelTelemetryEnabled() else { return }
+        emitFunnelEvent(
+            Week1FunnelTelemetry.eventLocationPermissionResult,
+            Week1FunnelTelemetry.locationPermissionResultProperties(
+                result: result,
+                background: background,
+                surface: surface
+            )
+        )
+    }
+
+    func trackNotificationPermissionResult(
+        result: Week1FunnelTelemetry.NotificationPermissionResult,
+        surface: Week1FunnelTelemetry.PermissionSurface
+    ) {
+        guard isFunnelTelemetryEnabled() else { return }
+        emitFunnelEvent(
+            Week1FunnelTelemetry.eventNotificationPermissionResult,
+            Week1FunnelTelemetry.notificationPermissionResultProperties(result: result, surface: surface)
+        )
+    }
+
+    func trackRideFirstFix(
+        waitMillis: Double,
+        accuracyMeters: Double,
+        isFirstRide: Bool
+    ) {
+        guard isFunnelTelemetryEnabled() else { return }
+        emitFunnelEvent(
+            Week1FunnelTelemetry.eventRideFirstFix,
+            Week1FunnelTelemetry.rideFirstFixProperties(
+                waitMillis: waitMillis,
+                accuracyMeters: accuracyMeters,
+                isFirstRide: isFirstRide
+            )
+        )
+    }
+
+    func trackRideNoFix(
+        waitedMillis: Double,
+        isFirstRide: Bool
+    ) {
+        guard isFunnelTelemetryEnabled() else { return }
+        emitFunnelEvent(
+            Week1FunnelTelemetry.eventRideNoFix,
+            Week1FunnelTelemetry.rideNoFixProperties(
+                waitedMillis: waitedMillis,
+                isFirstRide: isFirstRide
+            )
+        )
     }
 
     // MARK: - 12. v1.9.3 Intent-First Live Share & Trusted Watchers (CIE-002 Parity)

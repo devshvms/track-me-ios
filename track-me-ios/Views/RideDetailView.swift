@@ -41,10 +41,16 @@ struct RideDetailView: View {
     @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
     @State private var cachedCumDistances: [Double] = []
+    /// TASK-444: whether any point has altitude; nil until the points are read.
+    @State private var rideHasAltitudeData: Bool? = nil
     @State private var cachedDisplayRuns: [[CLLocationCoordinate2D]] = []
     @State private var cachedOverviewClusters: [RouteMarkerCluster] = []
     @State private var cachedZoomedClusters: [RouteMarkerCluster] = []
     @State private var chartBuildTask: Task<Void, Never>? = nil
+    /// TASK-443: the first bounded chart model hasn't arrived yet. Until it does, a long ride shows
+    /// a placeholder rather than `CombinedMetricLineChart`, which plots every point (~57,600 marks
+    /// for 8 h) and held the main thread for ~30 s while the model was built in the background.
+    @State private var chartModelPending = true
     @State private var chartViewport: RideChartViewport = .full
     @State private var showAutoPauses = true
     @State private var expandedInspect = false
@@ -57,22 +63,29 @@ struct RideDetailView: View {
         earnedAwards = EarnedAwards.shown(for: ride, points: allPoints, achievements: achievementsEnabled, fastestSplits: fastestSplitsEnabled)
     }
 
+    /// TASK-443: sorted once per screen, not on every read (see `RideDetailPointCache`).
+    @State private var pointCache = RideDetailPointCache()
+
     /// Everything the device recorded, in order.
-    private var allPoints: [GPSPoint] {
-        guard let points = ride.points, !points.isEmpty else { return [] }
-        return points.sorted { $0.timestamp < $1.timestamp }
-    }
+    private var allPoints: [GPSPoint] { pointCache.all(for: ride) }
 
     /// TASK-257: the persona sets the gap rule's speed ceiling.
     private var ridePersona: RidePersona { ride.ridePersona }
 
     /// Contiguous stretches that were actually recorded — each drawn as a solid line.
     private var recordedRuns: [[GPSPoint]] {
-        RideGaps.recordedRuns(sortedPoints, persona: ridePersona)
+        let persona = ridePersona
+        return pointCache.memoized("runs.\(showFullRecording).\(persona.rawValue)", for: ride) {
+            RideGaps.recordedRuns(sortedPoints, persona: persona)
+        }
     }
 
     /// The joins between consecutive runs, drawn dashed. Two coordinates each.
     private var gapJoins: [[CLLocationCoordinate2D]] {
+        pointCache.memoized("joins.\(showFullRecording).\(ridePersona.rawValue)", for: ride) { computeGapJoins() }
+    }
+
+    private func computeGapJoins() -> [[CLLocationCoordinate2D]] {
         let runs = recordedRuns
         guard runs.count > 1 else { return [] }
         return (1..<runs.count).compactMap { index in
@@ -82,7 +95,7 @@ struct RideDetailView: View {
     }
 
     /// TASK-253: the stationary head and tail a rider did not mean to record.
-    private var trim: RideTrim { RideTrimmer.window(for: allPoints) }
+    private var trim: RideTrim { pointCache.trim(for: ride) }
 
     /// What the chart, map and scrubber draw.
     ///
@@ -92,10 +105,7 @@ struct RideDetailView: View {
     /// forgotten time was never in "Duration", and it belongs in "Total" because the ride did span
     /// that wall time.
     private var sortedPoints: [GPSPoint] {
-        let points = allPoints
-        let window = trim
-        guard !showFullRecording, window.isTrimmed, window.endIndex < points.count else { return points }
-        return Array(points[window.startIndex...window.endIndex])
+        pointCache.displayed(for: ride, full: showFullRecording)
     }
     
     private var cumulativeDistances: [Double] {
@@ -124,6 +134,10 @@ struct RideDetailView: View {
     }
     
     private var maxGForce: Double {
+        pointCache.memoized("maxG.\(showFullRecording)", for: ride) { computeMaxGForce() }
+    }
+
+    private func computeMaxGForce() -> Double {
         let pts = sortedPoints
         guard pts.count > 1 else { return 0.0 }
         var maxAccel = 0.0
@@ -222,7 +236,15 @@ struct RideDetailView: View {
                             return UnitFormatter.distance(meters: distances.isEmpty ? 0 : distances[safe], unit: unitSettings.unit)
                         }
 
-                        if rideInspectionEnabled, chartReadModel.isPlottable {
+                        if rideInspectionEnabled, chartModelPending, !chartReadModel.isPlottable,
+                           sortedPoints.count > RideDetailView.syncChartModelLimit {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color(UIColor.secondarySystemBackground))
+                                .frame(height: 190 + 24)
+                                .overlay(ProgressView())
+                                .padding(.horizontal)
+                                .padding(.top, 12)
+                        } else if rideInspectionEnabled, chartReadModel.isPlottable {
                             // The expand icon lives on the chart's legend row; this bar only appears
                             // when it has a chip or a zoom to reset, so no empty row sits under the map.
                             let hasAutoPauses = !chartReadModel.autoPauseIntervals.isEmpty
@@ -253,7 +275,8 @@ struct RideDetailView: View {
                                 onExpand: {
                                     TelemetryManager.shared.trackRideDetailExpanded(surface: "chart")
                                     expandedInspect = true
-                                }
+                                },
+                                accessibilityDescription: chartAccessibilityDescription
                             )
                             .padding(.horizontal)
                             .padding(.top, hasAutoPauses || chartViewport.isZoomed ? 0 : 12)
@@ -459,10 +482,12 @@ struct RideDetailView: View {
                 return
             }
 
-            modelContext.delete(ride)
+            // TASK-443: hide now, purge the points in the background once this screen is gone.
+            RideRemoval.hide(ride)
             do {
                 try modelContext.save()
                 HomeDashboardRepository.shared.invalidate()
+                RideRemoval.schedulePurge()
                 dismiss()
             } catch {
                 modelContext.rollback()
@@ -477,14 +502,49 @@ struct RideDetailView: View {
         }
     }
     
+    /// The solid route lines: each recorded run with at least two points (TASK-443: once per screen).
+    private var recordedRunLines: [[CLLocationCoordinate2D]] {
+        pointCache.memoized("runLines.\(showFullRecording).\(ridePersona.rawValue)", for: ride) {
+            recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
+        }
+    }
+
+    /// The inline chart's spoken summary (TASK-443: once per screen, display window and unit).
+    private var chartAccessibilityDescription: String {
+        let unit = unitSettings.unit
+        return pointCache.memoized("a11y.\(showFullRecording).\(unit)", for: ride) {
+            ChartAccessibility.description(points: sortedPoints, unit: unit)
+        }
+    }
+
+    /// The drawn route's coordinates (TASK-443: read from the points once per screen).
+    private var routeCoordinates: [CLLocationCoordinate2D] {
+        pointCache.memoized("coords.\(showFullRecording)", for: ride) { sortedPoints.map(\.coordinate) }
+    }
+
+    /// The drawn route's extent, for the map's camera and bounds (TASK-443: once per screen).
+    private var routeBounds: (minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) {
+        pointCache.memoized("bounds.\(showFullRecording)", for: ride) {
+            var minLat = Double.infinity, maxLat = -Double.infinity
+            var minLng = Double.infinity, maxLng = -Double.infinity
+            for c in routeCoordinates {
+                minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+                minLng = min(minLng, c.longitude); maxLng = max(maxLng, c.longitude)
+            }
+            guard minLat.isFinite, minLng.isFinite else { return (0, 0, 0, 0) }
+            return (minLat, maxLat, minLng, maxLng)
+        }
+    }
+
     @ViewBuilder
     var mapView: some View {
         if !sortedPoints.isEmpty {
-            let coordinates = sortedPoints.map { $0.coordinate }
-            let minLat = coordinates.map { $0.latitude }.min() ?? 0
-            let maxLat = coordinates.map { $0.latitude }.max() ?? 0
-            let minLng = coordinates.map { $0.longitude }.min() ?? 0
-            let maxLng = coordinates.map { $0.longitude }.max() ?? 0
+            let coordinates = routeCoordinates
+            let bounds = routeBounds
+            let minLat = bounds.minLat
+            let maxLat = bounds.maxLat
+            let minLng = bounds.minLng
+            let maxLng = bounds.maxLng
             
             let center = CLLocationCoordinate2D(
                 latitude: (minLat + maxLat) / 2,
@@ -537,7 +597,7 @@ struct RideDetailView: View {
                             : 5.0
                         let linesToDraw: [[CLLocationCoordinate2D]] = showRunWalkOverlay && !cachedDisplayRuns.isEmpty
                             ? cachedDisplayRuns
-                            : recordedRuns.filter { $0.count >= 2 }.map { $0.map(\.coordinate) }
+                            : recordedRunLines
 
                         ForEach(Array(linesToDraw.enumerated()), id: \.offset) { _, displayCoords in
                             if displayCoords.count >= 2 {
@@ -573,10 +633,10 @@ struct RideDetailView: View {
                                 )
                         }
                 
-                        Marker("Start", coordinate: coordinates.first!)
+                        Marker(LocalizationHelper.localized("Map Start"), coordinate: coordinates.first!)
                             .tint(BrandColor.primary)
                 
-                        Marker("Finish", coordinate: coordinates.last!)
+                        Marker(LocalizationHelper.localized("Finish"), coordinate: coordinates.last!)
                             .tint(BrandColor.destructive)
                 
                         if let idx = scrubIndex, idx < coordinates.count {
@@ -831,7 +891,15 @@ struct RideDetailView: View {
                     statItem(title: usesPace ? "Best Pace" : "Max Speed", value: peakText)
                     if let elevation = ride.elevationGainMeters {
                         Spacer()
-                        statItem(title: "Elevation Gain", value: formatElevation(elevation))
+                        if ElevationGainStat.showsFigure(hasAltitudeData: rideHasAltitudeData) {
+                            statItem(title: "Elevation Gain", value: formatElevation(elevation))
+                        } else {
+                            statItem(
+                                title: "Elevation Gain",
+                                value: ElevationGainStat.unavailableText,
+                                accessibilityValue: LocalizationHelper.localized("Unknown")
+                            )
+                        }
                     }
                     Spacer()
                     statItem(title: "Total", value: totalText)
@@ -848,7 +916,7 @@ struct RideDetailView: View {
         let aggregate = ride.aggregateSnapshot
         // TASK-253: the full recording. This card is a diagnostic about what the device captured,
         // so counting only the drawn window would make it lie about the thing it exists to report.
-        let gapCount = ChartAccessibility.signalGaps(points: allPoints).count
+        let gapCount = pointCache.memoized("signalGaps", for: ride) { ChartAccessibility.signalGaps(points: allPoints).count }
 
         VStack(alignment: .leading, spacing: 16) {
             DisclosureGroup(isExpanded: $showRecordingDetails) {
@@ -874,7 +942,7 @@ struct RideDetailView: View {
     }
     
     @ViewBuilder
-    func statItem(title: String, value: String) -> some View {
+    func statItem(title: String, value: String, accessibilityValue: String? = nil) -> some View {
         // TASK-252: the reserved second label line stays. It is what TASK-240 added to stop a
         // wrapping label pushing its value out of line with its neighbours', and dropping it to
         // save height would re-open that defect in exactly the locales that exposed it.
@@ -899,7 +967,7 @@ struct RideDetailView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(LocalizationHelper.localized(title))
-        .accessibilityValue(value)
+        .accessibilityValue(accessibilityValue ?? value)
     }
 
     private func formatElevation(_ meters: Double) -> String {
@@ -953,26 +1021,33 @@ struct RideDetailView: View {
         .accessibilityLabel(LocalizationHelper.localized(text))
     }
     
+    /// Up to this many samples the chart model is built inline; above it, in the background.
+    static let syncChartModelLimit = 512
+
     private func rebuildChartReadModel() {
         chartBuildTask?.cancel()
         chartBuildTask = nil
         let pts = sortedPoints
         cachedCumDistances = cumulativeDistancesFor(pts)
+        rideHasAltitudeData = pts.isEmpty ? nil : ElevationGainStat.hasAltitudeData(pts.lazy.map(\.altitude))
         rebuildRunWalkCache(pts: pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty
+            chartModelPending = false
             return
         }
         let rideStartMs = Int64((ride.startTime.timeIntervalSince1970 * 1_000.0).rounded())
         let samples = RideChartReadModel.snapshotSamples(from: pts)
-        if samples.count <= 512 {
+        if samples.count <= Self.syncChartModelLimit {
             chartReadModel = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+            chartModelPending = false
         } else {
             chartBuildTask = Task.detached(priority: .userInitiated) {
                 let built = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     chartReadModel = built
+                    chartModelPending = false
                 }
             }
         }

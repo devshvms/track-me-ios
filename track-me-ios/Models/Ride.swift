@@ -13,6 +13,10 @@ final class Ride {
     /// deliberately local-only: the uploader must not resurrect a ride while
     /// its deletion is queued (scope 1.7.3 §2, client-side cascade).
     var pendingDelete: Bool = false
+    /// TASK-443: the rider deleted this ride locally; it's hidden everywhere and its points are
+    /// purged in the background (`RideRemoval`). Always set together with `pendingDelete`, so every
+    /// existing exclusion (stats, upload, joins, awards) applies while the purge is outstanding.
+    var purgePending: Bool = false
     var firestoreId: String?
     /// The last committed cloud shape. It lets an offline delete reconstruct
     /// the child path without fetching the parent first.

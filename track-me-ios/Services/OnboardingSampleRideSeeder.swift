@@ -83,7 +83,9 @@ enum OnboardingSampleRideSeeder {
                 onboardingState: onboardingState
               ) else { return false }
 
-        var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.isSample })
+        // TASK-441: QA fixtures are samples too, but never stand in for the onboarding sample.
+        let qaFixture = RideSource.qaFixture
+        var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.isSample && $0.source != qaFixture })
         descriptor.fetchLimit = 1
         if try context.fetch(descriptor).isEmpty {
             let ride = OnboardingDemoFixture.makeRide(

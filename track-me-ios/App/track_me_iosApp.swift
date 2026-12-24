@@ -239,11 +239,19 @@ struct track_me_iosApp: App {
                                 onboardingState: state,
                                 title: LocalizationHelper.localized("Sample ride")
                             )
+                            #if DEBUG
+                            // TASK-441: `-qaImportFixtures` / `-qaDeleteFixtures` launch arguments.
+                            if !AppLaunchEnvironment.isUnitTesting {
+                                QaFixtureImporter.runLaunchArguments(context: sharedModelContainer.mainContext)
+                            }
+                            #endif
                             // TASK-422 Slice 2b: silent award recompute once the store is open, and
                             // again whenever a switch changes.
                             if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
+                                // TASK-443: finish deletes the app was killed in the middle of.
+                                RideRemoval.purgeQuietly(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()
                                 // Dismiss any Live Activity left over from a crash/force-quit.
                                 RideActivityManager.shared.endOrphanedActivities(

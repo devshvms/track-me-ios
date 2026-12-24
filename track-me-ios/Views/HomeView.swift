@@ -95,11 +95,17 @@ struct HomeView: View {
     }
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
+    /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
+    @State private var bottomChromeHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
         ZStack(alignment: .bottom) {
             mapLayer
+
+            // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
+            // own opacity and blur, so Apple's attribution at the bottom is never faded.
+            HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
 
             HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
 
@@ -278,6 +284,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, trackingManager.state == .idle ? 12 : 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
                 value: presentationMode
@@ -732,22 +739,25 @@ struct HomeView: View {
             isEnabled: isMapInteractive,
             onGesture: clearCameraFollow
         ))
-        // The idle map remains a real, parked backdrop, but its labels must not compete with
-        // the dashboard. Apply the blur to the map layer before HomeMapScrim in the parent ZStack.
-        .compositingGroup()
-        .blur(radius: presentationMode == .idleDashboard ? 14 : 0)
-        // TASK-244/249, shvm: the idle backdrop is ~90% transparent. The map fades toward the
-        // app background rather than being buried under more black — the spec's own amendment says
-        // "a heavier scrim would flatten it into grey", so the lever is the map's opacity, not the
-        // scrim's. HomeMapScrim drops to match; fading and then re-darkening would be grey by
-        // another route. `compositingGroup` above means this fades the composed layer once.
-        .opacity(presentationMode == .idleDashboard ? HomeMapScrim.idleMapOpacity : 1)
+        // TASK-446: keeps Apple's Maps logo and Legal link above the ride HUD. MapKit lays its
+        // attribution out inside the map's safe area, so padding the safe area moves it.
+        .safeAreaPadding(.bottom, HomeMapAttributionInset.bottom(
+            mode: presentationMode,
+            bottomChromeHeight: bottomChromeHeight
+        ))
         .ignoresSafeArea(edges: .top)
         .accessibilityLabel(LocalizationHelper.localized("Map"))
         .accessibilityHidden(!isMapInteractive)
     }
 
     private var dashboardLayer: some View {
+        dashboardDeck
+            // TASK-446: the deck ends above the attribution strip, so no card covers Apple's
+            // Maps logo or Legal link, scrolled or not.
+            .padding(.bottom, HomeIdleBackdrop.attributionStrip)
+    }
+
+    private var dashboardDeck: some View {
         HomeDashboardDeck(
             summary: dashboard.summary,
             isReconciling: dashboard.isReconciling,
@@ -1555,22 +1565,10 @@ private struct HomeMapScrim: View {
     let mode: HomePresentationMode
     let reduceMotion: Bool
 
-    /// TASK-249: how much of the idle backdrop map still shows — ~90% transparent, per shvm, raised
-    /// from the ~80% TASK-244 shipped. The brief is "glass like": street labels should not be
-    /// readable, but the road and route lines should still register as structure behind the deck.
-    ///
-    /// Alpha alone is what moves. The blur above already destroys small shapes while leaving long
-    /// lines legible — text is fine detail and dies first, roads are continuous strokes and survive
-    /// — so fading further trades brightness without flattening the structure. A heavier scrim
-    /// would grey the whole thing, the failure TASK-221's amendment named.
-    ///
-    /// Matches Android's `IDLE_MAP_ALPHA`.
-    static let idleMapOpacity: Double = 0.1
-
     var body: some View {
         LinearGradient(
             colors: mode == .idleDashboard
-                // The map is already faded to `idleMapOpacity`, so the scrim only has to give the
+                // HomeIdleMapScrim already fades the map to ~10%, so this only has to give the
                 // deck a little depth.
                 ? [.black.opacity(0.18), .black.opacity(0.06)]
                 : [.black.opacity(0.28), .black.opacity(0.08)],
@@ -1584,6 +1582,38 @@ private struct HomeMapScrim: View {
             reduceMotion ? nil : .linear(duration: 0.42),
             value: mode
         )
+    }
+}
+
+/// TASK-446: the app background at 90% over the full-strength idle map, clear over the strip at the
+/// bottom of the safe area, where MapKit draws Apple's Maps logo and Legal link (HomeIdleBackdrop).
+/// MapKit draws the map itself into the safe areas too (under the status bar and the tab bar), so
+/// those get the plain scrim and only the strip is clear.
+private struct HomeIdleMapScrim: View {
+    let isIdle: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scrim = Color(.systemBackground).opacity(HomeIdleBackdrop.scrimOpacity)
+            VStack(spacing: 0) {
+                scrim.frame(height: geometry.safeAreaInsets.top)
+                LinearGradient(
+                    stops: HomeIdleBackdrop.stops(height: geometry.size.height).map {
+                        Gradient.Stop(color: Color(.systemBackground).opacity($0.opacity), location: $0.location)
+                    },
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: geometry.size.height)
+                scrim.frame(height: geometry.safeAreaInsets.bottom)
+            }
+            .ignoresSafeArea()
+        }
+        .opacity(isIdle ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(reduceMotion ? nil : .linear(duration: 0.42), value: isIdle)
     }
 }
 
@@ -2358,6 +2388,8 @@ struct LiveShareActionDrawer: View {
 
     @State private var isOpen = false
     @State private var startedByUser = false
+    /// TASK-428: the map-control button and speed-dial, behind `rx_live_controls_v2`.
+    @State private var controlsV2 = FeatureFlagsManager.shared.isEnabled(.rxLiveControlsV2)
 
     var body: some View {
         Button {
@@ -2382,12 +2414,15 @@ struct LiveShareActionDrawer: View {
                         ProgressView().tint(BrandColor.navy900)
                     } else {
                         Image(systemName: baseSystemImage)
-                            .font(.title3.bold())
+                            .font(controlsV2 ? .title2 : .title3.bold())
+                            .dynamicTypeSize(...(controlsV2 ? Self.largestIconTypeSize : .accessibility5))
                     }
                 }
-                .foregroundStyle(BrandColor.navy900)
-                .frame(width: 54, height: 54)
-                .background(baseBackground, in: Circle())
+                .foregroundStyle(controlsV2 ? v2Foreground : BrandColor.navy900)
+                .frame(width: buttonSize, height: buttonSize)
+                .background(controlsV2 ? v2Background : AnyShapeStyle(baseBackground), in: Circle())
+                .contentShape(Circle())
+                .shadow(color: .black.opacity(controlsV2 ? 0.2 : 0), radius: 4, y: 2)
 
                 if isActive, !isOpen {
                     if activeViewers > 0 {
@@ -2410,8 +2445,26 @@ struct LiveShareActionDrawer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(baseAccessibilityLabel)
+        .overlay {
+            // TASK-428: a tap anywhere outside the speed-dial closes it, as Android's tap outside
+            // and Back do. Between the button and the stack, so a tap on the button closes it too.
+            // The catcher is far larger than any screen and centred on the button. VoiceOver skips
+            // it and closes the stack with the button or the escape gesture.
+            if isOpen, isAuthenticated, isActive, controlsV2 {
+                Color.clear
+                    .frame(width: Self.outsideTapCatcherSize, height: Self.outsideTapCatcherSize)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
-            if isOpen, isAuthenticated, isActive {
+            if isOpen, isAuthenticated, isActive, controlsV2 {
+                speedDial
+                    .offset(y: -(Self.v2Size + 12))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
+            } else if isOpen, isAuthenticated, isActive {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 6) {
                         Circle()
@@ -2460,8 +2513,11 @@ struct LiveShareActionDrawer: View {
                 .zIndex(20)
             }
         }
-        .frame(width: 54, height: 54)
+        .frame(width: buttonSize, height: buttonSize)
         .zIndex(20)
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            controlsV2 = FeatureFlagsManager.shared.isEnabled(.rxLiveControlsV2)
+        }
         .onChange(of: isStarting) { _, starting in
             if starting {
                 isOpen = false
@@ -2479,6 +2535,48 @@ struct LiveShareActionDrawer: View {
                 if !active { startedByUser = false }
             }
         }
+    }
+
+    // MARK: TASK-428 speed-dial (rx_live_controls_v2)
+
+    /// The map-control size; the shipped button is 54 pt.
+    static let v2Size: CGFloat = 48
+    /// Icons grow with Dynamic Type only this far, so they stay inside their 48 pt circles.
+    static let largestIconTypeSize: DynamicTypeSize = .xxLarge
+    /// Twice the longest screen side on any iPhone or iPad, so the catcher reaches every edge.
+    static let outsideTapCatcherSize: CGFloat = 4000
+    private var buttonSize: CGFloat { controlsV2 ? Self.v2Size : 54 }
+
+    /// State shows as colour: the map-control material while idle, sky blue while sharing.
+    private var v2Background: AnyShapeStyle {
+        if !isAuthenticated { return AnyShapeStyle(Color(.systemGray3).opacity(0.7)) }
+        if isOpen { return AnyShapeStyle(Color(.systemGray4)) }
+        if isActive || isStarting { return AnyShapeStyle(BrandColor.cyanBright) }
+        return AnyShapeStyle(.regularMaterial)
+    }
+
+    private var v2Foreground: Color {
+        if !isAuthenticated { return .secondary }
+        if isOpen { return .primary }
+        if isActive || isStarting { return BrandColor.navy900 }
+        return .primary
+    }
+
+    /// Viewer status, then the actions as map-control circles with caption chips, Stop on top.
+    private var speedDial: some View {
+        LiveShareSpeedDialStack(
+            activeViewers: activeViewers,
+            onAction: { action in
+                Haptics.impact(.medium)
+                withAnimation(.easeOut(duration: 0.18)) { isOpen = false }
+                switch action {
+                case .share: onShare()
+                case .copy: onCopy()
+                case .stop: onStop()
+                }
+            },
+            onClose: { withAnimation(.easeOut(duration: 0.18)) { isOpen = false } }
+        )
     }
 
     private var baseSystemImage: String {
@@ -2529,6 +2627,121 @@ struct LiveShareActionDrawer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(LocalizationHelper.localized(label))
+    }
+}
+
+/// TASK-428: the Live Share speed-dial's actions, in the two orders the spec sets.
+nonisolated enum LiveShareSpeedDialAction: CaseIterable, Hashable {
+    case share, copy, stop
+
+    /// Top to bottom on screen. Stop is farthest from the thumb, which rests on the button below.
+    static let visualOrder: [Self] = [.stop, .copy, .share]
+    /// The order screen readers use: the order of use, not the visual stack.
+    static let readingOrder: [Self] = [.share, .copy, .stop]
+    /// The viewer status is read before every action.
+    static let statusSortPriority = Double(readingOrder.count + 1)
+
+    /// SwiftUI reads higher priorities first.
+    var accessibilitySortPriority: Double {
+        Double(Self.readingOrder.count - (Self.readingOrder.firstIndex(of: self) ?? 0))
+    }
+
+    /// Existing strings only (TASK-428).
+    var labelKey: String {
+        switch self {
+        case .share: "Share link"
+        case .copy: "Copy link"
+        case .stop: "Stop sharing"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .share: "square.and.arrow.up"
+        case .copy: "doc.on.doc"
+        case .stop: "stop.fill"
+        }
+    }
+
+    var isDestructive: Bool { self == .stop }
+}
+
+/// TASK-428: the speed-dial drawn above the Live Share button: viewer status, then Stop (farthest
+/// from the thumb, extra 8 pt gap), Copy, Share. VoiceOver reads status, Share, Copy, Stop.
+struct LiveShareSpeedDialStack: View {
+    let activeViewers: Int
+    let onAction: (LiveShareSpeedDialAction) -> Void
+    let onClose: () -> Void
+
+    /// The stack's own width. It sits in an overlay on the 48 pt button, which offers only the
+    /// button's width; without this the captions truncate to nothing.
+    static let width: CGFloat = 280
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(activeViewers > 0 ? BrandColor.success : BrandColor.cyanBright)
+                    .frame(width: 8, height: 8)
+                Text(
+                    activeViewers > 0
+                        ? LocalizationHelper.formatted("%@ watching live", String(activeViewers))
+                        : LocalizationHelper.localized("No viewers yet — link active")
+                )
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+            .accessibilityElement(children: .combine)
+            .accessibilitySortPriority(LiveShareSpeedDialAction.statusSortPriority)
+
+            ForEach(LiveShareSpeedDialAction.visualOrder, id: \.self) { action in
+                speedDialRow(action)
+                    .padding(.bottom, action.isDestructive ? 8 : 0)
+                    .accessibilitySortPriority(action.accessibilitySortPriority)
+            }
+        }
+        .frame(width: Self.width, alignment: .trailing)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { onClose() }
+    }
+
+    private func speedDialRow(_ action: LiveShareSpeedDialAction) -> some View {
+        let label = LocalizationHelper.localized(action.labelKey)
+        let tint: Color = action.isDestructive ? BrandColor.destructiveText : .primary
+        return Button {
+            onAction(action)
+        } label: {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+                Image(systemName: action.systemImage)
+                    .font(.title3)
+                    .dynamicTypeSize(...LiveShareActionDrawer.largestIconTypeSize)
+                    .frame(width: LiveShareActionDrawer.v2Size, height: LiveShareActionDrawer.v2Size)
+                    .background(.regularMaterial, in: Circle())
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            }
+            .foregroundStyle(tint)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

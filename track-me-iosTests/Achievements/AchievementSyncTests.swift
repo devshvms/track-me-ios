@@ -30,6 +30,7 @@ final class AchievementSyncTests: XCTestCase {
         var complete: Bool
         var achievements: Bool
         var reported: [AchievementType] = []
+        let gate = AchievementFinalizingGate()
 
         init(_ rides: [AchievementRide], complete: Bool, achievements: Bool = true) {
             store = FakeStore(rides)
@@ -43,7 +44,8 @@ final class AchievementSyncTests: XCTestCase {
                 achievementsOn: { self.achievements },
                 fastestSplitsOn: { false },
                 historyComplete: { self.complete },
-                earned: { self.reported.append($0) }
+                earned: { self.reported.append($0) },
+                finalizing: gate
             )
         }
     }
@@ -111,5 +113,63 @@ final class AchievementSyncTests: XCTestCase {
         h.achievements = true
         XCTAssertEqual(try XCTUnwrap(h.sync.reconcile()).written, ["2"])
         XCTAssertTrue(h.reported.isEmpty)
+    }
+
+    // MARK: TASK-440: a flag, sign-in or cloud-count change while a ride is being finalized.
+
+    func testAReconcileDuringFinalizationStandsAsideSoTheSavedRideStillReportsItsAward() throws {
+        let h = Harness([run("1", 3_000), run("2", 3_500)], complete: true)
+        h.sync.reconcile()
+        h.store.writes.removeAll()
+
+        h.gate.begin("3")
+        // The save wrote the end time: ride 3 is now a finished Run in the store.
+        h.store.facts.append(run("3", 4_000))
+        // A switch flips before rideSaved. Before TASK-440 this stored ride 3's award silently.
+        XCTAssertNil(h.sync.reconcile())
+        XCTAssertTrue(h.store.writes.isEmpty, "nothing written while ride 3 is finalizing")
+
+        let outcome = try XCTUnwrap(h.sync.rideSaved(rideKey: "3"))
+        XCTAssertEqual(outcome.newlyEarned["3"], [.longestDistance])
+        XCTAssertEqual(h.reported, [.longestDistance])
+        XCTAssertTrue(h.gate.end("3"), "the skipped reconcile is owed a run")
+    }
+
+    func testASkippedReconcileIsOwedOnlyOnceTheLastFinalizingRideIsDone() throws {
+        let h = Harness([run("1", 3_000), run("2", 3_500)], complete: false)
+        h.gate.begin("3")
+        h.gate.begin("4")
+        h.store.facts.append(run("3", 4_000))
+        XCTAssertNil(h.sync.rideSaved(rideKey: "3"))
+
+        // The history completes (a sign-in) mid-finalize: the reconcile stands aside.
+        h.complete = true
+        XCTAssertNil(h.sync.reconcile())
+        XCTAssertFalse(h.gate.end("3"), "ride 4 is still finalizing")
+        XCTAssertTrue(h.gate.end("4"))
+        XCTAssertFalse(h.gate.end("4"), "owed once, not twice")
+
+        // The host's deferred reconcile catches up silently.
+        let outcome = try XCTUnwrap(h.sync.reconcile())
+        XCTAssertTrue(outcome.written.contains("3"))
+        XCTAssertTrue(h.reported.isEmpty, "a recompute never reports achievement_earned")
+    }
+
+    func testFinalizingWithNoReconcileInBetweenOwesNothing() {
+        let h = Harness([run("1", 3_000)], complete: true)
+        h.gate.begin("2")
+        XCTAssertFalse(h.gate.end("2"))
+        XCTAssertNotNil(h.sync.reconcile())
+    }
+
+    func testARefreshToldToSkipAfterReadingTheHistoryWritesNothing() {
+        let store = FakeStore([run("1", 3_000), run("2", 3_500)])
+        var asked = 0
+
+        let outcome = AchievementRecorder(store: store).refresh(fastestSplits: false, skipIf: { asked += 1; return true })
+
+        XCTAssertNil(outcome)
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(store.writes.isEmpty)
     }
 }

@@ -1,0 +1,6 @@
+TrackMe 1.9.7
+• Les longs trajets s’ouvrent bien plus vite dans Détails du Trajet, et leur suppression ne fige plus l’écran.
+• Les badges gagnés pendant un trajet sont désormais célébrés à la fin du trajet.
+• Détails du Trajet : sans données d’altitude, le dénivelé affiche « — » au lieu de 0 m.
+• Accueil : les cartes ne masquent plus l’attribution de la carte ni le logo TrackMe.
+• Corrections des textes en allemand et autres petites corrections.

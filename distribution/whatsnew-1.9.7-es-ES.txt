@@ -1,0 +1,6 @@
+TrackMe 1.9.7
+• Los viajes largos se abren mucho más rápido en Detalles del Viaje y borrarlos ya no congela la pantalla.
+• Las insignias que ganas en un viaje ahora se celebran al terminarlo.
+• Detalles del Viaje: sin datos de altitud, el desnivel muestra «—» en lugar de 0 m.
+• Inicio: las tarjetas ya no tapan la atribución del mapa ni la marca TrackMe.
+• Correcciones de textos en alemán y otras mejoras.

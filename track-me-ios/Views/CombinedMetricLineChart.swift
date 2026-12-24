@@ -98,7 +98,8 @@ enum CombinedMetricChartPolicy {
 /// Reusable speed/elevation chart shared by ride detail and the onboarding history demo.
 struct CombinedMetricLineChart: View {
     static var speedSeriesName: String { LocalizationHelper.localized("Speed") }
-    static var altitudeSeriesName: String { LocalizationHelper.localized("Altitude") }
+    // TASK-449: its own key, because "Elevation" alone is the gain label in German ("Höhenmeter").
+    static var altitudeSeriesName: String { LocalizationHelper.localized("Chart Elevation") }
 
     let points: [GPSPoint]
     let scrubIndex: Int?

@@ -133,6 +133,9 @@ struct RideBoundedInspectionChart: View {
     /// Inline only: an expand icon at the right end of the legend row, replacing the standalone
     /// expand row that sat between the map and the chart (SCOPE_1.9.6 §4 "Ride Details polish" 1).
     var onExpand: (() -> Void)? = nil
+    /// TASK-443: the chart's spoken summary, when the caller already has it. Building it walks and
+    /// sorts every point, which on an 8 h ride cost ~0.2 s on every redraw.
+    var accessibilityDescription: String? = nil
 
     @ObservedObject private var unitSettings = UnitSettings.shared
     @State private var pinchStartViewport: RideChartViewport? = nil
@@ -173,7 +176,7 @@ struct RideBoundedInspectionChart: View {
                 if showAltitude {
                     HStack(spacing: 5) {
                         Circle().fill(BrandColor.chartAltitude).frame(width: 8, height: 8)
-                        Text(LocalizationHelper.localized("Altitude"))
+                        Text(CombinedMetricLineChart.altitudeSeriesName)
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(.secondary)
                     }
@@ -396,7 +399,7 @@ struct RideBoundedInspectionChart: View {
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(12)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ChartAccessibility.description(points: points, unit: unitSettings.unit))
+            .accessibilityLabel(accessibilityDescription ?? ChartAccessibility.description(points: points, unit: unitSettings.unit))
             .accessibilityValue(accessibilityValueText(activePause: activePause))
             .accessibilityAction(named: Text(LocalizationHelper.localized("Zoom in"))) {
                 viewport = viewport.zoomIn(anchorFraction: readModel.fraction(forRawIndex: scrubIndex))
@@ -734,10 +737,10 @@ private struct SplitRideMapPane: View {
                         )
                 }
                 if let first = coordinates.first {
-                    Marker("Start", coordinate: first).tint(BrandColor.primary)
+                    Marker(LocalizationHelper.localized("Map Start"), coordinate: first).tint(BrandColor.primary)
                 }
                 if let last = coordinates.last {
-                    Marker("Finish", coordinate: last).tint(BrandColor.destructive)
+                    Marker(LocalizationHelper.localized("Finish"), coordinate: last).tint(BrandColor.destructive)
                 }
                 if let idx = scrubIndex, coordinates.indices.contains(idx) {
                     Annotation("Scrubber", coordinate: coordinates[idx]) {
