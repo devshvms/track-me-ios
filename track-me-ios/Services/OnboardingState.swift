@@ -103,6 +103,12 @@ nonisolated final class OnboardingDwellAccumulator {
 protocol OnboardingTelemetryClient {
     func updateLocalConsent(_ enabled: Bool)
     func trackOnboardingCompleted(_ outcome: OnboardingOutcome)
+    func trackOnboardingStepViewed(step: String, stepIndex: Int, defaults: UserDefaults)
+    func trackLocationPermissionResult(
+        result: Week1FunnelTelemetry.LocationPermissionResult,
+        background: Week1FunnelTelemetry.BackgroundLocationState,
+        surface: Week1FunnelTelemetry.PermissionSurface
+    )
 }
 
 extension TelemetryManager: OnboardingTelemetryClient {}
@@ -113,6 +119,9 @@ enum OnboardingGate {
     static let lastVersionKey = "onboarding.lastLaunchedVersion"
     static let startHintSeenKey = "onboarding.legacyStartHintSeen"
     static let completedAtMillisKey = "onboarding.completedAtMillis"
+    static let pendingViewedStepsKey = "onboarding.pendingViewedSteps"
+    static let pendingLocationResultsKey = "onboarding.pendingLocationResults"
+    static let lastReportedLocationStateKey = "funnel.lastLocationPermissionState"
 
     static func resolve(
         stored: String?,
@@ -134,7 +143,10 @@ enum OnboardingGate {
         let previousVersion = defaults.string(forKey: lastVersionKey)
         let persisted = bundle.bundleIdentifier
             .flatMap { defaults.persistentDomain(forName: $0) } ?? [:]
-        let gateKeys = Set([stateKey, attemptsKey, lastVersionKey, startHintSeenKey, completedAtMillisKey])
+        let gateKeys = Set([
+            stateKey, attemptsKey, lastVersionKey, startHintSeenKey, completedAtMillisKey,
+            pendingViewedStepsKey, pendingLocationResultsKey, lastReportedLocationStateKey
+        ])
         let hasExistingPreferences = persisted.keys.contains { !gateKeys.contains($0) }
         let wasUpdated = previousVersion.map { $0 != currentVersion } ?? false
         let state = resolve(
@@ -175,6 +187,26 @@ enum OnboardingGate {
         complete(outcome, defaults: defaults, telemetry: TelemetryManager.shared)
     }
 
+    static func recordStepViewed(stepIndex: Int, defaults: UserDefaults = .standard) {
+        var existing = defaults.stringArray(forKey: pendingViewedStepsKey) ?? []
+        let key = String(stepIndex)
+        guard !existing.contains(key) else { return }
+        existing.append(key)
+        defaults.set(existing, forKey: pendingViewedStepsKey)
+    }
+
+    static func recordLocationPermissionResult(
+        result: Week1FunnelTelemetry.LocationPermissionResult,
+        background: Week1FunnelTelemetry.BackgroundLocationState,
+        surface: Week1FunnelTelemetry.PermissionSurface,
+        defaults: UserDefaults = .standard
+    ) {
+        var existing = defaults.stringArray(forKey: pendingLocationResultsKey) ?? []
+        existing.append("\(result.rawValue)|\(background.rawValue)|\(surface.rawValue)")
+        defaults.set(existing, forKey: pendingLocationResultsKey)
+        defaults.set("\(result.rawValue)|\(background.rawValue)", forKey: lastReportedLocationStateKey)
+    }
+
     @MainActor
     static func complete(
         _ outcome: OnboardingOutcome,
@@ -187,6 +219,27 @@ enum OnboardingGate {
         OnboardingSampleRideSeeder.request(defaults: defaults)
         defaults.set(outcome.analyticsOptIn, forKey: "enableTelemetry")
         telemetry.updateLocalConsent(outcome.analyticsOptIn)
+
+        let pendingSteps = (defaults.stringArray(forKey: pendingViewedStepsKey) ?? [])
+            .compactMap { Int($0) }
+        for index in pendingSteps {
+            if let step = Week1FunnelTelemetry.OnboardingStep(rawValue: index) {
+                telemetry.trackOnboardingStepViewed(step: step.id, stepIndex: step.rawValue, defaults: defaults)
+            }
+        }
+        let pendingLocations = defaults.stringArray(forKey: pendingLocationResultsKey) ?? []
+        for entry in pendingLocations {
+            let parts = entry.split(separator: "|").map(String.init)
+            if parts.count == 3,
+               let result = Week1FunnelTelemetry.LocationPermissionResult(rawValue: parts[0]),
+               let background = Week1FunnelTelemetry.BackgroundLocationState(rawValue: parts[1]),
+               let surface = Week1FunnelTelemetry.PermissionSurface(rawValue: parts[2]) {
+                telemetry.trackLocationPermissionResult(result: result, background: background, surface: surface)
+            }
+        }
+        defaults.removeObject(forKey: pendingViewedStepsKey)
+        defaults.removeObject(forKey: pendingLocationResultsKey)
+
         telemetry.trackOnboardingCompleted(outcome)
         if defaults.object(forKey: completedAtMillisKey) == nil {
             defaults.set(NSNumber(value: nowMillis), forKey: completedAtMillisKey)

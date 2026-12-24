@@ -131,6 +131,18 @@ private final class TelemetrySpy: OnboardingTelemetryClient {
     func trackOnboardingCompleted(_ outcome: OnboardingOutcome) {
         calls.append("capture:\(defaults.bool(forKey: "enableTelemetry"))")
     }
+
+    func trackOnboardingStepViewed(step: String, stepIndex: Int, defaults: UserDefaults) {
+        calls.append("step:\(step):\(stepIndex)")
+    }
+
+    func trackLocationPermissionResult(
+        result: Week1FunnelTelemetry.LocationPermissionResult,
+        background: Week1FunnelTelemetry.BackgroundLocationState,
+        surface: Week1FunnelTelemetry.PermissionSurface
+    ) {
+        calls.append("loc:\(result.rawValue):\(background.rawValue):\(surface.rawValue)")
+    }
 }
 
 final class OnboardingSetupPolicyTests: XCTestCase {

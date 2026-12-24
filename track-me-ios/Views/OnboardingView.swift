@@ -68,6 +68,7 @@ struct OnboardingView: View {
                 startedAt = Date()
             }
             furthestPage = max(furthestPage, page.rawValue)
+            OnboardingGate.recordStepViewed(stepIndex: page.rawValue)
             let now = ProcessInfo.processInfo.systemUptime
             if scenePhase == .active {
                 dwellTracker.resume(page: page.rawValue, at: now)
@@ -345,6 +346,7 @@ struct OnboardingView: View {
 
     private func move(to next: OnboardingPage) {
         dwellTracker.enter(page: next.rawValue, at: ProcessInfo.processInfo.systemUptime)
+        OnboardingGate.recordStepViewed(stepIndex: next.rawValue)
         withAnimation(.easeInOut(duration: 0.2)) {
             page = next
             furthestPage = max(furthestPage, next.rawValue)
@@ -492,10 +494,19 @@ private final class OnboardingPermissionModel: NSObject, ObservableObject, CLLoc
     @Published private(set) var notificationsGranted = false
 
     private let locationManager = CLLocationManager()
+    private var awaitingDialogResult = false
+    private var lastObservedLocationKey: String?
 
     override init() {
         super.init()
         locationStatus = locationManager.authorizationStatus
+        if let initial = Week1FunnelTelemetry.classifyLocationPermission(
+            status: locationManager.authorizationStatus,
+            accuracy: locationManager.accuracyAuthorization,
+            hasAskedAlways: false
+        ) {
+            lastObservedLocationKey = "\(initial.result.rawValue)|\(initial.background.rawValue)"
+        }
         locationManager.delegate = self
     }
 
@@ -508,11 +519,13 @@ private final class OnboardingPermissionModel: NSObject, ObservableObject, CLLoc
     }
 
     func requestLocationPermission() {
+        awaitingDialogResult = true
         locationManager.requestWhenInUseAuthorization()
     }
 
     func refreshLocation() {
         locationStatus = locationManager.authorizationStatus
+        recordLocationStateIfChanged(surface: .settingsReturn)
     }
 
     func refreshNotifications() async {
@@ -522,6 +535,34 @@ private final class OnboardingPermissionModel: NSObject, ObservableObject, CLLoc
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         locationStatus = manager.authorizationStatus
+        if awaitingDialogResult, manager.authorizationStatus != .notDetermined {
+            awaitingDialogResult = false
+            recordLocationStateIfChanged(surface: .onboarding, forceEmit: true)
+        } else {
+            recordLocationStateIfChanged(surface: .settingsReturn)
+        }
+    }
+
+    private func recordLocationStateIfChanged(
+        surface: Week1FunnelTelemetry.PermissionSurface,
+        forceEmit: Bool = false
+    ) {
+        guard let classified = Week1FunnelTelemetry.classifyLocationPermission(
+            status: locationManager.authorizationStatus,
+            accuracy: locationManager.accuracyAuthorization,
+            hasAskedAlways: false
+        ) else { return }
+        let key = "\(classified.result.rawValue)|\(classified.background.rawValue)"
+        if forceEmit || (lastObservedLocationKey != nil && lastObservedLocationKey != key) {
+            lastObservedLocationKey = key
+            OnboardingGate.recordLocationPermissionResult(
+                result: classified.result,
+                background: classified.background,
+                surface: surface
+            )
+        } else if lastObservedLocationKey == nil {
+            lastObservedLocationKey = key
+        }
     }
 }
 
