@@ -31,6 +31,7 @@ struct ContentView: View {
         flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
     )
     @State private var reportedLaunchView = false
+    @State private var visitClock = HomeViewVisitClock()
     @State private var tabScrollToTopRequest = 0
     // TASK-226. Per-tab so double-tapping History cannot pop Settings as a side effect.
     @State private var tabDoubleTap = TabDoubleTapDetector()
@@ -39,6 +40,20 @@ struct ContentView: View {
 
     private var onboardingState: OnboardingState {
         OnboardingState(rawValue: onboardingStateRaw) ?? .legacy
+    }
+
+    /// Starts or ends a timed visit to Home (`home_view_session`) after anything it reads changes.
+    private func updateHomeVisit(onScreen: Bool = true) {
+        let visible = HomeViewVisitClock.visibleView(
+            homeView,
+            onHomeTab: onScreen && selectedTab == .home,
+            appActive: scenePhase == .active,
+            recording: trackingManager.state != .idle,
+            flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+        )
+        if let session = visitClock.update(visibleView: visible, now: ProcessInfo.processInfo.systemUptime) {
+            TelemetryManager.shared.trackHomeView(session)
+        }
     }
 
     /// The toggle's binding. Only the person's own switch reports `home_view_switched`; the
@@ -101,6 +116,12 @@ struct ContentView: View {
             HomeViewTelemetry.atLaunch(homeView, flagOn: flagOn, assignment: assignment)
                 .forEach(TelemetryManager.shared.trackHomeView)
         }
+        .onAppear { updateHomeVisit() }
+        .onDisappear { updateHomeVisit(onScreen: false) }
+        .onChange(of: selectedTab) { _, _ in updateHomeVisit() }
+        .onChange(of: homeView) { _, _ in updateHomeVisit() }
+        .onChange(of: scenePhase) { _, _ in updateHomeVisit() }
+        .onChange(of: trackingManager.state) { _, _ in updateHomeVisit() }
         .onChange(of: scenePhase) { _, phase in
             // The flag can change while the app is away; off shows Classic and hides the toggle.
             guard phase == .active else { return }

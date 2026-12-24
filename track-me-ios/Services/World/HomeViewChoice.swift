@@ -178,3 +178,33 @@ nonisolated enum HomeViewTelemetry {
         }
     }
 }
+
+/// Times visits to Home for `home_view_session` (§7; §8 reads "time on Home per visit").
+///
+/// A visit is the idle Home in the foreground: the Home tab selected, the app active and no ride
+/// recording (a ride shows the same screen in both views, so it says nothing about the view).
+/// It ends when any of those stops, and switching views ends one visit and starts the next.
+/// Nothing while `rx_home_world` is off, like the other home view events.
+nonisolated struct HomeViewVisitClock: Sendable {
+    nonisolated struct Visit: Equatable, Sendable {
+        let view: HomeViewKind
+        let since: TimeInterval
+    }
+
+    private(set) var current: Visit?
+
+    /// The view a person is visiting now, or nil when no visit counts.
+    static func visibleView(_ view: HomeViewKind, onHomeTab: Bool, appActive: Bool, recording: Bool,
+                            flagOn: Bool) -> HomeViewKind? {
+        flagOn && onHomeTab && appActive && !recording ? view : nil
+    }
+
+    /// Call whenever anything `visibleView` reads changes, with a monotonic clock. Returns the
+    /// session for the visit that just ended, if one did.
+    mutating func update(visibleView: HomeViewKind?, now: TimeInterval) -> HomeViewTelemetryEvent? {
+        if current?.view == visibleView { return nil }
+        let ended = current.map { HomeViewTelemetry.session($0.view, seconds: max(0, now - $0.since)) }
+        current = visibleView.map { Visit(view: $0, since: now) }
+        return ended
+    }
+}

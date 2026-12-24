@@ -143,4 +143,32 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(HomeViewTelemetry.toggled(from: .classic, to: .classic, flagOn: true), [])
         XCTAssertEqual(HomeViewTelemetry.toggled(from: .gamified, to: .classic, flagOn: false), [])
     }
+
+    // MARK: home_view_session
+
+    func testAVisitIsTheIdleHomeInTheForegroundWithTheFlagOn() {
+        XCTAssertEqual(HomeViewVisitClock.visibleView(.gamified, onHomeTab: true, appActive: true, recording: false, flagOn: true), .gamified)
+        XCTAssertNil(HomeViewVisitClock.visibleView(.gamified, onHomeTab: false, appActive: true, recording: false, flagOn: true), "History or Settings")
+        XCTAssertNil(HomeViewVisitClock.visibleView(.classic, onHomeTab: true, appActive: false, recording: false, flagOn: true), "background")
+        XCTAssertNil(HomeViewVisitClock.visibleView(.classic, onHomeTab: true, appActive: true, recording: true, flagOn: true), "a ride")
+        XCTAssertNil(HomeViewVisitClock.visibleView(.classic, onHomeTab: true, appActive: true, recording: false, flagOn: false))
+    }
+
+    func testAVisitReportsItsViewAndBucketWhenItEnds() {
+        var clock = HomeViewVisitClock()
+        XCTAssertNil(clock.update(visibleView: .classic, now: 100))
+        XCTAssertNil(clock.update(visibleView: .classic, now: 130), "the same visit carries on")
+        XCTAssertEqual(clock.update(visibleView: nil, now: 145),
+                       HomeViewTelemetryEvent(name: "home_view_session", properties: ["view": "classic", "seconds": "30_120"]))
+        XCTAssertNil(clock.current)
+        XCTAssertNil(clock.update(visibleView: nil, now: 200), "no visit, nothing to end")
+    }
+
+    func testSwitchingViewsEndsOneVisitAndStartsTheNext() {
+        var clock = HomeViewVisitClock()
+        _ = clock.update(visibleView: .classic, now: 0)
+        XCTAssertEqual(clock.update(visibleView: .gamified, now: 8)?.properties, ["view": "classic", "seconds": "lt10"])
+        XCTAssertEqual(clock.current, HomeViewVisitClock.Visit(view: .gamified, since: 8))
+        XCTAssertEqual(clock.update(visibleView: nil, now: 300)?.properties, ["view": "gamified", "seconds": "gt120"])
+    }
 }
