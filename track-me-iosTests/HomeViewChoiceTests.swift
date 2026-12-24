@@ -67,4 +67,64 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(HomeViewToggle.title(for: .classic), "2026")
         XCTAssertEqual(HomeViewToggle.title(for: .gamified), "2027")
     }
+
+    // MARK: TASK-461 cohort and assignment
+
+    func testCohortIsNewOnlyForAFreshInstall() {
+        XCTAssertEqual(HomeViewChoice.cohort(onboarding: .pending, previousVersion: nil, currentVersion: "1.9.8"), .new)
+        XCTAssertEqual(HomeViewChoice.cohort(onboarding: .pending, previousVersion: "1.9.8", currentVersion: "1.9.8"), .new,
+                       "a 1.9.8 install that hasn't finished onboarding")
+        XCTAssertEqual(HomeViewChoice.cohort(onboarding: .legacy, previousVersion: nil, currentVersion: "1.9.8"), .existing)
+        XCTAssertEqual(HomeViewChoice.cohort(onboarding: .done, previousVersion: "1.9.7", currentVersion: "1.9.8"), .existing)
+        XCTAssertEqual(HomeViewChoice.cohort(onboarding: .pending, previousVersion: "1.9.7", currentVersion: "1.9.8"), .existing,
+                       "installed earlier, never finished onboarding")
+    }
+
+    func testTheCohortAndItsDrawAreRecordedOnceForTheLifeOfTheInstall() {
+        let store = HomeViewStore(defaults: defaults)
+        XCTAssertEqual(store.recordCohortIfNeeded(onboarding: .pending, previousVersion: nil, currentVersion: "1.9.8",
+                                                  drawsGamified: { true }), .new)
+        XCTAssertEqual(store.assignedDefault, .gamified)
+        // Later launches change nothing, whatever onboarding or the coin says by then.
+        XCTAssertEqual(store.recordCohortIfNeeded(onboarding: .done, previousVersion: "1.9.8", currentVersion: "1.9.9",
+                                                  drawsGamified: { false }), .new)
+        XCTAssertEqual(HomeViewStore(defaults: defaults).assignedDefault, .gamified)
+        XCTAssertEqual(HomeViewStore(defaults: defaults).cohort, .new)
+    }
+
+    func testExistingUsersDrawClassicAndNewInstallsDrawEitherView() {
+        XCTAssertEqual(HomeViewChoice.drawDefault(cohort: .existing, drawsGamified: { true }), .classic)
+        XCTAssertEqual(HomeViewChoice.drawDefault(cohort: .new, drawsGamified: { true }), .gamified)
+        XCTAssertEqual(HomeViewChoice.drawDefault(cohort: .new, drawsGamified: { false }), .classic)
+        let draws = (0..<400).map { _ in HomeViewChoice.drawDefault(cohort: .new, drawsGamified: { Bool.random() }) }
+        let gamified = draws.filter { $0 == .gamified }.count
+        XCTAssertTrue((120...280).contains(gamified), "about half: \(gamified) of 400")
+    }
+
+    func testTheDrawOnlyCountsOnceTheDefaultIsConfirmed() {
+        XCTAssertFalse(HomeViewChoice.assignmentPolicyConfirmed, "pending shvm (§6)")
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified), .classic)
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified, policyConfirmed: true), .gamified)
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: nil, policyConfirmed: true), .classic)
+    }
+
+    func testAssignmentIsReportedOnceAndOnlyWhenItIsReallyTheDefault() {
+        let store = HomeViewStore(defaults: defaults)
+        store.recordCohortIfNeeded(onboarding: .pending, previousVersion: nil, currentVersion: "1.9.8", drawsGamified: { true })
+        XCTAssertNil(store.assignmentToReport(flagOn: true, policyConfirmed: false))
+        XCTAssertNil(store.assignmentToReport(flagOn: false, policyConfirmed: true))
+        XCTAssertEqual(store.assignmentToReport(flagOn: true, policyConfirmed: true),
+                       HomeViewTelemetryEvent(name: "experiment_assigned",
+                                              properties: ["name": "home_view", "default": "gamified", "cohort": "new"]))
+        XCTAssertNil(store.assignmentToReport(flagOn: true, policyConfirmed: true), "once per install")
+    }
+
+    func testHomeViewEventsUseTheCodeNamesAndBuckets() {
+        XCTAssertEqual(HomeViewTelemetry.shown(.gamified, source: .toggle).properties, ["view": "gamified", "source": "toggle"])
+        XCTAssertEqual(HomeViewTelemetry.switched(from: .classic, to: .gamified),
+                       HomeViewTelemetryEvent(name: "home_view_switched", properties: ["from": "classic", "to": "gamified"]))
+        XCTAssertEqual(HomeViewTelemetry.session(.classic, seconds: 45).properties, ["view": "classic", "seconds": "30_120"])
+        XCTAssertEqual([0, 9.9, 10, 29.9, 30, 120, 120.5, 4000].map(HomeViewTelemetry.sessionBucket),
+                       ["lt10", "lt10", "10_30", "10_30", "30_120", "30_120", "gt120", "gt120"])
+    }
 }

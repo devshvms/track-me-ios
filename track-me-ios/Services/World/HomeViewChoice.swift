@@ -7,9 +7,18 @@ nonisolated enum HomeViewKind: String, CaseIterable, Sendable {
     case classic, gamified
 }
 
+/// New 1.9.8 installs and existing users (§6 Default view, §8: "The fair comparison is new
+/// installs by their assigned default view").
+nonisolated enum HomeViewCohort: String, Sendable {
+    case new, existing
+}
+
 /// The person's choice, remembered on the device and working offline (§6).
 nonisolated struct HomeViewStore: @unchecked Sendable {
     static let choiceKey = "home_view_choice"
+    static let cohortKey = "home_view_cohort"
+    static let assignedDefaultKey = "home_view_assigned_default"
+    static let assignmentReportedKey = "home_view_assignment_reported"
     /// Debug builds only: forces a view for QA (`rx_home_world_force`, §6).
     static let forceKey = "rx_home_world_force"
 
@@ -25,6 +34,38 @@ nonisolated struct HomeViewStore: @unchecked Sendable {
 
     func remember(_ view: HomeViewKind) {
         defaults.set(view.rawValue, forKey: Self.choiceKey)
+    }
+
+    var cohort: HomeViewCohort? {
+        defaults.string(forKey: Self.cohortKey).flatMap(HomeViewCohort.init(rawValue:))
+    }
+
+    /// The default this install drew (§6: "kept for the life of the install").
+    var assignedDefault: HomeViewKind? {
+        defaults.string(forKey: Self.assignedDefaultKey).flatMap(HomeViewKind.init(rawValue:))
+    }
+
+    /// Records the cohort and the default it draws at the first launch of 1.9.8, and never again.
+    /// Whether a phone is a new install can only be told then, so it's recorded whatever the
+    /// default policy turns out to be. Call it right after `OnboardingGate.resolveAtLaunch()`,
+    /// with the version `resolveAtLaunch` found before it wrote the current one.
+    @discardableResult
+    func recordCohortIfNeeded(onboarding: OnboardingState, previousVersion: String?, currentVersion: String,
+                              drawsGamified: () -> Bool = { Bool.random() }) -> HomeViewCohort {
+        if let cohort { return cohort }
+        let cohort = HomeViewChoice.cohort(onboarding: onboarding, previousVersion: previousVersion, currentVersion: currentVersion)
+        defaults.set(cohort.rawValue, forKey: Self.cohortKey)
+        defaults.set(HomeViewChoice.drawDefault(cohort: cohort, drawsGamified: drawsGamified).rawValue, forKey: Self.assignedDefaultKey)
+        return cohort
+    }
+
+    /// `experiment_assigned` once per install, the first time its drawn default is really the
+    /// default: the policy confirmed and the flag on. Nil every other time.
+    func assignmentToReport(flagOn: Bool, policyConfirmed: Bool) -> HomeViewTelemetryEvent? {
+        guard flagOn, policyConfirmed, !defaults.bool(forKey: Self.assignmentReportedKey),
+              let cohort, let assignedDefault else { return nil }
+        defaults.set(true, forKey: Self.assignmentReportedKey)
+        return HomeViewTelemetry.experimentAssigned(defaultView: assignedDefault, cohort: cohort)
     }
 
     /// Nil in release builds whatever is stored, so QA overrides can't reach users.
@@ -44,6 +85,28 @@ nonisolated enum HomeViewChoice {
     /// which is also what the flag-off state shows.
     static let unconfirmedDefault: HomeViewKind = .classic
 
+    /// Flips to true when shvm confirms §6's default; until then every install defaults to
+    /// Classic, though each one's cohort and draw are already recorded.
+    static let assignmentPolicyConfirmed = false
+
+    /// New 1.9.8 install, or an existing user: someone who launched an earlier version, or whom
+    /// onboarding already counts as existing (`legacy`) or done.
+    static func cohort(onboarding: OnboardingState, previousVersion: String?, currentVersion: String) -> HomeViewCohort {
+        if onboarding == .legacy || onboarding == .done { return .existing }
+        if let previousVersion, !previousVersion.isEmpty, previousVersion != currentVersion { return .existing }
+        return .new
+    }
+
+    /// §6 as proposed: new installs draw 50/50, existing users get Classic.
+    static func drawDefault(cohort: HomeViewCohort, drawsGamified: () -> Bool) -> HomeViewKind {
+        cohort == .new && drawsGamified() ? .gamified : .classic
+    }
+
+    /// The default in force: the install's draw once the policy is confirmed, Classic until then.
+    static func defaultView(assigned: HomeViewKind?, policyConfirmed: Bool = assignmentPolicyConfirmed) -> HomeViewKind {
+        policyConfirmed ? (assigned ?? .classic) : unconfirmedDefault
+    }
+
     /// The toggle shows only while `rx_home_world` is on.
     static func showsToggle(flagOn: Bool, forced: HomeViewKind?) -> Bool {
         flagOn && forced == nil
@@ -59,6 +122,45 @@ nonisolated enum HomeViewChoice {
     }
 
     static func effective(flags: FeatureFlagsManager = .shared, store: HomeViewStore = HomeViewStore()) -> HomeViewKind {
-        effective(flagOn: flags.isEnabled(.rxHomeWorld), forced: store.forced, stored: store.stored)
+        effective(flagOn: flags.isEnabled(.rxHomeWorld), forced: store.forced, stored: store.stored,
+                  defaultView: defaultView(assigned: store.assignedDefault))
+    }
+}
+
+/// The home view's events (§6 assignment, §7), enums and buckets only. Code and telemetry keep
+/// the names classic and gamified (§6).
+nonisolated struct HomeViewTelemetryEvent: Equatable, Sendable {
+    let name: String
+    let properties: [String: String]
+}
+
+nonisolated enum HomeViewTelemetry {
+    nonisolated enum Source: String, Sendable { case launch, toggle }
+
+    static func experimentAssigned(defaultView: HomeViewKind, cohort: HomeViewCohort) -> HomeViewTelemetryEvent {
+        HomeViewTelemetryEvent(name: "experiment_assigned",
+                               properties: ["name": "home_view", "default": defaultView.rawValue, "cohort": cohort.rawValue])
+    }
+
+    static func shown(_ view: HomeViewKind, source: Source) -> HomeViewTelemetryEvent {
+        HomeViewTelemetryEvent(name: "home_view_shown", properties: ["view": view.rawValue, "source": source.rawValue])
+    }
+
+    static func switched(from: HomeViewKind, to: HomeViewKind) -> HomeViewTelemetryEvent {
+        HomeViewTelemetryEvent(name: "home_view_switched", properties: ["from": from.rawValue, "to": to.rawValue])
+    }
+
+    static func session(_ view: HomeViewKind, seconds: TimeInterval) -> HomeViewTelemetryEvent {
+        HomeViewTelemetryEvent(name: "home_view_session", properties: ["view": view.rawValue, "seconds": sessionBucket(seconds)])
+    }
+
+    /// §7: lt10, 10_30, 30_120, gt120.
+    static func sessionBucket(_ seconds: TimeInterval) -> String {
+        switch seconds {
+        case ..<10: return "lt10"
+        case ..<30: return "10_30"
+        case ...120: return "30_120"
+        default: return "gt120"
+        }
     }
 }
