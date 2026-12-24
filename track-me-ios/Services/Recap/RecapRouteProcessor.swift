@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreLocation
 
 /// One recap trip's line (SCOPE_1.9.8 §13). It is always the rider's own recorded track, never an
@@ -28,6 +29,21 @@ nonisolated struct RecapRoute {
             points += run
         }
         return (points, gapSegments)
+    }
+
+    /// The shape for a route card (§13: walks, runs and short rides become route cards at their
+    /// city, with no map under them): the flattened points fitted into 0.08…0.92 of a unit box with
+    /// one scale for both axes, as Android's card and the share cards do. Indices match
+    /// `flattened`, so its `gapSegments` hold here too. Nil when there's nothing to draw.
+    var cardShape: [CGPoint]? {
+        let points = flattened.points
+        guard points.count >= 2,
+              let projection = RouteProjection.fit(points.map { TemplateCoordinate(latitude: $0.latitude, longitude: $0.longitude) },
+                                                   in: CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)) else { return nil }
+        return points.map {
+            let p = projection.project(TemplateCoordinate(latitude: $0.latitude, longitude: $0.longitude))
+            return CGPoint(x: min(1, max(0, p.x)), y: min(1, max(0, p.y)))
+        }
     }
 }
 

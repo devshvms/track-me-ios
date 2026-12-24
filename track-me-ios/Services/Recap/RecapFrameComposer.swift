@@ -50,6 +50,10 @@ struct RecapTrip {
     /// the app's language from `RecapPlaceResolver`. Empty draws nothing.
     var countryFlag: String = ""
     var countryName: String = ""
+    /// Walks, runs and short rides draw as a card at their city instead of a route over the map
+    /// (§13). `cardShape` is `RecapRoute.cardShape` (unit box); its gaps are `gapSegments`.
+    var isRouteCard = false
+    var cardShape: [CGPoint]?
 }
 
 /// The preview's switches (§13: hide place names, hide the country label). The export uses the
@@ -153,14 +157,22 @@ final class RecapFrameComposer {
         } else if t < shot.drawEnd {
             let f = CGFloat((t - shot.drawStart) / (shot.drawEnd - shot.drawStart))
             drawKeyframe(c, kf, zoom: 1, alpha: 1, w, h)
-            drawRoute(c, kf, trip: shot.tripIndex, fraction: f, w, h, zoom: 1, head: true)
+            if drawsAsCard(shot.tripIndex, kf) {
+                drawRouteCard(c, trips[shot.tripIndex], fraction: f, w, h)
+            } else {
+                drawRoute(c, kf, trip: shot.tripIndex, fraction: f, w, h, zoom: 1, head: true)
+            }
         } else {
             let p = CGFloat((t - shot.drawEnd) / (shot.holdEnd - shot.drawEnd))
             let zoom = 1 + 0.05 * p
             drawKeyframe(c, kf, zoom: zoom, alpha: 1, w, h)
-            drawRoute(c, kf, trip: shot.tripIndex, fraction: 1, w, h, zoom: zoom, head: false)
-            if let pill = destinationPill(at: t), let end = routeEnd(kf, trip: shot.tripIndex, w, h, zoom: zoom) {
-                drawBubble(pill, centerX: end.x, baselineY: end.y - w * 0.07, size: w * 0.034, accent: false)
+            if drawsAsCard(shot.tripIndex, kf) {
+                drawRouteCard(c, trips[shot.tripIndex], fraction: 1, w, h)
+            } else {
+                drawRoute(c, kf, trip: shot.tripIndex, fraction: 1, w, h, zoom: zoom, head: false)
+                if let pill = destinationPill(at: t), let end = routeEnd(kf, trip: shot.tripIndex, w, h, zoom: zoom) {
+                    drawBubble(pill, centerX: end.x, baselineY: end.y - w * 0.07, size: w * 0.034, accent: false)
+                }
             }
         }
     }
@@ -210,6 +222,7 @@ final class RecapFrameComposer {
         guard options.showPlaceNames, t < plan.outroStart,
               !plan.overviews.contains(where: { t >= $0.start && t < $0.end }),
               let shot = plan.trips.last(where: { t >= $0.flyStart }), t >= shot.drawEnd else { return nil }
+        guard !trips[shot.tripIndex].isRouteCard else { return nil }   // the card's title carries the place
         let pill = trips[shot.tripIndex].destination.trimmingCharacters(in: .whitespacesAndNewlines)
         return pill.isEmpty ? nil : pill
     }
@@ -362,6 +375,56 @@ final class RecapFrameComposer {
             if past { break }
         }
         return (solid, dashed, head)
+    }
+
+    /// A card when the trip is one (§13), or when its map route can't be drawn in this shot.
+    private func drawsAsCard(_ trip: Int, _ kf: RecapKeyframe) -> Bool {
+        trips[trip].isRouteCard || (kf.routes[trip]?.count ?? 0) < 2
+    }
+
+    /// The card's title: the place (flag and city), or the trip's date and type with place names
+    /// off or no place known.
+    func routeCardTitle(_ trip: RecapTrip) -> String {
+        let place = trip.destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        return options.showPlaceNames && !place.isEmpty ? place : trip.hudLine
+    }
+
+    /// A route card at the trip's city, as on Android: the place, the route shape drawn up to
+    /// `fraction` with gaps dashed, and the km counter. Without a shape (all of it trimmed for
+    /// privacy) it's a short card with just the title and km.
+    private func drawRouteCard(_ c: CGContext, _ trip: RecapTrip, fraction: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+        let shape = trip.cardShape ?? []
+        let hasShape = shape.count >= 2
+        let cardW = w * 0.44
+        let cardH = hasShape ? w * 0.46 : w * 0.22
+        let card = CGRect(x: (w - cardW) / 2, y: hasShape ? h * 0.34 : h * 0.41, width: cardW, height: cardH)
+        c.setFillColor(UIColor(red: 16 / 255, green: 20 / 255, blue: 27 / 255, alpha: 228 / 255).cgColor)
+        c.addPath(UIBezierPath(roundedRect: card, cornerRadius: w * 0.035).cgPath)
+        c.fillPath()
+        let pad = w * 0.03
+        drawText(routeCardTitle(trip), origin: CGPoint(x: card.minX + pad, y: card.minY + pad), size: w * 0.028, bold: true)
+        if hasShape {
+            let box = CGRect(x: card.minX + pad, y: card.minY + w * 0.08, width: cardW - 2 * pad, height: cardH - w * 0.19)
+            let m = CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY)
+            let placed = shape.map { $0.applying(m) }
+            let cum = Self.cumulativeLengths(placed)
+            let paths = Self.routePaths(placed, gapSegments: trip.gapSegments, cumulative: cum,
+                                        upTo: (cum.last ?? 0) * min(1, max(0, fraction)), transform: .identity)
+            let color = personaColor(trip.persona).cgColor
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            c.addPath(paths.solid); c.setStrokeColor(UIColor.white.withAlphaComponent(0.43).cgColor); c.setLineWidth(w * 0.015); c.strokePath()
+            c.addPath(paths.solid); c.setStrokeColor(color); c.setLineWidth(w * 0.008); c.strokePath()
+            if !paths.dashed.isEmpty {
+                c.saveGState()
+                c.setLineCap(.butt)
+                c.setLineDash(phase: 0, lengths: [w * 0.012, w * 0.009])
+                c.addPath(paths.dashed); c.setStrokeColor(color); c.setLineWidth(w * 0.0035); c.strokePath()
+                c.restoreGState()
+            }
+        }
+        drawText(String(format: "+%.1f %@", trip.km * Double(min(1, max(0, fraction))), text.kmUnit),
+                 origin: CGPoint(x: card.minX + pad, y: card.maxY - pad - w * 0.05), size: w * 0.042, bold: true)
     }
 
     private func routeEnd(_ kf: RecapKeyframe, trip: Int, _ w: CGFloat, _ h: CGFloat, zoom: CGFloat) -> CGPoint? {
