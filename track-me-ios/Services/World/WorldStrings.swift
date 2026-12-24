@@ -74,9 +74,15 @@ enum WorldStrings {
         "navSettings": "Settings",
     ]
 
+    /// App strings the native HUD shows but the world never needs, so `forWorld` leaves them out.
+    static let hudKeys: [String: String] = [
+        "hud_this_week": "This week",
+        "hud_change_activity": "Change activity",
+    ]
+
     /// One string in the app language (or `localeCode`), with iOS placeholders (`%1$@`).
     static func text(_ id: String, localeCode: String? = nil) -> String? {
-        guard let key = catalogKeys[id] ?? reusedKeys[id] else { return nil }
+        guard let key = catalogKeys[id] ?? reusedKeys[id] ?? hudKeys[id] else { return nil }
         return LocalizationHelper.localized(key, localeCode: localeCode)
     }
 

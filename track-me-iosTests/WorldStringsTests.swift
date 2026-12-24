@@ -79,6 +79,14 @@ final class WorldStringsTests: XCTestCase {
         XCTAssertEqual(world.count, 49 + 9)
     }
 
+    func testHudOnlyStringsResolveButStayOutOfTheWorld() {
+        XCTAssertEqual(WorldStrings.text("hud_this_week", localeCode: "de"), "Diese Woche")
+        XCTAssertEqual(WorldStrings.text("hud_change_activity", localeCode: "de"), "Aktivität ändern")
+        let world = WorldStrings.forWorld(localeCode: "de")
+        XCTAssertNil(world["hud_this_week"])
+        XCTAssertNil(world["hud_change_activity"])
+    }
+
     // MARK: Helpers
 
     private func repoFile(_ relativePath: String) throws -> URL {

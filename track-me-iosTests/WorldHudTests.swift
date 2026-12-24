@@ -11,9 +11,9 @@ final class WorldHudTests: XCTestCase {
         catalog = try WorldCatalog.bundled()
     }
 
-    private func content(_ minutes: Double, week: (Int, Int) = (0, 3), watchers: Int = 0, lang: String = "en") -> WorldHudContent {
+    private func content(_ minutes: Double, week: (Int, Int) = (0, 3), lang: String = "en") -> WorldHudContent {
         WorldHudContent(progress: catalog.progress(atMinutes: minutes), catalog: catalog,
-                        weekDone: week.0, weekGoal: week.1, autoNotifyWatchers: watchers, localeCode: lang)
+                        weekDone: week.0, weekGoal: week.1, localeCode: lang)
     }
 
     func testDayZeroInEnglishMatchesThePrototype() {
@@ -28,9 +28,9 @@ final class WorldHudTests: XCTestCase {
         XCTAssertEqual(hud.nextDetail, "10 min to go")
         XCTAssertEqual(hud.segmentFraction, 0)
         XCTAssertNil(hud.cairnLine)
-        XCTAssertNil(hud.liveShareBadge)
+        XCTAssertEqual(hud.levelFraction, 0)
         XCTAssertEqual(hud.accessibilitySummary, "Starter, The Coast. Next: Lighthouse in 10 minutes. 0 of 3 outings this week.")
-        XCTAssertEqual(hud.labels, .init(history: "History", groups: "Groups", liveShare: "Live share", community: "Community", settings: "Settings"))
+        XCTAssertEqual(hud.labels, .init(history: "History", settings: "Settings", thisWeek: "This week", changeActivity: "Change activity"))
     }
 
     func testMinutesToGoRoundUpAndTheBarTracksTheSegment() {
@@ -48,7 +48,7 @@ final class WorldHudTests: XCTestCase {
         XCTAssertEqual(hud.cairnLine, "Nächster Steinmann in 40 Min.")
         XCTAssertEqual(hud.levelSubtitle, "Rote Wüste · 14 von 23")
         XCTAssertEqual(hud.weekRingText, "2/3")
-        XCTAssertEqual(hud.labels.groups, "Gruppen")
+        XCTAssertEqual(hud.labels.history, WorldStrings.text("navHistory", localeCode: "de"))
     }
 
     func testSummitShowsTheLaunchInsteadOfANextCheckpoint() {
@@ -66,15 +66,16 @@ final class WorldHudTests: XCTestCase {
         XCTAssertEqual(content(0, week: (4, 9)).weekRingText, "4/7")
     }
 
-    func testLiveShareBadgeCountsAutoNotifyWatchers() {
-        let hud = content(0, watchers: 2)
-        XCTAssertEqual(hud.liveShareBadge, 2)
-        XCTAssertEqual(hud.liveShareBadgeAccessibility, "2 trusted watchers get an automatic alert")
-        XCTAssertNil(content(0, watchers: -1).liveShareBadge)
+    func testLevelRingTracksTheCurrentLevel() {
+        // Level 2 runs from 120 to 600 minutes, as the canvas's "164 of 600 minutes" badge.
+        XCTAssertEqual(content(164).levelIndex, 1)
+        XCTAssertEqual(content(164).levelFraction, 44.0 / 480.0, accuracy: 0.0001)
+        XCTAssertEqual(content(120).levelFraction, 0, accuracy: 0.0001)
+        XCTAssertEqual(content(1_000_000).levelFraction, 1, "the top level stays full")
     }
 
     func testKickerLetterSpacingIsLatinOnly() {
-        typealias Hud = WorldHudView<EmptyView>
+        typealias Hud = WorldHudStyle
         XCTAssertEqual(Hud.kickerTracking(for: "NEXT CHECKPOINT"), 1.3)
         XCTAssertEqual(Hud.kickerTracking(for: "NÄCHSTER CHECKPOINT"), 1.3)
         XCTAssertEqual(Hud.kickerTracking(for: "PROCHAIN POINT D'ÉTAPE"), 1.3)
@@ -85,11 +86,33 @@ final class WorldHudTests: XCTestCase {
 
     func testRenderedHudForVisualReview() throws {
         for (name, minutes, lang) in [("hud-en-day0", 0.0, "en"), ("hud-de-desert", 2600.0, "de"), ("hud-hi-summit", 9000.0, "hi")] {
-            let view = WorldHudView(content: content(minutes, week: (1, 3), watchers: 2, lang: lang)) {
+            let view = WorldHudView(
+                content: content(minutes, week: (1, 3), lang: lang),
+                lastTrip: WorldTripPostcard(kicker: "Last trip · Sun", title: "Walk · 3.2 km", accessibilityLabel: "Walk, 3.2 km, Sunday"),
+                weekLines: ["24.6 km", "1 h 42 moving"],
+                topCard: WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
+                                      actionTitle: "Watch", accessibilityLabel: "Your December recap is ready"),
+                toggle: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: "2026").padding(.horizontal, 16).frame(minHeight: 44)
+                        Text(verbatim: "2027").padding(.horizontal, 16).frame(minHeight: 44)
+                            .background(Capsule().fill(Color(red: 0.16, green: 0.71, blue: 0.96))).foregroundStyle(.black)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(3)
+                    .background(Capsule().fill(Color.black.opacity(0.8)))
+                },
+                activityChip: {
+                    Label { Text(verbatim: "Walk") } icon: { Image(systemName: "figure.walk") }
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(Capsule().fill(Color.black.opacity(0.85)))
+                }
+            ) {
                 Circle()
                     .fill(RadialGradient(colors: [Color(red: 0.38, green: 0.80, blue: 0.98), Color(red: 0.05, green: 0.56, blue: 0.85)],
                                          center: .init(x: 0.5, y: 0.3), startRadius: 0, endRadius: 50))
-                    .frame(width: 88, height: 88)
+                    .frame(width: 84, height: 84)
                     .overlay(Text(verbatim: "Start").font(.headline).foregroundStyle(.white))
             }
             .frame(width: 393, height: 852)

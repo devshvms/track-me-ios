@@ -6,13 +6,16 @@ import Foundation
 struct WorldHudContent: Equatable {
     struct Labels: Equatable {
         let history: String
-        let groups: String
-        let liveShare: String
-        let community: String
         let settings: String
+        /// The This week postcard's title.
+        let thisWeek: String
+        /// VoiceOver hint on the activity chip beside Start.
+        let changeActivity: String
     }
 
     let levelIndex: Int
+    /// The level badge's ring: how far through the current level, 0...1 (1 at the top level).
+    let levelFraction: Double
     let levelName: String
     /// "The Coast · 1 of 23"
     let levelSubtitle: String
@@ -34,13 +37,9 @@ struct WorldHudContent: Equatable {
     let cairnLine: String?
     /// Read first by VoiceOver, before the HUD controls.
     let accessibilitySummary: String
-    /// Watchers on Auto-notify; nil hides the badge.
-    let liveShareBadge: Int?
-    let liveShareBadgeAccessibility: String?
     let labels: Labels
 
-    init(progress: WorldProgress, catalog: WorldCatalog, weekDone: Int, weekGoal: Int,
-         autoNotifyWatchers: Int, localeCode: String? = nil) {
+    init(progress: WorldProgress, catalog: WorldCatalog, weekDone: Int, weekGoal: Int, localeCode: String? = nil) {
         let code = localeCode ?? LocalizationHelper.selectedLanguageCode
         func text(_ id: String) -> String { WorldStrings.text(id, localeCode: code) ?? id }
         func format(_ id: String, _ arguments: String...) -> String {
@@ -60,6 +59,13 @@ struct WorldHudContent: Equatable {
         let regionName = text("world_region_\(progress.region)")
 
         levelIndex = max(0, progress.level - 1)
+        let levels = catalog.levels.sorted { $0.minMinutes < $1.minMinutes }
+        if let current = levels.last(where: { $0.level == progress.level }),
+           let nextLevel = levels.first(where: { $0.minMinutes > current.minMinutes }) {
+            levelFraction = min(max((progress.minutes - current.minMinutes) / (nextLevel.minMinutes - current.minMinutes), 0), 1)
+        } else {
+            levelFraction = 1
+        }
         self.levelName = levelName
         levelSubtitle = "\(regionName) · " + format("world_n_of_total", number(progress.checkpointsDone), number(progress.of))
         self.weekDone = done
@@ -88,15 +94,11 @@ struct WorldHudContent: Equatable {
         }
         cairnLine = progress.minutesToCairn.map { format("world_next_cairn", minutesToGo($0)) }
 
-        let watchers = max(0, autoNotifyWatchers)
-        liveShareBadge = watchers > 0 ? watchers : nil
-        liveShareBadgeAccessibility = watchers > 0 ? format("world_auto_notify_badge_a11y", number(watchers)) : nil
         labels = Labels(
             history: text("navHistory"),
-            groups: text("hub_groups"),
-            liveShare: text("hub_live_share"),
-            community: text("navCommunity"),
-            settings: text("navSettings")
+            settings: text("navSettings"),
+            thisWeek: text("hud_this_week"),
+            changeActivity: text("hud_change_activity")
         )
     }
 }
