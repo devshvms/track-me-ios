@@ -49,7 +49,8 @@ nonisolated struct LiveRideJoined: Equatable, Sendable {
 /// merged from what this phone started and what the relays say (`LiveRideMerge`). The twin of
 /// Android's `LiveRideManager` (#88).
 ///
-/// Call `relaysChanged()` whenever the live share or the group changes.
+/// `startObservingRelays()` re-reads the relays whenever they change; `relaysChanged()` does it
+/// once. `LiveRideManager.coupled()` is the app's manager over its own relays.
 @Observable
 final class LiveRideManager {
     private(set) var state = LiveRideState()
@@ -138,6 +139,28 @@ final class LiveRideManager {
         case .none: break
         }
         report(LiveRideTelemetry.left(reason: reason, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
+    }
+
+    /// Re-reads the relays every time something `relays` reads changes. The relays are
+    /// `@Observable`, so this follows them without polling.
+    func startObservingRelays() {
+        withObservationTracking {
+            _ = relays()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.relaysChanged()
+                self?.startObservingRelays()
+            }
+        }
+    }
+
+    /// The app's Live ride over its own live share and group relays.
+    static func coupled(liveShare: LiveSharingManager = .shared, groups: GroupRideManager = .shared) -> LiveRideManager {
+        let manager = LiveRideManager(
+            backend: CoupledLiveRideBackend(liveShare: liveShare, groups: groups),
+            relays: { (liveShare.liveRideSnapshot, groups.state, groups.endNotice) })
+        manager.startObservingRelays()
+        return manager
     }
 
     private func setLocal(_ next: LiveRideState) {

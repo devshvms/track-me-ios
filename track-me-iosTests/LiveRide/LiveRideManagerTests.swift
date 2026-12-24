@@ -175,6 +175,31 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertEqual(backend.calls, ["join ABCD2345", "leave"])
     }
 
+    @MainActor @Observable
+    final class ObservableRelays {
+        var share = LiveShareSnapshot()
+        var group = GroupSessionState()
+    }
+
+    func testObservingTheRelaysFollowsThemWithoutBeingAsked() async throws {
+        let source = ObservableRelays()
+        let manager = LiveRideManager(backend: backend, relays: { (source.share, source.group, nil) },
+                                      nowMillis: { [now] in now }, report: { [unowned self] in events.append($0) })
+        manager.startObservingRelays()
+        source.group = liveGroup(riders: 3, leader: false)
+        try await waitFor { manager.state.ridersCount == 3 }
+        XCTAssertEqual(manager.state.role, .joinedRider, "a group still live after a relaunch")
+        source.group.roster.removeLast()
+        try await waitFor { manager.state.ridersCount == 2 }
+        source.group = GroupSessionState()
+        try await waitFor { manager.state == LiveRideState() }
+    }
+
+    private func waitFor(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(condition(), "timed out", file: file, line: line)
+    }
+
     func testStoppingWithNothingRunningDoesNothing() async {
         let manager = makeManager()
         await manager.stopOrLeave()
