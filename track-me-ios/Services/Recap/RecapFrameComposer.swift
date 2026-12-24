@@ -43,6 +43,9 @@ struct RecapTrip {
     let persona: RidePersona
     let destination: String
     let hudLine: String
+    /// Segments of the trip's points that cross a recording gap (`RecapRoute.flattened`): index
+    /// `i` is the segment from point `i` to `i + 1`, drawn as a thin dashed straight line.
+    var gapSegments: Set<Int> = []
 }
 
 struct RecapText {
@@ -258,9 +261,42 @@ final class RecapFrameComposer {
             return v
         }()
         let target = (cum.last ?? 0) * min(1, max(0, fraction))
-        let m = cover(kf, zoom: zoom, w, h)
-        let path = CGMutablePath()
-        var headPoint = CGPoint.zero
+        let paths = Self.routePaths(pts, gapSegments: trips[trip].gapSegments, cumulative: cum, upTo: target,
+                                    transform: cover(kf, zoom: zoom, w, h))
+        let headPoint = paths.head
+        let color = personaColor(trips[trip].persona).cgColor
+        c.setLineCap(.round)
+        c.setLineJoin(.round)
+        c.addPath(paths.solid); c.setStrokeColor(UIColor.white.withAlphaComponent(0.43).cgColor); c.setLineWidth(w * 0.018); c.strokePath()
+        c.addPath(paths.solid); c.setStrokeColor(color); c.setLineWidth(w * 0.009); c.strokePath()
+        if !paths.dashed.isEmpty {
+            // §13: a gap in a recording is a thin dashed straight line.
+            c.saveGState()
+            c.setLineCap(.butt)
+            c.setLineDash(phase: 0, lengths: [w * 0.014, w * 0.010])
+            c.addPath(paths.dashed); c.setStrokeColor(UIColor.white.withAlphaComponent(0.6).cgColor); c.setLineWidth(w * 0.007); c.strokePath()
+            c.addPath(paths.dashed); c.setStrokeColor(color); c.setLineWidth(w * 0.0035); c.strokePath()
+            c.restoreGState()
+        }
+        if head {
+            c.setFillColor(UIColor.white.cgColor)
+            c.fillEllipse(in: CGRect(x: headPoint.x - w * 0.026, y: headPoint.y - w * 0.026, width: w * 0.052, height: w * 0.052))
+            c.setFillColor(personaColor(trips[trip].persona).cgColor)
+            c.fillEllipse(in: CGRect(x: headPoint.x - w * 0.02, y: headPoint.y - w * 0.02, width: w * 0.04, height: w * 0.04))
+            drawText(String(format: "+%.1f %@", trips[trip].km * Double(fraction), text.kmUnit),
+                     origin: CGPoint(x: headPoint.x + w * 0.04, y: headPoint.y - w * 0.06), size: w * 0.03, bold: true)
+        }
+    }
+
+    /// The route drawn up to `target` (a length along the whole line, gaps included): recorded
+    /// runs in `solid`, the straight segments across gaps in `dashed`, and where the head is.
+    /// The head travels the gaps too, so the draw keeps an even pace.
+    static func routePaths(_ pts: [CGPoint], gapSegments: Set<Int>, cumulative cum: [CGFloat], upTo target: CGFloat,
+                           transform m: CGAffineTransform) -> (solid: CGPath, dashed: CGPath, head: CGPoint) {
+        let solid = CGMutablePath()
+        let dashed = CGMutablePath()
+        var head = CGPoint.zero
+        var previous = CGPoint.zero
         for i in pts.indices {
             var p = pts[i]
             let past = i > 0 && cum[i] > target
@@ -270,22 +306,20 @@ final class RecapFrameComposer {
                 p = CGPoint(x: pts[i - 1].x + (p.x - pts[i - 1].x) * k, y: pts[i - 1].y + (p.y - pts[i - 1].y) * k)
             }
             let q = p.applying(m)
-            if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
-            headPoint = q
+            if i == 0 {
+                solid.move(to: q)
+            } else if gapSegments.contains(i - 1) {
+                dashed.move(to: previous)
+                dashed.addLine(to: q)
+                solid.move(to: q)
+            } else {
+                solid.addLine(to: q)
+            }
+            previous = q
+            head = q
             if past { break }
         }
-        c.setLineCap(.round)
-        c.setLineJoin(.round)
-        c.addPath(path); c.setStrokeColor(UIColor.white.withAlphaComponent(0.43).cgColor); c.setLineWidth(w * 0.018); c.strokePath()
-        c.addPath(path); c.setStrokeColor(personaColor(trips[trip].persona).cgColor); c.setLineWidth(w * 0.009); c.strokePath()
-        if head {
-            c.setFillColor(UIColor.white.cgColor)
-            c.fillEllipse(in: CGRect(x: headPoint.x - w * 0.026, y: headPoint.y - w * 0.026, width: w * 0.052, height: w * 0.052))
-            c.setFillColor(personaColor(trips[trip].persona).cgColor)
-            c.fillEllipse(in: CGRect(x: headPoint.x - w * 0.02, y: headPoint.y - w * 0.02, width: w * 0.04, height: w * 0.04))
-            drawText(String(format: "+%.1f %@", trips[trip].km * Double(fraction), text.kmUnit),
-                     origin: CGPoint(x: headPoint.x + w * 0.04, y: headPoint.y - w * 0.06), size: w * 0.03, bold: true)
-        }
+        return (solid, dashed, head)
     }
 
     private func routeEnd(_ kf: RecapKeyframe, trip: Int, _ w: CGFloat, _ h: CGFloat, zoom: CGFloat) -> CGPoint? {

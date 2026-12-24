@@ -15,6 +15,20 @@ nonisolated struct RecapRoute {
 
     var isDrawable: Bool { runs.contains { $0.count >= 2 } }
     var gapCount: Int { max(0, runs.count - 1) }
+
+    /// The runs as one point list for projecting into a map shot, plus the gap segments: index
+    /// `i` means the segment from point `i` to point `i + 1` crosses a gap and is drawn dashed
+    /// (`RecapTrip.gapSegments`, as on Android). Projection keeps indices, so they hold for the
+    /// projected points too.
+    var flattened: (points: [CLLocationCoordinate2D], gapSegments: Set<Int>) {
+        var points: [CLLocationCoordinate2D] = []
+        var gapSegments = Set<Int>()
+        for run in runs where !run.isEmpty {
+            if !points.isEmpty { gapSegments.insert(points.count - 1) }
+            points += run
+        }
+        return (points, gapSegments)
+    }
 }
 
 /// A GPS fix as the pure steps need it: raw position for distances, display position for drawing.
