@@ -1,0 +1,6 @@
+TrackMe 1.9.7
+• Trajetos longos abrem muito mais rápido nos detalhes, e excluí-los não trava mais a tela.
+• As medalhas que você ganha num trajeto agora são comemoradas quando ele termina.
+• Detalhes do trajeto: sem dados de altitude, o ganho de elevação mostra "—" em vez de 0 m.
+• Início: os cartões não cobrem mais a atribuição do mapa nem a marca TrackMe.
+• Correções de texto em alemão e outros ajustes.
