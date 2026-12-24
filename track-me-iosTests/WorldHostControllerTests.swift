@@ -179,4 +179,19 @@ final class WorldHostControllerTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
     }
+
+    func testPauseSnapshotIsCappedAtTwiceThePointSize() {
+        let phone = WorldHostController.snapshotPixelSize(points: CGSize(width: 393, height: 852), screenScale: 3)
+        XCTAssertEqual(phone.width, 786)
+        XCTAssertEqual(phone.height, 1704)
+        let older = WorldHostController.snapshotPixelSize(points: CGSize(width: 375, height: 667), screenScale: 2)
+        XCTAssertEqual(older.width, 750)
+        XCTAssertEqual(older.height, 1334)
+        let tablet = WorldHostController.snapshotPixelSize(points: CGSize(width: 1032, height: 1376), screenScale: 2)
+        XCTAssertEqual(tablet.height, 2048, "long side capped")
+        XCTAssertEqual(tablet.width, 1536, "aspect kept")
+        let empty = WorldHostController.snapshotPixelSize(points: .zero, screenScale: 3)
+        XCTAssertEqual(empty.width, 0)
+    }
+
 }

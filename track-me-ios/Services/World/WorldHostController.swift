@@ -115,9 +115,10 @@ final class WorldHostController: NSObject {
         }
         // Keep the frame on screen now for the next first paint, then pause: a paused world may
         // not draw a fresh frame for the snapshot.
-        let scale = max(webView.window?.screen.scale ?? webView.traitCollection.displayScale, 1)
-        let width = Int((webView.bounds.width * scale).rounded())
-        let height = Int((webView.bounds.height * scale).rounded())
+        let (width, height) = Self.snapshotPixelSize(
+            points: webView.bounds.size,
+            screenScale: webView.window?.screen.scale ?? webView.traitCollection.displayScale
+        )
         let lang = initOptions.lang
         pauseTask = Task { [weak self] in
             if width > 0, height > 0, let self,
@@ -127,6 +128,18 @@ final class WorldHostController: NSObject {
             guard !Task.isCancelled else { return }
             self?.send(.pause)
         }
+    }
+
+    /// The cached first frame's pixel size: at most 2× (the world's own high tier draws at 2×,
+    /// so 3× only adds PNG bytes) and at most `maxSnapshotSide` on the long side, aspect kept.
+    nonisolated static let maxSnapshotSide: CGFloat = 2048
+
+    nonisolated static func snapshotPixelSize(points: CGSize, screenScale: CGFloat) -> (width: Int, height: Int) {
+        guard points.width > 0, points.height > 0 else { return (0, 0) }
+        var scale = min(max(screenScale, 1), 2)
+        let longSide = max(points.width, points.height)
+        if longSide * scale > maxSnapshotSide { scale = maxSnapshotSide / longSide }
+        return (Int((points.width * scale).rounded()), Int((points.height * scale).rounded()))
     }
 
     /// Asks the world for a snapshot (postcards). Returns a data URL, or nil on any failure.
