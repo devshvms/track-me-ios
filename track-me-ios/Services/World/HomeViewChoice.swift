@@ -154,6 +154,20 @@ nonisolated enum HomeViewTelemetry {
         HomeViewTelemetryEvent(name: "home_view_session", properties: ["view": view.rawValue, "seconds": sessionBucket(seconds)])
     }
 
+    /// What Home reports when the app opens: the view shown, and the assignment the first time
+    /// it counts. Nothing while `rx_home_world` is off: there's no toggle, so no comparison.
+    static func atLaunch(_ view: HomeViewKind, flagOn: Bool, assignment: HomeViewTelemetryEvent?) -> [HomeViewTelemetryEvent] {
+        guard flagOn else { return [] }
+        return [assignment, shown(view, source: .launch)].compactMap { $0 }
+    }
+
+    /// What a person's own switch reports. Not a re-read of the flag on return to the app, and
+    /// nothing while the flag is off or when the view didn't change.
+    static func toggled(from: HomeViewKind, to: HomeViewKind, flagOn: Bool) -> [HomeViewTelemetryEvent] {
+        guard flagOn, from != to else { return [] }
+        return [switched(from: from, to: to), shown(to, source: .toggle)]
+    }
+
     /// §7: lt10, 10_30, 30_120, gt120.
     static func sessionBucket(_ seconds: TimeInterval) -> String {
         switch seconds {

@@ -127,4 +127,20 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual([0, 9.9, 10, 29.9, 30, 120, 120.5, 4000].map(HomeViewTelemetry.sessionBucket),
                        ["lt10", "lt10", "10_30", "10_30", "30_120", "30_120", "gt120", "gt120"])
     }
+
+    func testLaunchReportsTheViewAndTheAssignmentOnlyWithTheFlagOn() {
+        let assignment = HomeViewTelemetry.experimentAssigned(defaultView: .gamified, cohort: .new)
+        XCTAssertEqual(HomeViewTelemetry.atLaunch(.gamified, flagOn: false, assignment: assignment), [])
+        XCTAssertEqual(HomeViewTelemetry.atLaunch(.classic, flagOn: true, assignment: nil).map(\.name), ["home_view_shown"])
+        XCTAssertEqual(HomeViewTelemetry.atLaunch(.gamified, flagOn: true, assignment: assignment),
+                       [assignment, HomeViewTelemetry.shown(.gamified, source: .launch)])
+    }
+
+    func testOnlyARealSwitchWithTheFlagOnReportsASwitch() {
+        XCTAssertEqual(HomeViewTelemetry.toggled(from: .classic, to: .gamified, flagOn: true),
+                       [HomeViewTelemetry.switched(from: .classic, to: .gamified),
+                        HomeViewTelemetry.shown(.gamified, source: .toggle)])
+        XCTAssertEqual(HomeViewTelemetry.toggled(from: .classic, to: .classic, flagOn: true), [])
+        XCTAssertEqual(HomeViewTelemetry.toggled(from: .gamified, to: .classic, flagOn: false), [])
+    }
 }

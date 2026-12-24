@@ -30,6 +30,7 @@ struct ContentView: View {
     @State private var showsHomeToggle = HomeViewChoice.showsToggle(
         flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
     )
+    @State private var reportedLaunchView = false
     @State private var tabScrollToTopRequest = 0
     // TASK-226. Per-tab so double-tapping History cannot pop Settings as a side effect.
     @State private var tabDoubleTap = TabDoubleTapDetector()
@@ -40,13 +41,27 @@ struct ContentView: View {
         OnboardingState(rawValue: onboardingStateRaw) ?? .legacy
     }
 
+    /// The toggle's binding. Only the person's own switch reports `home_view_switched`; the
+    /// re-read on return to the app sets `homeView` directly and reports nothing.
+    private var toggledHomeView: Binding<HomeViewKind> {
+        Binding(
+            get: { homeView },
+            set: { view in
+                HomeViewTelemetry.toggled(
+                    from: homeView, to: view, flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+                ).forEach(TelemetryManager.shared.trackHomeView)
+                homeView = view
+            }
+        )
+    }
+
     private var mainTabs: some View {
         TabView(selection: $selectedTab) {
             HomeView(
                 onNavigateHistory: { selectedTab = .history },
                 onNavigateCommunity: { selectedTab = .community },
                 onNavigateSettings: { selectedTab = .settings },
-                homeView: $homeView,
+                homeView: toggledHomeView,
                 showsHomeToggle: showsHomeToggle,
                 scrollToTopRequest: tabScrollToTopRequest,
                 popToRootRequest: tabPopToRootRequest[.home] ?? 0
@@ -75,6 +90,17 @@ struct ContentView: View {
                 .tag(AppTab.settings)
         }
         .onChange(of: homeView) { _, view in HomeViewStore().remember(view) }
+        .onAppear {
+            // Once per launch, though the tabs can appear again (after onboarding, say).
+            guard !reportedLaunchView else { return }
+            reportedLaunchView = true
+            let flagOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+            let assignment = HomeViewStore().assignmentToReport(
+                flagOn: flagOn, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed
+            )
+            HomeViewTelemetry.atLaunch(homeView, flagOn: flagOn, assignment: assignment)
+                .forEach(TelemetryManager.shared.trackHomeView)
+        }
         .onChange(of: scenePhase) { _, phase in
             // The flag can change while the app is away; off shows Classic and hides the toggle.
             guard phase == .active else { return }
