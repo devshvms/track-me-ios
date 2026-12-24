@@ -35,6 +35,8 @@ enum WorldHostPhase: Equatable {
 struct WorldHostDeadlines: Equatable {
     var ready: TimeInterval = 5
     var restore: TimeInterval = 3
+    /// How long the snapshot for the next first paint may hold back `pause`.
+    var pauseSnapshot: TimeInterval = 1
 }
 
 struct WorldHostState: Equatable {

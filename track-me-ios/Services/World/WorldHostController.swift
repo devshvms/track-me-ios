@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WebKit
 
 // TASK-456 (1.9.8 spike, draft only): owns the WKWebView that runs the bundled World module,
@@ -17,6 +18,8 @@ enum WorldAssets {
 @Observable
 final class WorldHostController: NSObject {
     private(set) var state = WorldHostState()
+    /// The frame saved at the last pause in this language: Home's first paint until `ready`.
+    private(set) var cachedFrame: UIImage?
     /// `checkpointTap` and `crossed` for the HUD. Set by the screen that hosts the world.
     @ObservationIgnored var onWorldEvent: ((WorldEvent) -> Void)?
 
@@ -29,12 +32,27 @@ final class WorldHostController: NSObject {
     @ObservationIgnored private var readyDeadline: Task<Void, Never>?
     @ObservationIgnored private var restoreDeadline: Task<Void, Never>?
     @ObservationIgnored private var visibility = WorldVisibility()
+    @ObservationIgnored private let frameCache: WorldFrameCache
+    @ObservationIgnored private var pauseTask: Task<Void, Never>?
 
-    init(initOptions: WorldInitOptions, pageURL: URL? = WorldAssets.pageURL(), deadlines: WorldHostDeadlines = .init()) {
+    init(initOptions: WorldInitOptions, pageURL: URL? = WorldAssets.pageURL(), deadlines: WorldHostDeadlines = .init(),
+         frameCache: WorldFrameCache = WorldFrameCache()) {
         self.initOptions = initOptions
         self.pageURL = pageURL
         self.deadlines = deadlines
+        self.frameCache = frameCache
+        // A small file read, synchronous on purpose: it is the first paint.
+        cachedFrame = frameCache.load(lang: initOptions.lang)
         super.init()
+    }
+
+    /// True once the 3D world may show: `ready` has arrived, so `init` (language, progress,
+    /// season) reached it. Until then the cached frame or the 2.5D image shows.
+    var showsLiveWorld: Bool {
+        switch state.phase {
+        case .ready, .restoring: return true
+        case .loading, .fallback: return false
+        }
     }
 
     /// Creates the web view and starts loading the world. Falls back at once if the page is missing.
@@ -89,8 +107,25 @@ final class WorldHostController: NSObject {
 
     /// Pauses or resumes the world as the app and the screen come and go.
     func setVisible(sceneActive: Bool, onScreen: Bool) {
-        if let command = visibility.update(sceneActive: sceneActive, onScreen: onScreen) {
+        guard let command = visibility.update(sceneActive: sceneActive, onScreen: onScreen) else { return }
+        pauseTask?.cancel()
+        guard command == .pause, showsLiveWorld, let webView else {
             send(command)
+            return
+        }
+        // Keep the frame on screen now for the next first paint, then pause: a paused world may
+        // not draw a fresh frame for the snapshot.
+        let scale = max(webView.window?.screen.scale ?? webView.traitCollection.displayScale, 1)
+        let width = Int((webView.bounds.width * scale).rounded())
+        let height = Int((webView.bounds.height * scale).rounded())
+        let lang = initOptions.lang
+        pauseTask = Task { [weak self] in
+            if width > 0, height > 0, let self,
+               let dataURL = await self.snapshot(width: width, height: height, within: self.deadlines.pauseSnapshot) {
+                self.frameCache.save(dataURL: dataURL, lang: lang)
+            }
+            guard !Task.isCancelled else { return }
+            self?.send(.pause)
         }
     }
 
@@ -102,7 +137,23 @@ final class WorldHostController: NSObject {
         return result as? String
     }
 
+    /// `snapshot`, giving up after `seconds` so a world that never answers can't hold the pause.
+    func snapshot(width: Int, height: Int, within seconds: TimeInterval) async -> String? {
+        let once = OnceFlag()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            func finish(_ value: String?) {
+                if once.claim() { continuation.resume(returning: value) }
+            }
+            Task { @MainActor in finish(await self.snapshot(width: width, height: height)) }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                finish(nil)
+            }
+        }
+    }
+
     func tearDown() {
+        pauseTask?.cancel()
         readyDeadline?.cancel()
         restoreDeadline?.cancel()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: WorldBridge.messageHandlerName)
@@ -189,6 +240,20 @@ extension WorldHostController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url, let pageURL else { return .cancel }
         return url.isFileURL && url.standardizedFileURL.path == pageURL.standardizedFileURL.path ? .allow : .cancel
+    }
+}
+
+/// True for the first caller only, from any isolation: resumes a continuation exactly once.
+private nonisolated final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !claimed else { return false }
+        claimed = true
+        return true
     }
 }
 
