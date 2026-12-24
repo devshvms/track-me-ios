@@ -27,6 +27,10 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .home
     /// TASK-456/461 (SCOPE_1.9.8 §6): Classic or Gamified Home, remembered on the device.
     @State private var homeView: HomeViewKind = HomeViewChoice.effective()
+    /// TASK-470: Classic's tab bar, Home · History · You (§6), once the layout is on.
+    @State private var classicLayoutOn = ClassicHomeLayout.isOn(
+        homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+    )
     @State private var showsHomeToggle = HomeViewChoice.showsToggle(
         flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
     )
@@ -70,6 +74,12 @@ struct ContentView: View {
         )
     }
 
+    /// Left to right, as the tab bar shows them. `rx_live_ride` arrives with TASK-468 (iOS #64);
+    /// until then it reads as off, which keeps the Community tab (§14).
+    private var mainTabOrder: [AppTab] {
+        ClassicHomeLayout.tabs(layoutOn: classicLayoutOn, liveRideOn: false)
+    }
+
     private var mainTabs: some View {
         TabView(selection: $selectedTab) {
             HomeView(
@@ -91,12 +101,19 @@ struct ContentView: View {
             .tabItem { Label("History", systemImage: "clock.fill") }
             .tag(AppTab.history)
 
-            CommunityView()
-                .tabItem { Label(LocalizationHelper.localized("Community"), systemImage: "person.2.fill") }
-                .tag(AppTab.community)
+            if mainTabOrder.contains(.community) {
+                CommunityView()
+                    .tabItem { Label(LocalizationHelper.localized("Community"), systemImage: "person.2.fill") }
+                    .tag(AppTab.community)
+            }
 
             SettingsView(popToRootRequest: tabPopToRootRequest[.settings] ?? 0)
-                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                .tabItem {
+                    Label(
+                        LocalizationHelper.localized(ClassicHomeLayout.settingsTabTitleKey(layoutOn: classicLayoutOn)),
+                        systemImage: ClassicHomeLayout.settingsTabIcon(layoutOn: classicLayoutOn)
+                    )
+                }
                 // §6.1.7: "a subtle unread badge". A dot rather than a count — a number turns a
                 // feed of things the app happened to notice into a queue the reader owes something
                 // to, which is the pressure the interruption budget exists to avoid. SwiftUI's
@@ -126,6 +143,10 @@ struct ContentView: View {
             // The flag can change while the app is away; off shows Classic and hides the toggle.
             guard phase == .active else { return }
             homeView = HomeViewChoice.effective()
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+            )
+            selectedTab = ClassicHomeLayout.reachable(selectedTab, in: mainTabOrder)
             showsHomeToggle = HomeViewChoice.showsToggle(
                 flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
             )
@@ -134,7 +155,7 @@ struct ContentView: View {
             // §4.4's scroll-to-top is unchanged and still fires first; TASK-226 sits on top of it.
             tabScrollToTopRequest += 1
             guard tabDoubleTap.tap(index: index, now: ProcessInfo.processInfo.systemUptime),
-                  let tab = AppTab.ordered[safe: index] else { return }
+                  let tab = mainTabOrder[safe: index] else { return }
             // The tab's main page, guaranteed: drop whatever is still above its root.
             tabPopToRootRequest[tab, default: 0] += 1
         })
@@ -239,16 +260,6 @@ struct ContentView: View {
         // TASK-288: runs on every OS version. See View.ageSignalCheck() for why that matters.
         .ageSignalCheck()
     }
-}
-
-private enum AppTab: Hashable {
-    case home
-    case history
-    case community
-    case settings
-
-    /// Left-to-right, matching the `TabView` above — the tab bar reports a tapped *position*.
-    static let ordered: [AppTab] = [.home, .history, .community, .settings]
 }
 
 private extension Array {
