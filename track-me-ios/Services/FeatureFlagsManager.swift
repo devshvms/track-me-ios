@@ -25,6 +25,9 @@ nonisolated enum FeatureFlag: String, CaseIterable, Sendable {
     case rxHiddenMapWork = "rx_hidden_map_work"
     case rxLiveControlsV2 = "rx_live_controls_v2"
 
+    // 1.9.8 (SCOPE_1.9.8 §13): recap videos. On for everyone once QA passes; no A/B.
+    case rxRecap = "rx_recap"
+
     var key: String { rawValue }
 
     var bakedInDefault: Bool { false }
