@@ -46,6 +46,17 @@ struct RecapTrip {
     /// Segments of the trip's points that cross a recording gap (`RecapRoute.flattened`): index
     /// `i` is the segment from point `i` to `i + 1`, drawn as a thin dashed straight line.
     var gapSegments: Set<Int> = []
+    /// The country label at the bottom (§13: flag and name, switching when a route crosses), in
+    /// the app's language from `RecapPlaceResolver`. Empty draws nothing.
+    var countryFlag: String = ""
+    var countryName: String = ""
+}
+
+/// The preview's switches (§13: hide place names, hide the country label). The export uses the
+/// same options, so the file matches what the rider saw. Same as Android's.
+struct RecapComposerOptions: Equatable {
+    var showPlaceNames = true
+    var showCountryLabel = true
 }
 
 struct RecapText {
@@ -67,15 +78,18 @@ final class RecapFrameComposer {
     private let trips: [RecapTrip]
     private let keyframes: RecapKeyframes
     private let text: RecapText
+    private let options: RecapComposerOptions
     private var decoded: [(RecapKeyframe, UIImage)] = []
     private var cumulative: [ObjectIdentifier: [Int: [CGFloat]]] = [:]
     private let totalKm: Double
 
-    init(plan: RecapTimeline.Plan, trips: [RecapTrip], keyframes: RecapKeyframes, text: RecapText) {
+    init(plan: RecapTimeline.Plan, trips: [RecapTrip], keyframes: RecapKeyframes, text: RecapText,
+         options: RecapComposerOptions = RecapComposerOptions()) {
         self.plan = plan
         self.trips = trips
         self.keyframes = keyframes
         self.text = text
+        self.options = options
         totalKm = plan.trips.reduce(0) { $0 + trips[$1.tripIndex].km } + plan.countedOnly.reduce(0) { $0 + (trips.indices.contains($1) ? trips[$1].km : 0) }
     }
 
@@ -145,8 +159,8 @@ final class RecapFrameComposer {
             let zoom = 1 + 0.05 * p
             drawKeyframe(c, kf, zoom: zoom, alpha: 1, w, h)
             drawRoute(c, kf, trip: shot.tripIndex, fraction: 1, w, h, zoom: zoom, head: false)
-            if let end = routeEnd(kf, trip: shot.tripIndex, w, h, zoom: zoom) {
-                drawBubble(trips[shot.tripIndex].destination, centerX: end.x, baselineY: end.y - w * 0.07, size: w * 0.034, accent: false)
+            if let pill = destinationPill(at: t), let end = routeEnd(kf, trip: shot.tripIndex, w, h, zoom: zoom) {
+                drawBubble(pill, centerX: end.x, baselineY: end.y - w * 0.07, size: w * 0.034, accent: false)
             }
         }
     }
@@ -179,10 +193,38 @@ final class RecapFrameComposer {
             drawText(trips[trip].hudLine, origin: CGPoint(x: m, y: m + w * 0.105), size: w * 0.028, bold: false)
         }
         drawText(text.watermark, origin: CGPoint(x: w - m, y: m), size: w * 0.03, bold: true, alignRight: true)
+        if let label = countryLabel(at: t) {
+            c.saveGState()
+            c.setShadow(offset: CGSize(width: 0, height: 2), blur: w * 0.01, color: UIColor.black.withAlphaComponent(0.7).cgColor)
+            drawText(label, center: CGPoint(x: w / 2, y: h * 0.80), size: w * 0.044, bold: true, alpha: 1)
+            c.restoreGState()
+        }
         drawText(text.attribution, origin: CGPoint(x: m, y: h - m - w * 0.03), size: w * 0.022, bold: false)
     }
 
     // MARK: Helpers
+
+    /// The destination pill during a trip's hold, or nil: hidden with place names off or when the
+    /// trip has no destination text.
+    func destinationPill(at t: Double) -> String? {
+        guard options.showPlaceNames, t < plan.outroStart,
+              !plan.overviews.contains(where: { t >= $0.start && t < $0.end }),
+              let shot = plan.trips.last(where: { t >= $0.flyStart }), t >= shot.drawEnd else { return nil }
+        let pill = trips[shot.tripIndex].destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pill.isEmpty ? nil : pill
+    }
+
+    /// The country label for the trip on screen (flag and name), or nil: hidden with the switch
+    /// off, during the hook and the end card, or when the trip's country isn't known.
+    func countryLabel(at t: Double) -> String? {
+        guard options.showCountryLabel, t >= RecapTimeline.introSeconds * 0.85, t < plan.outroStart,
+              let index = currentTrip(t) else { return nil }
+        let label = [trips[index].countryFlag, trips[index].countryName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return label.isEmpty ? nil : label
+    }
 
     private func previousFrame(_ shotIndex: Int) -> RecapKeyframe {
         guard shotIndex > 0 else { return keyframes.wide }
