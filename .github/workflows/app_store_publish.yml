@@ -18,22 +18,31 @@ concurrency:
 
 jobs:
   build_and_publish:
-    runs-on: macos-latest
+    # Apple requires uploads built with the iOS 27 SDK from April 2027 (TASK-394). GitHub
+    # provides Xcode 27 only on its own image, selected by this label, not on macos-latest.
+    runs-on: xcode-27
     timeout-minutes: 90
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
 
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         run: |
-          XCODE_PATH=$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort | tail -1)
+          XCODE_PATH=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | sort -V | tail -1)
           if [ -z "$XCODE_PATH" ]; then
-            echo "::error::The runner does not provide Xcode 26, which is required by the iOS 26.2 deployment target."
+            echo "::error::The runner does not provide Xcode 27. App Store Connect requires the iOS 27 SDK from April 2027; run this job on the xcode-27 runner label."
+            ls -d /Applications/Xcode*.app
             exit 1
           fi
           sudo xcode-select --switch "$XCODE_PATH/Contents/Developer"
           xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $SDK_VERSION"
+          if [ "${SDK_VERSION%%.*}" != "27" ]; then
+            echo "::error::$XCODE_PATH ships the iOS $SDK_VERSION SDK, not iOS 27."
+            exit 1
+          fi
 
       # Signing is done by App Store Connect, not by a certificate we carry: both
       # `archive` and `-exportArchive` below run with `-allowProvisioningUpdates`
@@ -111,8 +120,10 @@ jobs:
 
       - name: Run Unit Tests
         run: |
-          SIMULATOR_ID=$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | test("iOS-26"))]
+          # Test on the Simulator runtime that matches the selected SDK (iOS 27 with Xcode 27).
+          IOS_MAJOR=$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1)
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | jq -r --arg runtime "iOS-${IOS_MAJOR}-" '
+            [.devices | to_entries[] | select(.key | contains($runtime))]
             | sort_by(.key)
             | last
             | .value[]
@@ -120,7 +131,7 @@ jobs:
             | .udid
           ' | head -1)
           if [ -z "$SIMULATOR_ID" ] || [ "$SIMULATOR_ID" = "null" ]; then
-            echo "::error::No available iOS 26 iPhone simulator was found."
+            echo "::error::No available iOS ${IOS_MAJOR} iPhone simulator was found."
             xcrun simctl list devices available
             exit 1
           fi
