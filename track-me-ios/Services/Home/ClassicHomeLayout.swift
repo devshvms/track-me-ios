@@ -9,8 +9,9 @@ nonisolated enum AppTab: Hashable, Sendable {
 ///
 /// - While `rx_home_world` is off (and nothing is forced for QA), today's four tabs, unchanged.
 /// - On, the Settings tab is "You", with a person icon, as in the design canvas.
-/// - Community goes only when `rx_live_ride` is on as well. §14: with it off, "Classic keeps
-///   today's Community tab", so no working feature disappears.
+/// - Community goes whenever `rx_live_ride` is on, in either layout: §14 removes the Groups and
+///   Community entry points "behind the same flag", as Android #88 does. With it off, "Classic
+///   keeps today's Community tab", so no working feature disappears.
 ///
 /// Gamified has no tab bar at all; that's `HomeView`'s, not this.
 nonisolated enum ClassicHomeLayout {
@@ -20,8 +21,8 @@ nonisolated enum ClassicHomeLayout {
         homeWorldFlagOn || forced != nil
     }
 
-    static func tabs(layoutOn: Bool, liveRideOn: Bool) -> [AppTab] {
-        layoutOn && liveRideOn ? [.home, .history, .settings] : [.home, .history, .community, .settings]
+    static func tabs(liveRideOn: Bool) -> [AppTab] {
+        liveRideOn ? [.home, .history, .settings] : [.home, .history, .community, .settings]
     }
 
     /// A key for `LocalizationHelper`; "You" is already translated in all seven languages.

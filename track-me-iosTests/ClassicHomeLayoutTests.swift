@@ -5,9 +5,7 @@ import XCTest
 final class ClassicHomeLayoutTests: XCTestCase {
     func testFlagOffKeepsTodaysFourTabsExactly() {
         XCTAssertFalse(ClassicHomeLayout.isOn(homeWorldFlagOn: false, forced: nil))
-        XCTAssertEqual(ClassicHomeLayout.tabs(layoutOn: false, liveRideOn: false), [.home, .history, .community, .settings])
-        XCTAssertEqual(ClassicHomeLayout.tabs(layoutOn: false, liveRideOn: true), [.home, .history, .community, .settings],
-                       "Live ride alone doesn't reshape today's tab bar")
+        XCTAssertEqual(ClassicHomeLayout.tabs(liveRideOn: false), [.home, .history, .community, .settings])
         XCTAssertEqual(ClassicHomeLayout.settingsTabTitleKey(layoutOn: false), "Settings")
         XCTAssertEqual(ClassicHomeLayout.settingsTabIcon(layoutOn: false), "gearshape.fill")
     }
@@ -19,14 +17,15 @@ final class ClassicHomeLayoutTests: XCTestCase {
         XCTAssertEqual(ClassicHomeLayout.settingsTabIcon(layoutOn: true), "person.fill")
     }
 
-    func testCommunityGoesOnlyWithLiveRideOnToo() {
-        XCTAssertEqual(ClassicHomeLayout.tabs(layoutOn: true, liveRideOn: false), [.home, .history, .community, .settings],
+    func testCommunityGoesWithLiveRideInEitherLayout() {
+        XCTAssertEqual(ClassicHomeLayout.tabs(liveRideOn: false), [.home, .history, .community, .settings],
                        "§14: with rx_live_ride off, Classic keeps today's Community tab")
-        XCTAssertEqual(ClassicHomeLayout.tabs(layoutOn: true, liveRideOn: true), [.home, .history, .settings])
+        XCTAssertEqual(ClassicHomeLayout.tabs(liveRideOn: true), [.home, .history, .settings],
+                       "§14: behind the same flag, as Android #88's tab bar")
     }
 
     func testAGoneTabSendsThePersonHome() {
-        let classic = ClassicHomeLayout.tabs(layoutOn: true, liveRideOn: true)
+        let classic = ClassicHomeLayout.tabs(liveRideOn: true)
         XCTAssertEqual(ClassicHomeLayout.reachable(.community, in: classic), .home)
         XCTAssertEqual(ClassicHomeLayout.reachable(.settings, in: classic), .settings)
     }

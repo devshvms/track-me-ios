@@ -77,7 +77,7 @@ struct ContentView: View {
     /// Left to right, as the tab bar shows them. `rx_live_ride` arrives with TASK-468 (iOS #64);
     /// until then it reads as off, which keeps the Community tab (§14).
     private var mainTabOrder: [AppTab] {
-        ClassicHomeLayout.tabs(layoutOn: classicLayoutOn, liveRideOn: false)
+        ClassicHomeLayout.tabs(liveRideOn: false)
     }
 
     private var mainTabs: some View {
