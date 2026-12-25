@@ -20,6 +20,7 @@ final class RecapLivePreviewModel {
     @ObservationIgnored private var keyframeCache: [String: RecapKeyframes] = [:]
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let snapshot: RecapKeyframeBuilder.Snapshot?
+    @ObservationIgnored private var playing: (RecapPreviewInputs, RecapKeyframes, RecapComposerOptions)?
 
     /// `snapshot` nil means MapKit's (`RecapKeyframeBuilder.mapSnapshot`); tests pass a stand-in.
     init(snapshot: RecapKeyframeBuilder.Snapshot? = nil) {
@@ -49,6 +50,7 @@ final class RecapLivePreviewModel {
               let inputs = RecapPreviewInputs.make(prepared: prepared, selection: selection, included: included,
                                                    unit: unit, localeCode: localeCode) else {
             composer = nil
+            playing = nil
             durationSeconds = 0
             hasMapFrames = false
             return
@@ -68,7 +70,16 @@ final class RecapLivePreviewModel {
     private func install(_ inputs: RecapPreviewInputs, _ keyframes: RecapKeyframes, _ options: RecapComposerOptions) {
         composer = RecapFrameComposer(plan: inputs.plan, trips: inputs.trips, keyframes: keyframes, text: inputs.text,
                                       options: options)
+        playing = (inputs, keyframes, options)
         durationSeconds = inputs.plan.durationSeconds
+    }
+
+    /// A composer of its own for the export, with exactly what plays now: the preview keeps
+    /// drawing its own while the file is made, and they don't share decoded frames.
+    func exportComposer() -> RecapFrameComposer? {
+        guard let (inputs, keyframes, options) = playing else { return nil }
+        return RecapFrameComposer(plan: inputs.plan, trips: inputs.trips, keyframes: keyframes, text: inputs.text,
+                                  options: options)
     }
 
     nonisolated static func periodKey(_ selection: RecapSelection) -> String {

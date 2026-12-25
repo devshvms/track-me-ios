@@ -79,6 +79,9 @@ enum VideoFrameEncoder {
                     lastPublished = current
                     await MainActor.run { onProgress(current) }
                 }
+                // Both encoders run on the main actor: give touches (Cancel) and the progress bar
+                // a turn between frames, so an export never freezes the screen.
+                await Task.yield()
             }
             input.markAsFinished()
             await withCheckedContinuation { continuation in writer.finishWriting { continuation.resume() } }

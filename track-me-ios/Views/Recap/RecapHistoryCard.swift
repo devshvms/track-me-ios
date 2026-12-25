@@ -36,9 +36,9 @@ struct RecapHistoryCard: View {
 }
 
 /// What History's recap card opens: the period picker, the live preview of the chosen recap,
-/// the place-name and country switches, and "Trips included". With Reduce Motion on, and while the
-/// trips are being prepared, it shows the still summary card instead (§13 Acceptance). Save and
-/// share come in the next slice.
+/// the place-name and country switches, Save and Share, and "Trips included". With Reduce Motion
+/// on, and while the trips are being prepared, it shows the still summary card instead; the saved
+/// or shared video still animates (§13 Acceptance).
 struct RecapPreviewSheet: View {
     let candidates: [RecapTripCandidate]
     let unit: UnitSystem
@@ -51,7 +51,15 @@ struct RecapPreviewSheet: View {
     @State private var places = RecapPlaceResolver()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var exportTask: Task<Void, Never>?
+    @State private var exportProgress: Float?
+    @State private var exportFailed = false
+    @State private var sharePayload: ShareSheetPayload?
+    @State private var sharedFile: URL?
     private let now = Date()
+
+    private enum ExportAction { case save, share }
 
     private struct PreviewKey: Equatable {
         let period: RecapPeriod
@@ -80,6 +88,7 @@ struct RecapPreviewSheet: View {
                         .accessibilityIdentifier("recap_period_picker")
                     }
                     player
+                    exportControls
                     placeSwitches
                     tripChoices
                 }
@@ -95,11 +104,100 @@ struct RecapPreviewSheet: View {
             .onAppear { included = RecapHistoryEntry.allIncluded(selection) }
             .onChange(of: period) { _, _ in included = RecapHistoryEntry.allIncluded(selection) }
             .task(id: PreviewKey(period: period, included: included, options: options)) { await refreshPreview() }
+            // §13: cancelling or leaving the app stops the export and deletes the partial file.
+            .onChange(of: scenePhase) { _, phase in if phase == .background { exportTask?.cancel() } }
+            .onDisappear { exportTask?.cancel() }
+            .sheet(item: $sharePayload, onDismiss: removeSharedFile) { payload in
+                ShareSheet(activityItems: payload.activityItems, onActivityCompletion: { activity, completed, _ in
+                    guard completed, let period = selection?.window.period else { return }
+                    TelemetryManager.shared.trackRecap(RecapTelemetry.shared(period, target: RecapVideoExport.shareTarget(activity?.rawValue)))
+                })
+            }
+            .alert(RecapStrings.text("recapExportFailed") ?? "Could not create the recap video.", isPresented: $exportFailed) {
+                Button(LocalizationHelper.localized("Done"), role: .cancel) {}
+            }
         }
     }
 
+    /// Save and Share, or the progress bar and Cancel while the video is made (§13).
+    @ViewBuilder private var exportControls: some View {
+        if let progress = exportProgress {
+            VStack(spacing: 8) {
+                ProgressView(value: Double(progress))
+                    .accessibilityIdentifier("recap_export_progress")
+                HStack {
+                    Text(RecapStrings.format("recapExportingProgress", Int((progress * 100).rounded()))
+                         ?? "Creating video · \(Int((progress * 100).rounded()))%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(LocalizationHelper.localized("Cancel"), role: .cancel) { exportTask?.cancel() }
+                        .accessibilityIdentifier("recap_export_cancel")
+                }
+            }
+        } else if preview.composer != nil, selection?.isEligible == true {
+            HStack(spacing: 12) {
+                Button { startExport(.save) } label: {
+                    Label(RecapStrings.text("recapSaveVideo") ?? "Save video", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("recap_save")
+                Button { startExport(.share) } label: {
+                    Label(RecapStrings.text("recapShareVideo") ?? "Share video", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("recap_share")
+            }
+            .controlSize(.large)
+        }
+    }
+
+    private func startExport(_ action: ExportAction) {
+        guard exportTask == nil, let composer = preview.exportComposer(), let period = selection?.window.period else { return }
+        let duration = preview.durationSeconds
+        exportProgress = 0
+        exportTask = Task {
+            defer {
+                exportTask = nil
+                exportProgress = nil
+            }
+            let url: URL
+            do {
+                url = try await RecapVideoExport.export(composer: composer, durationSeconds: duration) { exportProgress = $0 }
+            } catch {
+                let result: RecapTelemetry.ExportResult = error is CancellationError ? .cancelled : .failed
+                TelemetryManager.shared.trackRecap(RecapTelemetry.exported(period, durationSeconds: duration, result: result))
+                exportFailed = result == .failed
+                return
+            }
+            TelemetryManager.shared.trackRecap(RecapTelemetry.exported(period, durationSeconds: duration, result: .success))
+            switch action {
+            case .save:
+                do {
+                    try await RecapVideoExport.saveToPhotos(url)
+                    TelemetryManager.shared.trackRecap(RecapTelemetry.shared(period, target: .saved))
+                    ToastManager.shared.show(message: RecapStrings.text("recapSavedToPhotos") ?? "Saved to Photos", style: .success)
+                } catch {
+                    exportFailed = true
+                }
+                try? FileManager.default.removeItem(at: url)
+            case .share:
+                sharedFile = url
+                sharePayload = ShareSheetPayload(activityItems: [url, RecapVideoExport.shareLink(period)], artifactKind: "recap_video")
+            }
+        }
+    }
+
+    private func removeSharedFile() {
+        if let sharedFile { try? FileManager.default.removeItem(at: sharedFile) }
+        sharedFile = nil
+    }
+
     private func refreshPreview() async {
-        guard !reduceMotion, let selection, selection.isEligible, !included.isEmpty else { return }
+        // Under Reduce Motion the preview shows the still card, but Save and Share still need it.
+        guard let selection, selection.isEligible, !included.isEmpty else { return }
         let language = LocalizationHelper.selectedLanguageCode
         let places = places
         await preview.prepare(selection, points: { points($0) },
