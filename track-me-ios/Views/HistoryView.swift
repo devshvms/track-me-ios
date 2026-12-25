@@ -129,6 +129,14 @@ struct HistoryView: View {
         }
     }
 
+    /// A recap trip's points, oldest first: a joined activity's legs in order, else the ride's own.
+    private func recapPoints(_ id: UUID) -> [GPSPoint] {
+        if let group = joined[id] { return group.legs.flatMap(ExportTemplateBuilder.sortedPoints) }
+        var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return ((try? modelContext.fetch(descriptor)) ?? []).first.map(ExportTemplateBuilder.sortedPoints) ?? []
+    }
+
     private var hasActiveFilters: Bool {
         !searchText.isEmpty
             || selectedPersonas.count != RidePersona.allCases.count
@@ -354,7 +362,7 @@ struct HistoryView: View {
                  : LocalizationHelper.formatted("Delete %d rides? This cannot be undone.", selection.count))
         }
         .sheet(isPresented: $showRecap) {
-            RecapPreviewSheet(candidates: recapCandidates, unit: unitSettings.unit,
+            RecapPreviewSheet(candidates: recapCandidates, unit: unitSettings.unit, points: recapPoints,
                               period: RecapHistoryEntry.openingPeriod)
         }
         .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in

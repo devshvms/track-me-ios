@@ -35,16 +35,29 @@ struct RecapHistoryCard: View {
     }
 }
 
-/// What History's recap card opens: the period picker, a still summary of the chosen recap and
-/// the "Trips included" switches. The animated preview, save and share come in the next slices;
-/// the still card is also what Reduce Motion shows (§13 Acceptance).
+/// What History's recap card opens: the period picker, the live preview of the chosen recap,
+/// the place-name and country switches, and "Trips included". With Reduce Motion on, and while the
+/// trips are being prepared, it shows the still summary card instead (§13 Acceptance). Save and
+/// share come in the next slice.
 struct RecapPreviewSheet: View {
     let candidates: [RecapTripCandidate]
     let unit: UnitSystem
+    /// A trip's recorded points, oldest first; the recap trims and simplifies them itself.
+    let points: (UUID) -> [GPSPoint]
     @State var period: RecapPeriod
     @State private var included: Set<UUID> = []
+    @State private var options = RecapComposerOptions()
+    @State private var preview = RecapLivePreviewModel()
+    @State private var places = RecapPlaceResolver()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let now = Date()
+
+    private struct PreviewKey: Equatable {
+        let period: RecapPeriod
+        let included: Set<UUID>
+        let options: RecapComposerOptions
+    }
 
     private var selection: RecapSelection? {
         RecapHistoryEntry.selection(period, now: now, candidates: candidates)
@@ -66,7 +79,8 @@ struct RecapPreviewSheet: View {
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("recap_period_picker")
                     }
-                    summary
+                    player
+                    placeSwitches
                     tripChoices
                 }
                 .padding()
@@ -80,7 +94,53 @@ struct RecapPreviewSheet: View {
             }
             .onAppear { included = RecapHistoryEntry.allIncluded(selection) }
             .onChange(of: period) { _, _ in included = RecapHistoryEntry.allIncluded(selection) }
+            .task(id: PreviewKey(period: period, included: included, options: options)) { await refreshPreview() }
         }
+    }
+
+    private func refreshPreview() async {
+        guard !reduceMotion, let selection, selection.isEligible, !included.isEmpty else { return }
+        let language = LocalizationHelper.selectedLanguageCode
+        let places = places
+        await preview.prepare(selection, points: { points($0) },
+                              place: { await places.resolve($0, localeCode: language) }, localeCode: language)
+        await preview.update(selection, included: included, options: options, unit: unit, localeCode: language)
+    }
+
+    /// The live preview, or the still summary card under Reduce Motion and until it's ready.
+    @ViewBuilder private var player: some View {
+        if !reduceMotion, let composer = preview.composer, let selection, selection.isEligible {
+            RecapLivePreview(composer: composer, durationSeconds: preview.durationSeconds,
+                             accessibilitySummary: summaryAccessibility(selection))
+                .frame(maxHeight: 520)
+        } else {
+            summary
+                .overlay(alignment: .topTrailing) {
+                    if preview.isPreparing && !reduceMotion {
+                        ProgressView().padding(12)
+                    }
+                }
+        }
+    }
+
+    /// §13: hide place names, hide the country label. The export uses the same switches.
+    @ViewBuilder private var placeSwitches: some View {
+        if let selection, selection.isEligible {
+            VStack(spacing: 4) {
+                Toggle(RecapStrings.text("recapShowPlaceNames") ?? "Show place names", isOn: $options.showPlaceNames)
+                    .accessibilityIdentifier("recap_show_place_names")
+                Toggle(RecapStrings.text("recapShowCountryLabel") ?? "Show country label", isOn: $options.showCountryLabel)
+                    .accessibilityIdentifier("recap_show_country_label")
+            }
+        }
+    }
+
+    private func summaryAccessibility(_ selection: RecapSelection) -> String {
+        let totals = RecapHistoryEntry.summary(selection, included: included)
+        let label = RecapHistoryEntry.periodLabel(selection.window)
+        let distance = UnitFormatter.distance(meters: totals.totalMeters, unit: unit, decimals: 1)
+        return RecapStrings.format("recapSummaryAccessibility", label, distance, totals.tripCount)
+            ?? "\(label) recap: \(distance) across \(totals.tripCount) trips"
     }
 
     @ViewBuilder private var summary: some View {
@@ -103,8 +163,7 @@ struct RecapPreviewSheet: View {
             .padding(.vertical, 32)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(RecapStrings.format("recapSummaryAccessibility", label, distance, totals.tripCount)
-                                ?? "\(label) recap: \(distance) across \(totals.tripCount) trips")
+            .accessibilityLabel(summaryAccessibility(selection))
             .accessibilityIdentifier("recap_summary")
         } else {
             Text(RecapStrings.text("recapEmptyGentle")
