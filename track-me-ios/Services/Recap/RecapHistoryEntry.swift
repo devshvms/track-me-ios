@@ -29,8 +29,42 @@ nonisolated enum RecapHistoryEntry {
         RecapPeriod.allCases.filter { RecapWindows.latestReady($0, now: now, calendar: calendar) != nil }
     }
 
-    /// "Week", "Month" or "My 2026".
-    static func periodLabel(_ window: RecapWindow, localeCode: String? = nil) -> String {
+    /// The preview's totals once the rider unticks trips under "Trips included", as Android #87's
+    /// `RecapVideoPipeline.summarize`: every trip in the period minus the unticked ones, persona
+    /// counts too. "+N more trips" adds the trips the timeline only counts.
+    struct Summary: Equatable, Sendable {
+        let tripCount: Int
+        let totalMeters: Double
+        let omittedTrips: Int
+        let personaCounts: [RidePersona: Int]
+    }
+
+    static func summary(_ selection: RecapSelection, included: Set<UUID>, timelineCountedOnly: Int = 0) -> Summary {
+        let excluded = selection.trips.map(\.candidate).filter { !included.contains($0.id) }
+        var personaCounts = selection.personaCounts
+        for trip in excluded {
+            let next = (personaCounts[trip.persona] ?? 0) - 1
+            personaCounts[trip.persona] = next > 0 ? next : nil
+        }
+        return Summary(tripCount: max(0, selection.totalTrips - excluded.count),
+                       totalMeters: max(0, selection.totalMeters - excluded.reduce(0) { $0 + $1.distanceMeters }),
+                       omittedTrips: selection.omittedTrips + timelineCountedOnly,
+                       personaCounts: personaCounts)
+    }
+
+    /// "Trips included" shows once there is a choice to make: more than one chosen trip.
+    static func showsTripChoices(_ selection: RecapSelection) -> Bool { selection.trips.count > 1 }
+
+    /// The last ticked trip can't be unticked, as on Android.
+    static func canToggle(_ id: UUID, included: Set<UUID>) -> Bool { !included.contains(id) || included.count > 1 }
+
+    /// Every chosen trip, ticked: where the preview starts, and where a new period starts again.
+    static func allIncluded(_ selection: RecapSelection?) -> Set<UUID> {
+        Set(selection?.trips.map(\.candidate.id) ?? [])
+    }
+
+    /// "Week", "Month" or "My 2026". Main-actor, like `RecapStrings`.
+    @MainActor static func periodLabel(_ window: RecapWindow, localeCode: String? = nil) -> String {
         switch window.period {
         case .week: return RecapStrings.text("recapPeriodWeek", localeCode: localeCode) ?? "Week"
         case .month: return RecapStrings.text("recapPeriodMonth", localeCode: localeCode) ?? "Month"

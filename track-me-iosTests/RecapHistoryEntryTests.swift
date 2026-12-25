@@ -1,6 +1,7 @@
 import XCTest
 @testable import track_me_ios
 
+@MainActor
 final class RecapHistoryEntryTests: XCTestCase {
     private var calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
@@ -59,5 +60,63 @@ final class RecapHistoryEntryTests: XCTestCase {
         XCTAssertEqual(RecapHistoryEntry.periodLabel(window, localeCode: "en"), "My 2026")
         XCTAssertEqual(RecapHistoryEntry.periodLabel(window, localeCode: "de").contains("2026"), true)
         XCTAssertFalse(RecapHistoryEntry.periodLabel(window, localeCode: "en").contains("2,026"))
+    }
+}
+
+final class RecapTripsIncludedTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_796_000_000)
+
+    private func selection(_ trips: [RecapTripCandidate], omitted: Int = 0) -> RecapSelection {
+        let window = RecapWindow(period: .month, key: "2026-11", start: start, end: start.addingTimeInterval(30 * 86_400))
+        return RecapSelection(window: window,
+                              trips: trips.enumerated().map { RecapSelection.Trip(candidate: $1, importanceRank: $0) },
+                              totalTrips: trips.count + omitted,
+                              totalMeters: trips.reduce(0) { $0 + $1.distanceMeters } + Double(omitted) * 10_000,
+                              omittedTrips: omitted,
+                              personaCounts: Dictionary(trips.map { ($0.persona, 1) }, uniquingKeysWith: +),
+                              isEligible: true)
+    }
+
+    private func trip(_ km: Double, _ persona: RidePersona = .cycling) -> RecapTripCandidate {
+        RecapTripCandidate(id: UUID(), startedAt: start.addingTimeInterval(km * 3_600), distanceMeters: km * 1_000, persona: persona)
+    }
+
+    func testWithEverythingTickedTheTotalsAreThePeriods() {
+        let s = selection([trip(10), trip(20), trip(30, .run)], omitted: 1)
+        let totals = RecapHistoryEntry.summary(s, included: RecapHistoryEntry.allIncluded(s))
+        XCTAssertEqual(totals.tripCount, 4)
+        XCTAssertEqual(totals.totalMeters, 70_000)
+        XCTAssertEqual(totals.omittedTrips, 1)
+        XCTAssertEqual(totals.personaCounts, s.personaCounts)
+    }
+
+    func testUntickingATripTakesItOutOfTheTotalsAsOnAndroid() {
+        let walk = trip(10, .walk)
+        let s = selection([walk, trip(20), trip(50)], omitted: 0)
+        var included = RecapHistoryEntry.allIncluded(s)
+        included.remove(walk.id)
+        let totals = RecapHistoryEntry.summary(s, included: included)
+        XCTAssertEqual(totals.tripCount, 2)
+        XCTAssertEqual(totals.totalMeters, 70_000)
+        XCTAssertNil(totals.personaCounts[.walk], "its persona goes when its count reaches 0")
+        XCTAssertEqual(totals.personaCounts[.cycling], 2)
+    }
+
+    func testTripsTheTimelineOnlyCountsJoinTheMoreTripsLine() {
+        let s = selection([trip(10), trip(20)], omitted: 3)
+        XCTAssertEqual(RecapHistoryEntry.summary(s, included: RecapHistoryEntry.allIncluded(s), timelineCountedOnly: 2).omittedTrips, 5)
+    }
+
+    func testTheLastTickedTripStaysTicked() {
+        let a = trip(10), b = trip(20)
+        XCTAssertTrue(RecapHistoryEntry.canToggle(a.id, included: [a.id, b.id]))
+        XCTAssertFalse(RecapHistoryEntry.canToggle(a.id, included: [a.id]))
+        XCTAssertTrue(RecapHistoryEntry.canToggle(b.id, included: [a.id]), "ticking one back is always allowed")
+    }
+
+    func testTheChoiceShowsOnlyWithMoreThanOneTrip() {
+        XCTAssertFalse(RecapHistoryEntry.showsTripChoices(selection([trip(10)])))
+        XCTAssertTrue(RecapHistoryEntry.showsTripChoices(selection([trip(10), trip(20)])))
+        XCTAssertEqual(RecapHistoryEntry.allIncluded(nil), [])
     }
 }
