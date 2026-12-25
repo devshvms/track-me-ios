@@ -136,7 +136,7 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
 
     var body: some View {
         ZStack {
-            WorldHostView(controller: controller) { WorldSkyFallback() }
+            WorldHostView(controller: controller) { WorldFallbackImage() }
                 .ignoresSafeArea()
             WorldHudView(
                 content: model.content,
