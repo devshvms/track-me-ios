@@ -56,7 +56,7 @@ enum LiveRideJoinCoordinator {
         if !isRecording() {
             guard startRecorder(activity.persona) else {
                 await manager.stopOrLeave(reason: .riderStopped)
-                return .failed(message: fallbackMessage(localeCode: localeCode))
+                return .failed(message: LiveRideStrings.text("liveRideJoinFailed", localeCode: localeCode) ?? "")
             }
         }
         return .joinedAndStarted
@@ -64,9 +64,10 @@ enum LiveRideJoinCoordinator {
 
     /// The join's error, worded as Android's `formatLiveRideErrorMessage` words it: a known group
     /// reason (full, not found, ended or expired, signed out, rate limits) keeps its own text, and
-    /// anything else reads "Couldn't join this live ride. Try again."
-    static func message(for error: Error, localeCode: String? = nil) -> String {
-        let fallback = fallbackMessage(localeCode: localeCode)
+    /// anything else reads "Couldn't join this live ride. Try again." (`fallbackId`; a host start
+    /// passes `liveRideStartFailed`, as Android's start does).
+    static func message(for error: Error, fallbackId: String = "liveRideJoinFailed", localeCode: String? = nil) -> String {
+        let fallback = LiveRideStrings.text(fallbackId, localeCode: localeCode) ?? ""
         switch error {
         case let clientError as GroupJoinClientError:
             return clientError.errorDescription ?? fallback
@@ -84,7 +85,4 @@ enum LiveRideJoinCoordinator {
         }
     }
 
-    private static func fallbackMessage(localeCode: String?) -> String {
-        LiveRideStrings.text("liveRideJoinFailed", localeCode: localeCode) ?? ""
-    }
 }

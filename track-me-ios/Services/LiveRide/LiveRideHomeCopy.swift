@@ -13,13 +13,17 @@ enum LiveRideHomeCopy {
         ) ?? LiveRideStrings.liveNoun(state.activity, localeCode: localeCode)
     }
 
+    /// The Classic card's counts: only while live and known; the card keeps its subtitle otherwise.
+    static func homeCardCounts(_ state: LiveRideState, localeCode: String? = nil) -> String? {
+        guard state.isActive else { return nil }
+        return LiveRideStrings.formatCounts(state.activity, riders: state.ridersCount,
+                                            watchers: state.watchersCount, localeCode: localeCode)
+    }
+
     /// The Classic card's line: the counts while live; otherwise, or with no counts yet, the subtitle.
     static func homeCardLine(_ state: LiveRideState, localeCode: String? = nil) -> String {
-        let counts = state.isActive
-            ? LiveRideStrings.formatCounts(state.activity, riders: state.ridersCount,
-                                           watchers: state.watchersCount, localeCode: localeCode)
-            : nil
-        return counts ?? LiveRideStrings.text("liveRideSubtitle", localeCode: localeCode) ?? ""
+        homeCardCounts(state, localeCode: localeCode)
+            ?? LiveRideStrings.text("liveRideSubtitle", localeCode: localeCode) ?? ""
     }
 
     /// "Manage live ride" while live, else "Go live".

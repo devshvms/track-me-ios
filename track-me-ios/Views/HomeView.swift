@@ -437,6 +437,11 @@ struct HomeView: View {
             ShareSheet(activityItems: payload.activityItems)
         }
         .sheet(isPresented: $showHomeSharing) {
+            // TASK-468: with Live ride on, the same entry points open its share sheet (Android's
+            // HomeScreen swaps `showHomeSharing` the same way).
+            if liveRideOn {
+                liveRideShareSheet
+            } else {
             LiveShareSetupSheet(
                 liveSharingManager: liveSharingManager,
                 trustedWatchers: trustedWatchers.watchers,
@@ -487,6 +492,7 @@ struct HomeView: View {
                     )
                 }
             )
+            }
         }
         .sheet(isPresented: $showGroupSheet) {
             CommunityView()
@@ -944,6 +950,10 @@ struct HomeView: View {
             onOpenGamification: { showGamificationCollection = true },
             scrollToTopRequest: scrollToTopRequest,
             onOpenLiveSharing: {
+                if liveRideOn {
+                    showHomeSharing = true
+                    return
+                }
                 switch HomeLiveSharingTapAction.resolve(
                     liveSharingActive: liveSharingManager.isActive,
                     groupActive: groupRide.state.isActive,
@@ -1006,8 +1016,10 @@ struct HomeView: View {
             classicLayoutOn: classicLayoutOn,
             classicWeekGoal: classicWeekGoal,
             classicRecapReady: classicRecapPeriod != nil,
-            // `rx_live_ride` lands with TASK-468 (#64); keeping off preserves Ride together + Live sharing cards (§14).
-            rxLiveRide: false,
+            // TASK-468: off keeps Ride together + Live sharing cards (§14).
+            rxLiveRide: liveRideOn,
+            liveRideCountsLine: liveRideOn ? LiveRideHomeCopy.homeCardCounts(LiveRideManager.shared.state) : nil,
+            liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
             topBarClearance: showsHomeToggle ? 54 : 0,
             onSelectWeekGoal: { nextGoal in
                 let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
@@ -1020,6 +1032,118 @@ struct HomeView: View {
                 }
             }
         )
+    }
+
+    // MARK: - TASK-468 Live ride
+
+    /// Whether Live ride replaces Live sharing and Ride together here (`rx_live_ride` and the iOS screens).
+    private var liveRideOn: Bool { LiveRideAvailability.isOn() }
+
+    /// The activity a Live ride starts with: the picked one before a ride, the ride's own during one.
+    private var liveRidePersona: RidePersona {
+        trackingManager.state == .idle ? selectedDashboardPersona : trackingManager.selectedPersona
+    }
+
+    @ViewBuilder
+    private var liveRideShareSheet: some View {
+        let persona = liveRidePersona
+        LiveRideShareSheet(
+            liveRideState: LiveRideManager.shared.state,
+            activity: LiveRideActivity(persona: persona),
+            isAuthenticated: Auth.auth().currentUser != nil,
+            isRecordingActive: trackingManager.state != .idle,
+            trustedWatchers: trustedWatchers.watchers,
+            onStartLiveRide: { durationMinutes, notifyWatchersOnEnd in
+                startLiveRide(durationMinutes: durationMinutes, notifyWatchersOnEnd: notifyWatchersOnEnd, persona: persona)
+            },
+            onStartRideWithoutLive: trackingManager.state == .idle
+                ? { trackingManager.startTracking(persona: persona) }
+                : nil,
+            onStopOrLeave: {
+                Task { await LiveRideManager.shared.stopOrLeave(reason: .riderStopped) }
+            },
+            onShareLink: { shareLiveRideLink() },
+            onCopyLink: { copyLiveRideLink() },
+            onInviteWatcher: shareWatcherInviteLink,
+            onToggleWatcherAutoNotify: { uid, enabled in
+                Task {
+                    if !(await trustedWatchers.setAutoNotify(watcherUid: uid, enabled: enabled)) {
+                        ToastManager.shared.show(
+                            message: LocalizationHelper.localized("Could not update watcher notification setting."),
+                            style: .error
+                        )
+                    }
+                }
+            },
+            onRemoveWatcher: { uid in
+                Task {
+                    if !(await trustedWatchers.removeWatcher(watcherUid: uid)) {
+                        ToastManager.shared.show(
+                            message: LocalizationHelper.localized("Could not remove trusted watcher."),
+                            style: .error
+                        )
+                    }
+                }
+            }
+        )
+    }
+
+    /// Android's `onStartLiveRide`: start the ride first when none is recording (a location prompt
+    /// or the denied recovery means no ride yet, so nothing goes live), then go live with up to
+    /// five auto-notify watchers. The link is copied, and shared when no watcher hears of it.
+    private func startLiveRide(durationMinutes: Int, notifyWatchersOnEnd: Bool, persona: RidePersona) {
+        guard Auth.auth().currentUser != nil else {
+            ToastManager.shared.show(message: LocalizationHelper.localized("Sign in to share your live location."), style: .warning)
+            return
+        }
+        let wasIdle = trackingManager.state == .idle
+        if wasIdle {
+            trackingManager.startTracking(persona: persona)
+            guard trackingManager.state != .idle else { return }
+        }
+        let watchers = autoNotifyWatchersSelection()
+        let request = LiveRideHostRequest(
+            activity: LiveRideActivity(persona: persona),
+            durationMinutes: durationMinutes,
+            watcherUids: Array(watchers.uids.prefix(5)),
+            sharedWatcherNames: Array(watchers.names.prefix(5)),
+            notifyWatchersOnEnd: notifyWatchersOnEnd
+        )
+        Task { @MainActor in
+            switch await LiveRideManager.shared.startAsHost(request, source: wasIdle ? .startSheet : .rideScreen) {
+            case .success(let started):
+                copyLiveRideLink(started, showToast: false)
+                if watchers.uids.isEmpty { shareLiveRideLink(started) }
+                if started.groupId == nil {
+                    ToastManager.shared.show(message: LiveRideStrings.text("liveRideWatchOnlyNotice") ?? "", style: .info)
+                }
+            case .failure(let error):
+                ToastManager.shared.show(
+                    message: LiveRideJoinCoordinator.message(for: error, fallbackId: "liveRideStartFailed"),
+                    style: .error
+                )
+            }
+        }
+    }
+
+    private func shareLiveRideLink(_ state: LiveRideState? = nil) {
+        let current = state ?? LiveRideManager.shared.state
+        guard let link = current.shareLink, !link.isEmpty else { return }
+        let message = LiveRideStrings.format("liveRideShareMessage", LiveRideStrings.liveNoun(current.activity), link) ?? link
+        TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
+            target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
+        liveShareSharePayload = LiveShareSharePayload(activityItems: [message])
+    }
+
+    private func copyLiveRideLink(_ state: LiveRideState? = nil, showToast: Bool = true) {
+        let current = state ?? LiveRideManager.shared.state
+        guard let link = current.shareLink, !link.isEmpty else { return }
+        UIPasteboard.general.string = link
+        TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
+            target: .copy, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
+        if showToast {
+            ToastManager.shared.show(message: LocalizationHelper.localized("Link copied to clipboard"), style: .success)
+        }
     }
 
     private func autoNotifyWatchersSelection() -> (uids: [String], names: [String]) {
@@ -1428,13 +1552,17 @@ struct HomeView: View {
             isLiveSharing: liveSharingManager.isActive,
             activeLiveViewers: liveSharingManager.activeViewers,
             isPowerSaveActive: isPowerSaveActive,
-            // Coordinated with TASK-468 / PR #64: #64 supplies Live ride chip counts and opens the paired sheet.
-            liveRideChipText: nil,
+            // TASK-468: the Live chip with counts while a Live ride is live; it opens the share sheet.
+            liveRideChipText: liveRideOn ? LiveRideHomeCopy.chipText(LiveRideManager.shared.state, liveRideEnabled: true) : nil,
             showBackToBroadcastPill: showBackToBroadcast
         )
     }
 
     private func handleTapLiveChip() {
+        if liveRideOn && LiveRideManager.shared.state.isActive {
+            showHomeSharing = true
+            return
+        }
         if liveSharingManager.isLiveSharePrimary && showFullRideHudForPrimaryShare {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                 showFullRideHudForPrimaryShare = false

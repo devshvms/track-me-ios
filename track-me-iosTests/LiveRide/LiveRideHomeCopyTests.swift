@@ -36,6 +36,9 @@ final class LiveRideHomeCopyTests: XCTestCase {
                        "no counts yet keeps the subtitle, as on Android")
         XCTAssertEqual(LiveRideHomeCopy.homeCardLine(LiveRideState(), localeCode: "en"), subtitle)
         XCTAssertEqual(LiveRideHomeCopy.homeCardAction(LiveRideState(), localeCode: "en"), "Go live")
+        XCTAssertEqual(LiveRideHomeCopy.homeCardCounts(live(), localeCode: "en"), "3 riding · 5 watching")
+        XCTAssertNil(LiveRideHomeCopy.homeCardCounts(live(riders: nil, watchers: nil), localeCode: "en"))
+        XCTAssertNil(LiveRideHomeCopy.homeCardCounts(LiveRideState(), localeCode: "en"))
     }
 
     func testTheInviteTitleNamesTheRiderAndTheActivity() {
