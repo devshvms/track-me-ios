@@ -219,12 +219,15 @@ final class RecapReminderTests: XCTestCase {
     @MainActor
     func testATappedReminderAsksHistoryForItsPeriodOnce() {
         let request = RecapOpenRequest()
-        request.openFromNotification([RecapReminderScheduler.periodKey: "year", RecapReminderScheduler.windowKey: "2026"])
+        let reminder: [AnyHashable: Any] = [RecapReminderScheduler.periodKey: "year", RecapReminderScheduler.windowKey: "2026"]
+        request.openFromNotification(reminder, flagOn: true)
         XCTAssertEqual(request.pendingPeriod, .year)
         XCTAssertEqual(request.consume(), .year)
         XCTAssertNil(request.consume(), "consumed once")
-        request.openFromNotification(["type": "live_share_started"])
+        request.openFromNotification(["type": "live_share_started"], flagOn: true)
         XCTAssertNil(request.pendingPeriod, "not a recap reminder")
+        request.openFromNotification(reminder, flagOn: false)
+        XCTAssertNil(request.pendingPeriod, "rx_recap off: a reminder delivered earlier does nothing")
     }
 
     func testTheSheetOpensOnTheAnnouncedPeriodWhileItIsOffered() {

@@ -13,8 +13,11 @@ final class RecapOpenRequest {
     private(set) var pendingPeriod: RecapPeriod?
 
     /// From the notification's `userInfo`. Reports `recap_opened {period, source: notification}`.
-    func openFromNotification(_ userInfo: [AnyHashable: Any]) {
-        guard let raw = userInfo[RecapReminderScheduler.periodKey] as? String,
+    /// A reminder delivered before `rx_recap` turned off does nothing when tapped: no event, and no
+    /// request for History to refuse (Gemini's #63 review).
+    func openFromNotification(_ userInfo: [AnyHashable: Any], flagOn: Bool? = nil) {
+        guard flagOn ?? FeatureFlagsManager.shared.isEnabled(.rxRecap),
+              let raw = userInfo[RecapReminderScheduler.periodKey] as? String,
               let period = RecapPeriod(rawValue: raw) else { return }
         TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: .notification))
         pendingPeriod = period
