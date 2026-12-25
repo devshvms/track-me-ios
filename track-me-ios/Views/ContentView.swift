@@ -19,6 +19,7 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     private var trackingManager = TrackingManager.shared
     @Bindable private var groupRide = GroupRideManager.shared
+    @Bindable private var recapOpen = RecapOpenRequest.shared
     @Bindable private var trustedWatchers = TrustedWatchersManager.shared
     // SCOPE_1.8.7 §6.3: the in-app half of an operator broadcast. Held here rather than inside a
     // tab because a broadcast is about the app, not about riding — it has to reach someone who
@@ -253,6 +254,10 @@ struct ContentView: View {
         }
         .onChange(of: groupRide.communityNavigationRequest) { _, _ in
             selectedTab = .community
+        }
+        // TASK-465: a tapped recap reminder opens History's recap sheet.
+        .onChange(of: recapOpen.pendingPeriod, initial: true) { _, period in
+            if period != nil { selectedTab = .history }
         }
         .onChange(of: groupRide.mapFocusRequest) { _, _ in
             selectedTab = .home

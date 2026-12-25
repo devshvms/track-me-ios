@@ -382,6 +382,9 @@ struct SettingsView: View {
                     // for it, and a setting the user cannot find is a setting they cannot revoke.
                     ActivityReminderCard()
 
+                    // TASK-465 (§13): the recap reminder's switch, as on Android, while rx_recap is on.
+                    RecapReminderCard()
+
                     // Privacy & Analytics Card
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Privacy & Analytics")

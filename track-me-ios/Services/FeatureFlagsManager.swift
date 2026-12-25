@@ -27,6 +27,8 @@ nonisolated enum FeatureFlag: String, CaseIterable, Sendable {
 
     // 1.9.8 (SCOPE_1.9.8 §6): off hides the 2026 | 2027 toggle and shows Classic to everyone.
     case rxHomeWorld = "rx_home_world"
+    // 1.9.8 (SCOPE_1.9.8 §13): recap videos. On for everyone once QA passes; no A/B.
+    case rxRecap = "rx_recap"
 
     var key: String { rawValue }
 

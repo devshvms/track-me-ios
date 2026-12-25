@@ -99,6 +99,10 @@ struct HistoryView: View {
     @State private var selecting = false
     @State private var selection: [UUID] = []
     @State private var selectedRides: [Ride] = []
+    @State private var recapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
+    @State private var showRecap = false
+    @State private var recapPeriod: RecapPeriod = RecapHistoryEntry.openingPeriod
+    @Bindable private var recapOpen = RecapOpenRequest.shared
     @State private var selectionMessage: String?
     @State private var showDeleteSelectionConfirm = false
     @State private var isDeletingSelection = false
@@ -116,6 +120,23 @@ struct HistoryView: View {
 
     private var groupedSummaries: [DateBucket: [HistoryRideSummary]] {
         Dictionary(grouping: filteredSummaries) { LocalizationHelper.bucket(for: $0.startTime) }
+    }
+
+    /// The recap covers the period's own trips in History, whatever the list's filters show (§13).
+    private var recapCandidates: [RecapTripCandidate] {
+        summaries.compactMap {
+            RecapHistoryEntry.candidate(id: $0.id, startedAt: $0.startTime, distanceMeters: $0.distanceMeters,
+                                        persona: $0.persona, averageSpeedMps: $0.avgSpeedMps,
+                                        isSample: $0.isSample, pendingDelete: $0.pendingDelete)
+        }
+    }
+
+    /// A recap trip's points, oldest first: a joined activity's legs in order, else the ride's own.
+    private func recapPoints(_ id: UUID) -> [GPSPoint] {
+        if let group = joined[id] { return group.legs.flatMap { ExportTemplateBuilder.sortedPoints($0) } }
+        var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return ((try? modelContext.fetch(descriptor)) ?? []).first.map { ExportTemplateBuilder.sortedPoints($0) } ?? []
     }
 
     private var hasActiveFilters: Bool {
@@ -191,6 +212,17 @@ struct HistoryView: View {
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
 
                 List {
+                    if RecapHistoryEntry.showsCard(flagOn: recapEnabled, selecting: selecting,
+                                                   hasTrips: !filteredSummaries.isEmpty) {
+                        Section {
+                            RecapHistoryCard {
+                                TelemetryManager.shared.trackRecap(
+                                    RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
+                                recapPeriod = RecapHistoryEntry.openingPeriod
+                                showRecap = true
+                            }
+                        }
+                    }
                     ForEach(DateBucket.allCases, id: \.self) { bucket in
                         if let bucketSummaries = groupedSummaries[bucket], !bucketSummaries.isEmpty {
                             Section {
@@ -331,6 +363,18 @@ struct HistoryView: View {
             Text(selection.count == 1
                  ? LocalizationHelper.localized("Are you sure you want to delete this ride? This action cannot be undone.")
                  : LocalizationHelper.formatted("Delete %d rides? This cannot be undone.", selection.count))
+        }
+        .sheet(isPresented: $showRecap) {
+            RecapPreviewSheet(candidates: recapCandidates, unit: unitSettings.unit, points: recapPoints,
+                              period: recapPeriod)
+        }
+        .onChange(of: recapOpen.pendingPeriod, initial: true) { _, _ in
+            guard let requested = recapOpen.consume(), recapEnabled else { return }
+            recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
+            showRecap = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
+            recapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
         }
         .sheet(isPresented: Binding(get: { !selectedRides.isEmpty }, set: { if !$0 { selectedRides = [] } })) {
             AggregateExportView(rides: selectedRides) {

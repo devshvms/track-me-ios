@@ -1,0 +1,34 @@
+import Foundation
+import Observation
+
+/// TASK-465 (iOS), SCOPE_1.9.8 §13: tapping the recap reminder opens History's recap sheet on the
+/// period it announced, as Android's `ACTION_OPEN_RECAP_VIDEO` does. The tap only records the
+/// request; ContentView switches to History, and History opens the sheet and consumes it, the
+/// pattern `GroupRideManager.pendingJoinCode` already uses.
+@MainActor
+@Observable
+final class RecapOpenRequest {
+    static let shared = RecapOpenRequest()
+
+    private(set) var pendingPeriod: RecapPeriod?
+
+    /// From the notification's `userInfo`. Reports `recap_opened {period, source: notification}`.
+    func openFromNotification(_ userInfo: [AnyHashable: Any]) {
+        guard let raw = userInfo[RecapReminderScheduler.periodKey] as? String,
+              let period = RecapPeriod(rawValue: raw) else { return }
+        TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: .notification))
+        pendingPeriod = period
+    }
+
+    func consume() -> RecapPeriod? {
+        defer { pendingPeriod = nil }
+        return pendingPeriod
+    }
+
+    /// The period the sheet opens on. A reminder tapped after its recap stopped being offered (a
+    /// year recap in February) opens on the sheet's usual period instead of an empty one.
+    nonisolated static func openingPeriod(requested: RecapPeriod, now: Date, calendar: Calendar = .current) -> RecapPeriod {
+        RecapHistoryEntry.availablePeriods(now: now, calendar: calendar).contains(requested)
+            ? requested : RecapHistoryEntry.openingPeriod
+    }
+}

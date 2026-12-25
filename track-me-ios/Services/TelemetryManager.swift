@@ -1200,6 +1200,12 @@ class TelemetryManager {
         PostHogSDK.shared.capture(event.name, properties: event.properties)
     }
 
+    /// TASK-465 (SCOPE_1.9.8 §13): the recap's events, built by `RecapTelemetry` (enums only).
+    func trackRecap(_ event: RecapTelemetryEvent) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(event.name, properties: event.properties.mapValues { $0 as Any })
+    }
+
     private func capture(_ event: HomeTelemetryEvent) {
         guard shouldTrack() else { return }
         let properties: [String: Any]? = event.properties.isEmpty
