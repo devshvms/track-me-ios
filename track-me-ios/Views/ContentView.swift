@@ -69,7 +69,7 @@ struct ContentView: View {
             set: { view in
                 HomeViewTelemetry.toggled(
                     from: homeView, to: view, flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
-                ).forEach(TelemetryManager.shared.trackHomeView)
+                ).forEach { TelemetryManager.shared.trackHomeView($0) }
                 HomeViewChoice.personSwitched(to: view)
                 homeView = view
             }
@@ -123,17 +123,7 @@ struct ContentView: View {
                 .badge(bulletin.unread().isEmpty ? nil : "")
                 .tag(AppTab.settings)
         }
-        .onAppear {
-            // Once per launch, though the tabs can appear again (after onboarding, say).
-            guard !reportedLaunchView else { return }
-            reportedLaunchView = true
-            let flagOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
-            let assignment = HomeViewStore().assignmentToReport(
-                flagOn: flagOn, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed
-            )
-            HomeViewTelemetry.atLaunch(homeView, flagOn: flagOn, assignment: assignment)
-                .forEach(TelemetryManager.shared.trackHomeView)
-        }
+        .onAppear { reportHomeView() }
         .onAppear { updateHomeVisit() }
         .onDisappear { updateHomeVisit(onScreen: false) }
         .onChange(of: selectedTab) { _, _ in updateHomeVisit() }
@@ -169,6 +159,21 @@ struct ContentView: View {
         showsHomeToggle = HomeViewChoice.showsToggle(
             flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
         )
+        reportHomeView()
+    }
+
+    /// The assignment, then the launch's `home_view_shown`. Tried at launch, on return to the app
+    /// and when the flag changes, so a late flag or a later yes to analytics still counts.
+    private func reportHomeView() {
+        let flagOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+        HomeViewStore().deliverAssignment(flagOn: flagOn, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed,
+                                          send: { TelemetryManager.shared.trackHomeView($0) })
+        // Once per launch, though the tabs can appear again (after onboarding, say), and only once
+        // the flag is on: a flag that arrives later still reports the view shown.
+        guard flagOn, !reportedLaunchView else { return }
+        reportedLaunchView = true
+        HomeViewTelemetry.atLaunch(homeView, flagOn: flagOn, assignment: nil)
+            .forEach { TelemetryManager.shared.trackHomeView($0) }
     }
 
     var body: some View {

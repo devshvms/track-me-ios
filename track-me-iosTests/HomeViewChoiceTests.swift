@@ -116,7 +116,7 @@ final class HomeViewChoiceTests: XCTestCase {
         let view = HomeViewChoice.effective(flagOn: true, forced: nil, stored: store.stored,
                                             defaultView: HomeViewChoice.defaultView(assigned: store.assignedDefault))
         XCTAssertEqual(view, .gamified)
-        XCTAssertEqual(store.assignmentToReport(flagOn: true, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed)?.properties,
+        XCTAssertEqual(store.pendingAssignment(flagOn: true, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed)?.properties,
                        ["name": "home_view", "default": "gamified", "cohort": "new"])
         XCTAssertEqual(HomeViewChoice.effective(flagOn: false, forced: nil, stored: store.stored,
                                                 defaultView: HomeViewChoice.defaultView(assigned: store.assignedDefault)),
@@ -132,12 +132,30 @@ final class HomeViewChoiceTests: XCTestCase {
     func testAssignmentIsReportedOnceAndOnlyWhenItIsReallyTheDefault() {
         let store = HomeViewStore(defaults: defaults)
         store.recordCohortIfNeeded(onboarding: .pending, previousVersion: nil, currentVersion: "1.9.8", drawsGamified: { true })
-        XCTAssertNil(store.assignmentToReport(flagOn: true, policyConfirmed: false))
-        XCTAssertNil(store.assignmentToReport(flagOn: false, policyConfirmed: true))
-        XCTAssertEqual(store.assignmentToReport(flagOn: true, policyConfirmed: true),
-                       HomeViewTelemetryEvent(name: "experiment_assigned",
-                                              properties: ["name": "home_view", "default": "gamified", "cohort": "new"]))
-        XCTAssertNil(store.assignmentToReport(flagOn: true, policyConfirmed: true), "once per install")
+        var sent: [HomeViewTelemetryEvent] = []
+        XCTAssertFalse(store.deliverAssignment(flagOn: true, policyConfirmed: false) { sent.append($0); return true })
+        XCTAssertFalse(store.deliverAssignment(flagOn: false, policyConfirmed: true) { sent.append($0); return true },
+                       "not before the flag")
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertTrue(store.deliverAssignment(flagOn: true, policyConfirmed: true) { sent.append($0); return true },
+                      "a late flag still reports it")
+        XCTAssertEqual(sent, [HomeViewTelemetryEvent(name: "experiment_assigned",
+                                                     properties: ["name": "home_view", "default": "gamified", "cohort": "new"])])
+        XCTAssertFalse(store.deliverAssignment(flagOn: true, policyConfirmed: true) { sent.append($0); return true })
+        XCTAssertEqual(sent.count, 1, "once per install")
+    }
+
+    /// Codex, #61 review: analytics off held the event back but marked it sent, so the install's
+    /// assignment was lost for good.
+    func testAnAssignmentHeldBackByAnalyticsOffIsSentOnceItIsAllowed() {
+        let store = HomeViewStore(defaults: defaults)
+        store.recordCohortIfNeeded(onboarding: .done, previousVersion: "1.9.7", currentVersion: "1.9.8", drawsGamified: { true })
+        var sent: [HomeViewTelemetryEvent] = []
+        XCTAssertFalse(store.deliverAssignment(flagOn: true, policyConfirmed: true) { _ in false }, "opted out")
+        XCTAssertNotNil(store.pendingAssignment(flagOn: true, policyConfirmed: true), "still due")
+        XCTAssertTrue(store.deliverAssignment(flagOn: true, policyConfirmed: true) { sent.append($0); return true })
+        XCTAssertEqual(sent.map(\.properties), [["name": "home_view", "default": "classic", "cohort": "existing"]])
+        XCTAssertNil(store.pendingAssignment(flagOn: true, policyConfirmed: true))
     }
 
     func testHomeViewEventsUseTheCodeNamesAndBuckets() {
@@ -145,8 +163,8 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(HomeViewTelemetry.switched(from: .classic, to: .gamified),
                        HomeViewTelemetryEvent(name: "home_view_switched", properties: ["from": "classic", "to": "gamified"]))
         XCTAssertEqual(HomeViewTelemetry.session(.classic, seconds: 45).properties, ["view": "classic", "seconds": "30_120"])
-        XCTAssertEqual([0, 9.9, 10, 29.9, 30, 120, 120.5, 4000].map(HomeViewTelemetry.sessionBucket),
-                       ["lt10", "lt10", "10_30", "10_30", "30_120", "30_120", "gt120", "gt120"])
+        XCTAssertEqual([0, 9.9, 10, 29.9, 30, 119.9, 120, 4000].map(HomeViewTelemetry.sessionBucket),
+                       ["lt10", "lt10", "10_30", "10_30", "30_120", "30_120", "gt120", "gt120"], "Android's 120 s boundary")
     }
 
     func testLaunchReportsTheViewAndTheAssignmentOnlyWithTheFlagOn() {

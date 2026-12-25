@@ -727,9 +727,12 @@ class TelemetryManager {
     }
 
     /// TASK-461 (SCOPE_1.9.8 §6–7): the home view's events, enums and buckets only.
-    func trackHomeView(_ event: HomeViewTelemetryEvent) {
-        guard shouldTrack() else { return }
+    /// True when it went out; false while analytics is off (the assignment is then retried).
+    @discardableResult
+    func trackHomeView(_ event: HomeViewTelemetryEvent) -> Bool {
+        guard shouldTrack() else { return false }
         PostHogSDK.shared.capture(event.name, properties: event.properties)
+        return true
     }
 
     /// TASK-379 (v1.9.5): One-time Day-1 first-trip local nudge delivered (zero PII).

@@ -59,13 +59,23 @@ nonisolated struct HomeViewStore: @unchecked Sendable {
         return cohort
     }
 
-    /// `experiment_assigned` once per install, the first time its drawn default is really the
-    /// default: the policy confirmed and the flag on. Nil every other time.
-    func assignmentToReport(flagOn: Bool, policyConfirmed: Bool) -> HomeViewTelemetryEvent? {
+    /// `experiment_assigned` while it's due: once per install, from the first time its drawn
+    /// default is really the default (the policy confirmed and the flag on). Reading it marks
+    /// nothing.
+    func pendingAssignment(flagOn: Bool, policyConfirmed: Bool) -> HomeViewTelemetryEvent? {
         guard flagOn, policyConfirmed, !defaults.bool(forKey: Self.assignmentReportedKey),
               let cohort, let assignedDefault else { return nil }
-        defaults.set(true, forKey: Self.assignmentReportedKey)
         return HomeViewTelemetry.experimentAssigned(defaultView: assignedDefault, cohort: cohort)
+    }
+
+    /// Sends the assignment if it's due, and marks it sent only when `send` says it went out
+    /// (Codex, #61 review: the analytics switch can hold it back). So it goes out exactly once
+    /// per install: after a late flag, or once the person allows analytics, never twice.
+    @discardableResult
+    func deliverAssignment(flagOn: Bool, policyConfirmed: Bool, send: (HomeViewTelemetryEvent) -> Bool) -> Bool {
+        guard let event = pendingAssignment(flagOn: flagOn, policyConfirmed: policyConfirmed), send(event) else { return false }
+        defaults.set(true, forKey: Self.assignmentReportedKey)
+        return true
     }
 
     /// Nil in release builds whatever is stored, so QA overrides can't reach users.
@@ -173,12 +183,12 @@ nonisolated enum HomeViewTelemetry {
         return [switched(from: from, to: to), shown(to, source: .toggle)]
     }
 
-    /// §7: lt10, 10_30, 30_120, gt120.
+    /// §7: lt10, 10_30, 30_120, gt120. Exactly 120 s is gt120, as on Android.
     static func sessionBucket(_ seconds: TimeInterval) -> String {
         switch seconds {
         case ..<10: return "lt10"
         case ..<30: return "10_30"
-        case ...120: return "30_120"
+        case ..<120: return "30_120"
         default: return "gt120"
         }
     }
