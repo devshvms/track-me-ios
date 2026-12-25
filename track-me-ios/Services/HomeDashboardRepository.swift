@@ -314,6 +314,9 @@ final class HomeDashboardRepository {
     }
 
     func invalidate() {
+        // TASK-465 (§13): the recap reminder is recomputed after every ride, import or delete
+        // (Product, 25 Dec 19:16), and this is where all of them land.
+        RecapReminderScheduler.ridesChanged()
         guard let worker else { return }
         rebuildGeneration += 1
         let generation = rebuildGeneration

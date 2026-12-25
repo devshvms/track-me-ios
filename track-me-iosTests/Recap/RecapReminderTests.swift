@@ -164,6 +164,38 @@ final class RecapReminderTests: XCTestCase {
         XCTAssertEqual(deferred?.fireAt, at(2026, 12, 28, 9), "refused now: the next due day")
     }
 
+    // MARK: The scheduled reminder
+
+    @MainActor
+    func testTheReminderSaysWhatAndroidSays() throws {
+        let window = try XCTUnwrap(RecapWindows.latestReady(.week, now: at(2026, 12, 28, 9), calendar: utc))
+        let trips = [at(2026, 12, 21, 7), at(2026, 12, 23, 7), at(2026, 12, 26, 7)].map {
+            RecapTripCandidate(id: UUID(), startedAt: $0, distanceMeters: 4_000, persona: .walk)
+        }
+        let selection = RecapTripSelector.select(window: window, candidates: trips)
+        let message = RecapReminderScheduler.message(for: selection, unit: .metric, localeCode: "en")
+        XCTAssertEqual(message.title, "Your Week recap is ready")
+        XCTAssertTrue(message.body.hasPrefix("3 trips mapped · 12"), message.body)
+        XCTAssertTrue(message.body.hasSuffix(". Tap to preview and share."), message.body)
+    }
+
+    @MainActor
+    func testADeliveredReminderSpendsTheBudgetWhenShownAndIsReportedOnce() {
+        let defaults = freshDefaults()
+        let preferences = RecapPreferences(defaults: defaults)
+        let ledger = ProactiveLedger(defaults: defaults)
+        let shown = at(2026, 12, 28, 9)
+        let delivered = [(date: shown, period: Optional("week"), key: Optional("2026-W52"))]
+
+        XCTAssertEqual(RecapReminderScheduler.settleDelivered(delivered, preferences: preferences, ledger: ledger), [.week])
+        XCTAssertEqual(preferences.lastNotifiedKey(.week), "2026-W52", "announced: not scheduled again")
+        XCTAssertEqual(ledger.lastProactiveSentAtMillis, millis(shown), "the budget is spent when it was shown")
+        XCTAssertEqual(RecapReminderScheduler.settleDelivered(delivered, preferences: preferences, ledger: ledger), [],
+                       "settled and reported once")
+        let foreign: [(date: Date, period: String?, key: String?)] = [(shown, nil, nil), (shown, "fortnight", "x")]
+        XCTAssertEqual(RecapReminderScheduler.settleDelivered(foreign, preferences: preferences, ledger: ledger), [])
+    }
+
     // MARK: Stored state
 
     private func freshDefaults() -> UserDefaults {

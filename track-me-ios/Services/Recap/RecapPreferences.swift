@@ -27,7 +27,12 @@ nonisolated struct RecapPreferences {
     }
 
     func recordNotified(_ window: RecapWindow) {
-        defaults.set(window.key, forKey: "recap_last_notified_\(window.period.rawValue)")
+        recordNotified(window.period, key: window.key)
+    }
+
+    /// A delivered reminder carries only its period and key, not its dates.
+    func recordNotified(_ period: RecapPeriod, key: String) {
+        defaults.set(key, forKey: "recap_last_notified_\(period.rawValue)")
     }
 
     func lastReadyKey(_ period: RecapPeriod) -> String? {
@@ -38,8 +43,13 @@ nonisolated struct RecapPreferences {
     /// `recap_ready` is sent.
     @discardableResult
     func recordReady(_ window: RecapWindow) -> Bool {
-        guard lastReadyKey(window.period) != window.key else { return false }
-        defaults.set(window.key, forKey: "recap_last_ready_\(window.period.rawValue)")
+        recordReady(window.period, key: window.key)
+    }
+
+    @discardableResult
+    func recordReady(_ period: RecapPeriod, key: String) -> Bool {
+        guard lastReadyKey(period) != key else { return false }
+        defaults.set(key, forKey: "recap_last_ready_\(period.rawValue)")
         return true
     }
 }
