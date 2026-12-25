@@ -119,6 +119,51 @@ final class RecapReminderTests: XCTestCase {
         XCTAssertEqual(fire?.fireAt, at(2026, 12, 28, 3, 30), "09:00 IST is 03:30 UTC")
     }
 
+    // MARK: The weekly notice and the budget come first
+
+    private func millis(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+
+    @MainActor
+    func testAMondayWhoseFinishedWeekHadATripIsLeftToTheWeeklyNotice() {
+        let monday = at(2026, 12, 28, 9)
+        XCTAssertFalse(RecapReminderSchedule.allowsFire(at: monday, calendar: utc, lastProactiveSentAtMillis: nil,
+                                                        tripsInWeek: { $0.key == "2026-W52" ? 1 : 0 }))
+        XCTAssertTrue(RecapReminderSchedule.allowsFire(at: monday, calendar: utc, lastProactiveSentAtMillis: nil,
+                                                       tripsInWeek: { _ in 0 }), "a quiet week: the weekly notice is silent")
+        XCTAssertTrue(RecapReminderSchedule.allowsFire(at: at(2026, 12, 31, 9), calendar: utc, lastProactiveSentAtMillis: nil,
+                                                       tripsInWeek: { _ in 5 }), "not a Monday")
+    }
+
+    @MainActor
+    func testTheOneAWeekBudgetMustAllowTheDay() {
+        let thursday = at(2026, 12, 31, 9)
+        XCTAssertFalse(RecapReminderSchedule.allowsFire(at: thursday, calendar: utc,
+                                                        lastProactiveSentAtMillis: millis(at(2026, 12, 28, 10)),
+                                                        tripsInWeek: { _ in 0 }), "a notice went out 3 days before")
+        XCTAssertTrue(RecapReminderSchedule.allowsFire(at: thursday, calendar: utc,
+                                                       lastProactiveSentAtMillis: millis(at(2026, 12, 24, 9)),
+                                                       tripsInWeek: { _ in 0 }), "exactly 7 days later")
+    }
+
+    @MainActor
+    func testARefusedDayHandsTheReminderToTheNextDueDay() {
+        // The weekly notice takes Monday 28 Dec (the week of 21 Dec had trips): 31 Dec announces My 2026.
+        let fire = RecapReminderSchedule.nextFire(
+            after: at(2026, 12, 23, 18), calendar: utc, remindersEnabled: true,
+            lastNotifiedKey: { _ in nil }, isEligible: { _ in true },
+            allowsFireAt: { RecapReminderSchedule.allowsFire(at: $0, calendar: self.utc, lastProactiveSentAtMillis: nil,
+                                                             tripsInWeek: { _ in 3 }) })
+        XCTAssertEqual(fire?.fireAt, at(2026, 12, 31, 9))
+        XCTAssertEqual(fire?.window.key, "2026")
+        let refusedNow = next(at(2026, 12, 21, 11), eligible: { _ in true })
+        XCTAssertEqual(refusedNow?.fireAt, at(2026, 12, 21, 11), "control: due now when allowed")
+        let deferred = RecapReminderSchedule.nextFire(
+            after: at(2026, 12, 21, 11), calendar: utc, remindersEnabled: true,
+            lastNotifiedKey: { _ in nil }, isEligible: { _ in true },
+            allowsFireAt: { $0 > self.at(2026, 12, 21, 12) })
+        XCTAssertEqual(deferred?.fireAt, at(2026, 12, 28, 9), "refused now: the next due day")
+    }
+
     // MARK: Stored state
 
     private func freshDefaults() -> UserDefaults {
