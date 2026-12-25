@@ -134,11 +134,112 @@ final class RideHudMetricsTests: XCTestCase {
         XCTAssertFalse(RideHudControlPolicy.isInteractive(isTouchLocked: true, isStopping: true))
     }
 
+    func testStopControlShortRideCancelRestoresPauseAndSecondStop() {
+        var state = RideStopControlState()
+        var stopCalls = 0
+
+        XCTAssertTrue(state.isInteractive(isTouchLocked: false))
+        XCTAssertTrue(state.beginPendingStop(isTouchLocked: false))
+        XCTAssertTrue(state.isPendingStop)
+        XCTAssertFalse(state.isInteractive(isTouchLocked: false))
+        XCTAssertFalse(state.beginPendingStop(isTouchLocked: false), "duplicate slide ignored while pending")
+
+        // Pending delay completes and opens short-ride discard confirmation.
+        XCTAssertTrue(state.completePendingStop(isTouchLocked: false))
+        stopCalls += 1
+        XCTAssertEqual(stopCalls, 1)
+
+        // Rider taps Cancel on discard confirmation while recording continues.
+        state.resetAfterCancel()
+        XCTAssertFalse(state.isPendingStop)
+        XCTAssertTrue(state.isInteractive(isTouchLocked: false), "Pause and Stop must be interactive again after Cancel")
+
+        // Rider can Pause, then slide Stop again cleanly.
+        XCTAssertTrue(state.beginPendingStop(isTouchLocked: false))
+        XCTAssertTrue(state.completePendingStop(isTouchLocked: false))
+        stopCalls += 1
+        XCTAssertEqual(stopCalls, 2)
+    }
+
+    func testStopControlLockDuringPendingDelayCancelsStopAndRestoresOnUnlock() {
+        var state = RideStopControlState()
+        var stopCalls = 0
+
+        XCTAssertTrue(state.beginPendingStop(isTouchLocked: false))
+        XCTAssertTrue(state.isPendingStop)
+
+        // Rider locks screen during the 350 ms pending delay.
+        state.cancelPending()
+        XCTAssertFalse(state.isPendingStop)
+        XCTAssertFalse(state.isInteractive(isTouchLocked: true))
+        XCTAssertFalse(state.completePendingStop(isTouchLocked: true))
+        XCTAssertEqual(stopCalls, 0)
+
+        // Even if completion raced with lock before cancelPending ran, lock blocks dispatch and resets latch.
+        XCTAssertTrue(state.beginPendingStop(isTouchLocked: false))
+        XCTAssertFalse(state.completePendingStop(isTouchLocked: true))
+        XCTAssertFalse(state.isPendingStop)
+        XCTAssertEqual(stopCalls, 0)
+
+        // Unlock restores both Pause and Stop cleanly so Stop fires once.
+        XCTAssertTrue(state.isInteractive(isTouchLocked: false))
+        XCTAssertTrue(state.beginPendingStop(isTouchLocked: false))
+        XCTAssertTrue(state.completePendingStop(isTouchLocked: false))
+        stopCalls += 1
+        XCTAssertEqual(stopCalls, 1)
+    }
+
+    func testTouchLockAccessibleUnlockFiresOnceAndEnablesSingleStop() {
+        var lock = TouchLockHoldController()
+        var stop = RideStopControlState()
+        var unlockCallbacks = 0
+        var stopCalls = 0
+
+        lock.lock()
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(stop.isInteractive(isTouchLocked: lock.isLocked))
+
+        if lock.beginHold() {
+            XCTAssertFalse(lock.tick(elapsed: 0.4))
+        }
+        if lock.unlockViaAccessibility() {
+            unlockCallbacks += 1
+        }
+        // Duplicate accessible unlock and stale timer tick must not fire again.
+        XCTAssertFalse(lock.unlockViaAccessibility())
+        XCTAssertFalse(lock.tick(elapsed: 1.5))
+        XCTAssertEqual(unlockCallbacks, 1)
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertEqual(lock.progress, 0)
+
+        XCTAssertTrue(stop.beginPendingStop(isTouchLocked: lock.isLocked))
+        XCTAssertTrue(stop.completePendingStop(isTouchLocked: lock.isLocked))
+        stopCalls += 1
+        XCTAssertEqual(stopCalls, 1)
+    }
+
+    func testTouchLockHoldInterruptionCancelsProgressAndBlocksUnlock() {
+        var lock = TouchLockHoldController()
+        lock.lock()
+        XCTAssertTrue(lock.beginHold())
+        XCTAssertFalse(lock.tick(elapsed: 0.7))
+        XCTAssertGreaterThan(lock.progress, 0.5)
+
+        // Interruption (resignActive / background / disappear) cancels the hold.
+        lock.cancelHold()
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(lock.isHolding)
+        XCTAssertEqual(lock.progress, 0)
+        XCTAssertFalse(lock.tick(elapsed: 1.3))
+        XCTAssertTrue(lock.isLocked)
+    }
+
     func testHudStringsAreTranslatedAcrossAllSevenLanguages() throws {
         let keys = [
             "Hands-free",
             "Started %1$@",
             "Slide to finish",
+            "Stopping...",
             "Resume",
             "Pause",
             "Avg Pace",
@@ -147,6 +248,8 @@ final class RideHudMetricsTests: XCTestCase {
             "Locked",
             "Hold 1.2s to unlock",
             "Unlocking...",
+            "Unlock controls",
+            "Double-tap to unlock",
             "Storage almost full — free space to resume",
         ]
         let locales = ["de", "es", "fr", "hi", "ja", "zh-Hans"]
@@ -172,5 +275,8 @@ final class RideHudMetricsTests: XCTestCase {
                 }
             }
         }
+        // Confirm #61 World string keys survived the Localizable.xcstrings merge.
+        XCTAssertNotNil(strings["World: %1$@ min to go"])
+        XCTAssertNotNil(strings["World: City Park"])
     }
 }

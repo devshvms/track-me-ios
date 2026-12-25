@@ -12,6 +12,11 @@ private struct LiveViewerSessionItem: Identifiable {
 struct HomeView: View {
     var onNavigateHistory: () -> Void = {}
     var onNavigateCommunity: () -> Void = {}
+    var onNavigateSettings: () -> Void = {}
+    /// TASK-456/461 (SCOPE_1.9.8 §6): Classic ("2026") or Gamified ("2027"), and whether the
+    /// toggle shows (only while `rx_home_world` is on). Nil keeps today's Home exactly.
+    var homeView: Binding<HomeViewKind>? = nil
+    var showsHomeToggle: Bool = false
     var scrollToTopRequest: Int = 0
     /// TASK-226: bumped when the rider double-taps this tab. Pops back to the deck.
     var popToRootRequest: Int = 0
@@ -21,6 +26,7 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Query(filter: #Predicate<Ride> { !$0.isSynced && !$0.isSample && !$0.pendingDelete })
     private var unsyncedRides: [Ride]
     @State private var position: MapCameraPosition = .region(HomeMapCamera.neutralRegion)
@@ -60,6 +66,8 @@ struct HomeView: View {
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// The one-time "Try the 2027 home" hint went away this session (§6).
+    @State private var tryHintDismissed = false
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -73,6 +81,7 @@ struct HomeView: View {
     @State private var isModeStripExpanded = false
     @State private var didInteractWithModeStripThisSession = false
     @State private var showDiscardRideDialog = false
+    @State private var stopControlResetToken: Int = 0
     @State private var showFullRideHudForPrimaryShare = false
     @State private var pendingDirectShareDuration: Int?
     @State private var pendingDirectShareNotifyOnEnd: Bool = true
@@ -95,12 +104,85 @@ struct HomeView: View {
     }
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
+
+    /// Gamified Home shows the World only while idle; a ride in progress keeps today's map, and
+    /// standby or a watcher's invitation keeps the deck that acts on them.
+    private var showsWorld: Bool {
+        HomeViewChoice.showsWorld(gamified: homeView?.wrappedValue == .gamified,
+                                  idleDashboard: presentationMode == .idleDashboard,
+                                  trackingIdle: trackingManager.state == .idle,
+                                  worldAvailable: Self.worldCatalog != nil,
+                                  standbyActive: trackingManager.isStandbyActive,
+                                  watcherInvite: trustedWatchers.inboxInvite != nil)
+    }
+
+    private var showsTryHint: Bool {
+        let store = HomeViewStore()
+        return !tryHintDismissed && HomeViewChoice.showsTryHint(
+            cohort: store.cohort, hintShown: store.tryHintShown,
+            view: homeView?.wrappedValue ?? .classic, toggleShown: showsHomeToggle)
+    }
+
+    private func dismissTryHint() {
+        tryHintDismissed = true
+        HomeViewStore().markTryHintShown()
+    }
+
+    private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
+
+    private var worldModel: WorldHomeModel? {
+        guard let catalog = Self.worldCatalog else { return nil }
+        let summary = dashboard.summary
+        return WorldHomeModel.make(
+            gamificationMillis: summary?.gamificationActiveDurationMillis ?? 0,
+            week: WorldWeekNumbers(
+                trips: summary?.currentWeek.activityCount ?? 0,
+                distanceMeters: summary?.currentWeek.distanceMeters ?? 0,
+                activeMillis: summary?.currentWeek.activeDurationMillis ?? 0
+            ),
+            lastTrip: summary?.latestActivity.map {
+                WorldLastTrip(persona: $0.persona, distanceMeters: $0.distanceMeters,
+                              startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
+            },
+            unit: UnitSettings.shared.unit,
+            catalog: catalog,
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
+        )
+    }
+
+    @ViewBuilder
+    private var homeViewToggle: some View {
+        if showsHomeToggle, let homeView {
+            HomeViewToggle(selection: homeView)
+        }
+    }
+
+    @ViewBuilder
+    private var worldLayer: some View {
+        if let model = worldModel,
+           let options = WorldInitOptions.forApp(reduceMotion: reduceMotion, displayScale: displayScale) {
+            WorldHomeScreen(
+                controller: WorldHostController(initOptions: options),
+                model: model,
+                actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
+                                              openHistory: onNavigateHistory, openSettings: onNavigateSettings),
+                toggle: { homeViewToggle },
+                activityChip: { EmptyView() },
+                startControl: { idleControlsView }
+            )
+            .transition(.opacity)
+        }
+    }
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
     @State private var bottomChromeHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
         ZStack(alignment: .bottom) {
+            if showsWorld {
+                // TASK-456: Gamified Home, the World with its HUD; Start inside it is today's.
+                worldLayer
+            } else {
             mapLayer
 
             // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
@@ -110,6 +192,7 @@ struct HomeView: View {
             HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
 
             dashboardLayer
+            }
 
             // Top UI (Map status pills + map controls on right)
             VStack(spacing: 8) {
@@ -225,6 +308,7 @@ struct HomeView: View {
                 }
             }
 
+            if !showsWorld {
             VStack(spacing: 10) {
                 if trackingManager.state == .idle {
                     idleControlsView
@@ -250,7 +334,36 @@ struct HomeView: View {
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
                 value: presentationMode
             )
+            }
+
+            // TASK-461 (§6): the 2026 | 2027 toggle, top centre on Classic's idle Home too.
+            if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
+                VStack(spacing: 6) {
+                    homeViewToggle.padding(.top, 8)
+                    if showsTryHint {
+                        Button {
+                            homeView?.wrappedValue = .gamified
+                            dismissTryHint()
+                        } label: {
+                            Text(WorldStrings.text("worldTryHome") ?? "Try the 2027 home")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home_view_try_hint")
+                        .transition(.opacity)
+                        .task {
+                            try? await Task.sleep(for: .seconds(HomeViewChoice.tryHintSeconds))
+                            if !Task.isCancelled { dismissTryHint() }
+                        }
+                    }
+                    Spacer()
+                }
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: showsWorld)
         .sheet(item: $liveShareSharePayload) { payload in
             ShareSheet(activityItems: payload.activityItems)
         }
@@ -479,7 +592,9 @@ struct HomeView: View {
                 }
                 trackingManager.stopTracking(discard: false)
             }
-            Button(LocalizationHelper.localized("Cancel"), role: .cancel) { }
+            Button(LocalizationHelper.localized("Cancel"), role: .cancel) {
+                stopControlResetToken += 1
+            }
         } message: {
             Text(
                 LocalizationHelper.localized(
@@ -489,9 +604,11 @@ struct HomeView: View {
                 )
             )
         }
-        .onChange(of: showDiscardRideDialog) { _, isPresented in
+        .onChange(of: showDiscardRideDialog) { wasPresented, isPresented in
             if isPresented && !autoTripChainingEnabled {
                 TelemetryManager.shared.trackHandsFreeOfferShown(surface: "discard_dialog")
+            } else if wasPresented && !isPresented && trackingManager.state != .idle {
+                stopControlResetToken += 1
             }
         }
         // TASK-226: double-tapping the tab returns to the deck. Home's push is already
@@ -520,7 +637,9 @@ struct HomeView: View {
                 )
             }
         }
-        .toolbar(presentationMode == .activeTrackingMap ? .hidden : .visible, for: .tabBar)
+        // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
+        // One modifier for both: an inner .hidden loses to this one's .visible.
+        .toolbar(presentationMode == .activeTrackingMap || showsWorld ? .hidden : .visible, for: .tabBar)
         .trackScreen("home")
         .task(id: groupRide.state.isActive && isMapInteractive) {
             guard groupRide.state.isActive && isMapInteractive else { return }
@@ -1206,6 +1325,7 @@ struct HomeView: View {
             isLiveSharing: liveSharingManager.isActive,
             activeLiveViewers: liveSharingManager.activeViewers,
             isPowerSaveActive: isPowerSaveActive,
+            // Coordinated with TASK-468 / PR #64: #64 supplies Live ride chip counts and opens the paired sheet.
             liveRideChipText: nil,
             showBackToBroadcastPill: showBackToBroadcast
         )
@@ -1407,6 +1527,7 @@ struct HomeView: View {
                 distanceAccessibilityValue: UnitFormatter.distance(meters: trackingManager.totalDistance, unit: unitSettings.unit),
                 showsStationaryHint: shouldShowStationaryHint,
                 activeLiveViewers: liveSharingManager.activeViewers,
+                stopResetToken: stopControlResetToken,
                 onPauseToggle: {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
                         if trackingManager.state == .paused || trackingManager.state == .storageLow {
@@ -1884,6 +2005,7 @@ struct ActiveRideHUD: View {
     var showsStationaryHint: Bool = false
     var activeLiveViewers: Int = 0
     var liveRideActive: Bool = false
+    var stopResetToken: Int = 0
     var onOpenLiveRideSheet: (() -> Void)? = nil
     let onPauseToggle: () -> Void
     let onStop: () -> Void
@@ -2130,6 +2252,7 @@ struct ActiveRideHUD: View {
                 UnifiedPauseStopSlider(
                     isPaused: isPaused,
                     isDisabled: isTouchLocked,
+                    stopResetToken: stopResetToken,
                     onPauseToggle: {
                         if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onPauseToggle() }
                     },
@@ -2271,8 +2394,12 @@ private struct RideStatusChips: View {
  */
 private struct TouchLockGuardView: View {
     let onUnlock: () -> Void
-    @State private var progress: CGFloat = 0.0
-    @State private var isPressing: Bool = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lockController: TouchLockHoldController = {
+        var controller = TouchLockHoldController()
+        controller.lock()
+        return controller
+    }()
     @State private var timer: Timer? = nil
 
     var body: some View {
@@ -2288,7 +2415,7 @@ private struct TouchLockGuardView: View {
             GeometryReader { geo in
                 RoundedRectangle(cornerRadius: 27, style: .continuous)
                     .fill(BrandColor.cyanBright.opacity(0.3))
-                    .frame(width: max(0, geo.size.width * progress))
+                    .frame(width: max(0, geo.size.width * CGFloat(lockController.progress)))
             }
             .clipShape(RoundedRectangle(cornerRadius: 27, style: .continuous))
 
@@ -2296,7 +2423,7 @@ private struct TouchLockGuardView: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(BrandColor.cyanBright)
-                Text(isPressing ? LocalizationHelper.localized("Unlocking...") : LocalizationHelper.localized("Hold 1.2s to unlock"))
+                Text(lockController.isHolding ? LocalizationHelper.localized("Unlocking...") : LocalizationHelper.localized("Hold 1.2s to unlock"))
                     .font(.subheadline.bold())
                     .foregroundStyle(Color.primary)
             }
@@ -2306,41 +2433,62 @@ private struct TouchLockGuardView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    if !isPressing {
-                        isPressing = true
-                        startUnlockTimer()
-                    }
+                    guard scenePhase == .active, lockController.beginHold() else { return }
+                    startUnlockTimer()
                 }
                 .onEnded { _ in
                     cancelUnlockTimer()
                 }
         )
+        .onDisappear { cancelUnlockTimer() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { cancelUnlockTimer() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            cancelUnlockTimer()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LocalizationHelper.localized("Unlock controls"))
+        .accessibilityHint(LocalizationHelper.localized("Double-tap to unlock"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            triggerAccessibleUnlock()
+        }
     }
 
     private func startUnlockTimer() {
         let startTime = Date()
-        let duration: TimeInterval = 1.2
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { t in
-            let elapsed = Date().timeIntervalSince(startTime)
-            progress = min(CGFloat(elapsed / duration), 1.0)
-            if elapsed >= duration {
-                t.invalidate()
-                timer = nil
-                isPressing = false
-                progress = 0
-                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                onUnlock()
+            Task { @MainActor in
+                guard timer === t else {
+                    t.invalidate()
+                    return
+                }
+                let elapsed = Date().timeIntervalSince(startTime)
+                if lockController.tick(elapsed: elapsed) {
+                    t.invalidate()
+                    timer = nil
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                    onUnlock()
+                }
             }
         }
+    }
+
+    private func triggerAccessibleUnlock() {
+        timer?.invalidate()
+        timer = nil
+        guard lockController.unlockViaAccessibility() else { return }
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        onUnlock()
     }
 
     private func cancelUnlockTimer() {
         timer?.invalidate()
         timer = nil
-        isPressing = false
         withAnimation(.easeOut(duration: 0.2)) {
-            progress = 0
+            lockController.cancelHold()
         }
     }
 }
@@ -2446,14 +2594,17 @@ internal enum RideStopSliderPolicy {
 struct UnifiedPauseStopSlider: View {
     let isPaused: Bool
     var isDisabled: Bool = false
+    var stopResetToken: Int = 0
     let onPauseToggle: () -> Void
     let onStop: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var dragOffset: CGFloat = 0
-    @State private var isStopping = false
+    @State private var stopState = RideStopControlState()
+    @State private var stopTask: Task<Void, Never>? = nil
 
     private var controlsEnabled: Bool {
-        RideHudControlPolicy.isInteractive(isTouchLocked: isDisabled, isStopping: isStopping)
+        stopState.isInteractive(isTouchLocked: isDisabled)
     }
 
     var body: some View {
@@ -2493,6 +2644,16 @@ struct UnifiedPauseStopSlider: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 54)
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled { cancelPendingStop() }
+        }
+        .onChange(of: stopResetToken) { _, _ in
+            cancelPendingStop()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && stopTask != nil { cancelPendingStop() }
+        }
+        .onDisappear { cancelPendingStop() }
     }
 
     private func stopTrack(trackWidth: CGFloat) -> some View {
@@ -2500,10 +2661,10 @@ struct UnifiedPauseStopSlider: View {
         let maxSlide = max(1, trackWidth - thumbWidth)
 
         return ZStack(alignment: .trailing) {
-            Capsule().fill(isStopping ? BrandColor.destructiveDeep : BrandColor.destructive)
+            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : BrandColor.destructive)
 
-            if isStopping {
-                Label(LocalizationHelper.localized("Ride stopped"), systemImage: "stop.fill")
+            if stopState.isPendingStop {
+                Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
                     .font(.caption.bold())
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -2577,14 +2738,27 @@ struct UnifiedPauseStopSlider: View {
     }
 
     private func requestStop(maxSlide: CGFloat) {
-        guard controlsEnabled else { return }
-        isStopping = true
+        guard stopState.beginPendingStop(isTouchLocked: isDisabled) else { return }
         Haptics.notify(.warning)
         withAnimation(.easeOut(duration: 0.15)) { dragOffset = -maxSlide }
-        Task { @MainActor in
+        stopTask?.cancel()
+        stopTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            stopTask = nil
+            guard stopState.completePendingStop(isTouchLocked: isDisabled) else {
+                withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
+                return
+            }
             onStop()
         }
+    }
+
+    private func cancelPendingStop() {
+        stopTask?.cancel()
+        stopTask = nil
+        stopState.cancelPending()
+        withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
     }
 }
 

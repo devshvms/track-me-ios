@@ -93,6 +93,91 @@ nonisolated enum RideHudControlPolicy {
     }
 }
 
+/// Pure stop-slider state separating a pending stop confirmation delay from a confirmed stop.
+nonisolated struct RideStopControlState: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case idle
+        case pendingStop
+    }
+
+    private(set) var phase: Phase = .idle
+
+    var isPendingStop: Bool { phase == .pendingStop }
+
+    func isInteractive(isTouchLocked: Bool) -> Bool {
+        RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked, isStopping: isPendingStop)
+    }
+
+    mutating func beginPendingStop(isTouchLocked: Bool) -> Bool {
+        guard isInteractive(isTouchLocked: isTouchLocked) else { return false }
+        phase = .pendingStop
+        return true
+    }
+
+    mutating func completePendingStop(isTouchLocked: Bool) -> Bool {
+        guard phase == .pendingStop else { return false }
+        if isTouchLocked {
+            phase = .idle
+            return false
+        }
+        return true
+    }
+
+    mutating func cancelPending() {
+        phase = .idle
+    }
+
+    mutating func resetAfterCancel() {
+        phase = .idle
+    }
+}
+
+/// Pure touch-lock hold and accessible-unlock controller.
+nonisolated struct TouchLockHoldController: Equatable, Sendable {
+    static let holdDuration: TimeInterval = 1.2
+
+    private(set) var isLocked: Bool = false
+    private(set) var isHolding: Bool = false
+    private(set) var progress: Double = 0
+
+    mutating func lock() {
+        isLocked = true
+        isHolding = false
+        progress = 0
+    }
+
+    mutating func beginHold() -> Bool {
+        guard isLocked, !isHolding else { return false }
+        isHolding = true
+        progress = 0
+        return true
+    }
+
+    mutating func tick(elapsed: TimeInterval) -> Bool {
+        guard isLocked, isHolding else { return false }
+        let clamped = elapsed.isFinite ? max(0, elapsed) : 0
+        progress = min(clamped / Self.holdDuration, 1.0)
+        guard clamped >= Self.holdDuration else { return false }
+        isLocked = false
+        isHolding = false
+        progress = 0
+        return true
+    }
+
+    mutating func cancelHold() {
+        isHolding = false
+        progress = 0
+    }
+
+    mutating func unlockViaAccessibility() -> Bool {
+        guard isLocked else { return false }
+        isLocked = false
+        isHolding = false
+        progress = 0
+        return true
+    }
+}
+
 /// Ordered map status pills and Live chip for `ActiveRideMapStatusColumn` (§15).
 nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
     nonisolated enum Style: Equatable, Sendable {
