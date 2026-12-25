@@ -28,12 +28,44 @@ struct HomeDashboardDeck: View {
     var trustedWatcherCount: Int = 0
     var onManageWatchers: (() -> Void)? = nil
     var onShareEarlyRoute: (UUID) -> Void = { _ in }
+    var classicLayoutOn: Bool = false
+    var classicWeekGoal: Int = ClassicHomeLayout.defaultWeeklyGoal
+    var classicRecapReady: Bool = false
+    var rxLiveRide: Bool = false
+    var topBarClearance: CGFloat = 0
+    var onSelectWeekGoal: ((Int) -> Void)? = nil
+    var onOpenRecap: (() -> Void)? = nil
+
+    private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
 
     @ObservedObject private var unitSettings = UnitSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showHowItWorks = false
     @State private var showLiveSharingInfo = false
+    @State private var showGoalSheet = false
+
+    private var classicCardsModel: ClassicHomeCards? {
+        guard classicLayoutOn, let summary, let catalog = Self.worldCatalog else { return nil }
+        return ClassicHomeCards.make(
+            gamificationMillis: summary.gamificationActiveDurationMillis,
+            week: WorldWeekNumbers(
+                trips: summary.currentWeek.activityCount,
+                distanceMeters: summary.currentWeek.distanceMeters,
+                activeMillis: summary.currentWeek.activeDurationMillis
+            ),
+            weekStart: ClassicHomeCards.weekStartDate(fromEpochDay: summary.currentWeek.weekStartEpochDay),
+            weekGoal: classicWeekGoal,
+            lastTripStartedAt: summary.latestActivity.map {
+                Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1_000)
+            },
+            hasLastTrip: summary.latestActivity != nil,
+            recapReady: classicRecapReady && onOpenRecap != nil,
+            liveRideOn: rxLiveRide,
+            unit: unitSettings.unit,
+            catalog: catalog
+        )
+    }
 
     var body: some View {
         ScrollView {
@@ -89,92 +121,172 @@ struct HomeDashboardDeck: View {
                             reduceMotion: reduceMotion
                         )
 
-                    actionCards
+                    if let classicCards = classicCardsModel {
+                        let snapshot = GamificationEngine.deriveSnapshot(facts: summary.toGamificationFacts())
+                        ForEach(Array(classicCards.order.enumerated()), id: \.element) { idx, card in
+                            classicCardView(card, summary: summary, snapshot: snapshot, model: classicCards)
+                                .dashboardCardMotion(
+                                    orderFromTop: min(idx + 1, 4),
+                                    total: classicCards.order.count + 1,
+                                    isVisible: isVisible,
+                                    reduceMotion: reduceMotion
+                                )
+                        }
+
+                        if isReconciling, summary.lifetimeActivityCount > 0 {
+                            Text(LocalizationHelper.localized("Preparing your activity history…"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                        }
+                    } else {
+                        actionCards
+                            .dashboardCardMotion(
+                                // Second in the deck, so it staggers in after the contextual notice
+                                // rather than alongside it.
+                                orderFromTop: 1,
+                                total: 4,
+                                isVisible: isVisible,
+                                reduceMotion: reduceMotion
+                            )
+
+                        Group {
+                            if summary.lifetimeActivityCount == 0 {
+                                EmptyDashboardCard(hasSampleRide: hasSampleRide)
+                            } else {
+                                WeeklySummaryCard(summary: summary, unit: unitSettings.unit)
+                            }
+                        }
                         .dashboardCardMotion(
-                            // Second in the deck, so it staggers in after the contextual notice
-                            // rather than alongside it.
                             orderFromTop: 1,
                             total: 4,
                             isVisible: isVisible,
                             reduceMotion: reduceMotion
                         )
 
-                    Group {
-                        if summary.lifetimeActivityCount == 0 {
-                            EmptyDashboardCard(hasSampleRide: hasSampleRide)
-                        } else {
-                            WeeklySummaryCard(summary: summary, unit: unitSettings.unit)
+                        if isReconciling, summary.lifetimeActivityCount > 0 {
+                            Text(LocalizationHelper.localized("Preparing your activity history…"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
                         }
-                    }
-                    .dashboardCardMotion(
-                        orderFromTop: 1,
-                        total: 4,
-                        isVisible: isVisible,
-                        reduceMotion: reduceMotion
-                    )
 
-                    if isReconciling, summary.lifetimeActivityCount > 0 {
-                        Text(LocalizationHelper.localized("Preparing your activity history…"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 8)
-                    }
-
-                    if let insight = summary.insight {
-                        InsightCard(
-                            insight: insight,
-                            unit: unitSettings.unit,
-                            onShareEarlyRoute: onShareEarlyRoute
-                        )
-                            .dashboardCardMotion(
-                                orderFromTop: 2,
-                                total: 5,
-                                isVisible: isVisible,
-                                reduceMotion: reduceMotion
+                        if let insight = summary.insight {
+                            InsightCard(
+                                insight: insight,
+                                unit: unitSettings.unit,
+                                onShareEarlyRoute: onShareEarlyRoute
                             )
-                    }
+                                .dashboardCardMotion(
+                                    orderFromTop: 2,
+                                    total: 5,
+                                    isVisible: isVisible,
+                                    reduceMotion: reduceMotion
+                                )
+                        }
 
-                    let facts = summary.toGamificationFacts()
-                    let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
-                    GamificationProgressCard(
-                        snapshot: snapshot,
-                        onOpenProgress: onOpenGamification
-                    )
-                    .dashboardCardMotion(
-                        orderFromTop: 3,
-                        total: 5,
-                        isVisible: isVisible,
-                        reduceMotion: reduceMotion
-                    )
-
-                    if let recent = summary.latestActivity {
-                        RecentActivityCard(
-                            recent: recent,
-                            routePoints: routePoints,
-                            unit: unitSettings.unit,
-                            onOpen: { onOpenRecent(recent) },
-                            onOpenHistory: onOpenHistory
+                        let facts = summary.toGamificationFacts()
+                        let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
+                        GamificationProgressCard(
+                            snapshot: snapshot,
+                            onOpenProgress: onOpenGamification
                         )
                         .dashboardCardMotion(
                             orderFromTop: 3,
-                            total: 4,
+                            total: 5,
                             isVisible: isVisible,
                             reduceMotion: reduceMotion
                         )
+
+                        if let recent = summary.latestActivity {
+                            RecentActivityCard(
+                                recent: recent,
+                                routePoints: routePoints,
+                                unit: unitSettings.unit,
+                                onOpen: { onOpenRecent(recent) },
+                                onOpenHistory: onOpenHistory
+                            )
+                            .dashboardCardMotion(
+                                orderFromTop: 3,
+                                total: 4,
+                                isVisible: isVisible,
+                                reduceMotion: reduceMotion
+                            )
+                        }
                     }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 16)
-            // The bottom radial control is fixed outside this scroll surface and remains
-            // actionable at every Dynamic Type size.
-            .padding(.bottom, 340)
+            .padding(.top, 16 + topBarClearance)
+            // Classic places Start + activity chip below the scrollable cards; the radial launcher +
+            // mode strip sit over the legacy list bottom.
+            .padding(.bottom, classicLayoutOn ? 140 : 340)
         }
         .id(scrollToTopRequest)
         .scrollIndicators(.hidden)
         .allowsHitTesting(isVisible)
         .accessibilityHidden(!isVisible)
+        .confirmationDialog(
+            LocalizationHelper.localized("Weekly goal"),
+            isPresented: $showGoalSheet,
+            titleVisibility: .visible
+        ) {
+            ForEach(ClassicHomeLayout.weeklyGoalRange, id: \.self) { goal in
+                Button("\(goal)") {
+                    onSelectWeekGoal?(goal)
+                }
+            }
+            Button(LocalizationHelper.localized("Cancel"), role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private func classicCardView(
+        _ card: ClassicHomeCards.Card,
+        summary: HomeDashboardSummary,
+        snapshot: GamificationSnapshot,
+        model: ClassicHomeCards
+    ) -> some View {
+        switch card {
+        case .thisWeek:
+            ClassicThisWeekCard(
+                summary: summary,
+                thisWeek: model.thisWeek,
+                hasSampleRide: hasSampleRide,
+                unit: unitSettings.unit,
+                onTapGoalRing: onSelectWeekGoal != nil ? { showGoalSheet = true } : nil
+            )
+        case .level:
+            ClassicLevelCard(
+                snapshot: snapshot,
+                level: model.level,
+                onOpenProgress: onOpenGamification
+            )
+        case .lastTrip:
+            if let recent = summary.latestActivity {
+                ClassicLastTripCard(
+                    recent: recent,
+                    routePoints: routePoints,
+                    dateText: model.lastTripDate,
+                    unit: unitSettings.unit,
+                    onOpen: { onOpenRecent(recent) },
+                    onOpenHistory: onOpenHistory
+                )
+            }
+        case .recap:
+            if let onOpenRecap, classicRecapReady {
+                ClassicRecapCard(onOpenRecap: onOpenRecap)
+            }
+        case .liveRide:
+            ClassicLiveRideCard(
+                liveRideActive: liveSharingActive,
+                onOpenLiveRide: onOpenLiveSharing
+            )
+        case .liveShareAndGroups:
+            actionCards
+        }
     }
 
     @ViewBuilder
@@ -552,7 +664,7 @@ private struct WeeklySummaryCard: View {
     }
 }
 
-private struct DashboardMetric: View {
+struct DashboardMetric: View {
     let value: String
     let label: String
 
@@ -565,7 +677,7 @@ private struct DashboardMetric: View {
     }
 }
 
-private struct WeeklyDurationChart: View {
+struct WeeklyDurationChart: View {
     let buckets: [HomeWeeklyBucket]
 
     private var normalizedBuckets: [HomeWeeklyBucket] {
@@ -780,7 +892,7 @@ private struct RecentActivityCard: View {
     }
 }
 
-private struct DashboardRouteThumbnail: View {
+struct DashboardRouteThumbnail: View {
     let points: [HomeDashboardRoutePoint]
 
     var body: some View {

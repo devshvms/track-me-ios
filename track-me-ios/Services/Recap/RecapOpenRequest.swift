@@ -12,15 +12,21 @@ final class RecapOpenRequest {
 
     private(set) var pendingPeriod: RecapPeriod?
 
+    /// Opens History's recap sheet on `period` with the given telemetry `source`.
+    /// Does nothing when `rx_recap` is off (no event, and no request for History to refuse).
+    func open(_ period: RecapPeriod, source: RecapTelemetry.Source, flagOn: Bool? = nil) {
+        guard flagOn ?? FeatureFlagsManager.shared.isEnabled(.rxRecap) else { return }
+        TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: source))
+        pendingPeriod = period
+    }
+
     /// From the notification's `userInfo`. Reports `recap_opened {period, source: notification}`.
     /// A reminder delivered before `rx_recap` turned off does nothing when tapped: no event, and no
     /// request for History to refuse (Gemini's #63 review).
     func openFromNotification(_ userInfo: [AnyHashable: Any], flagOn: Bool? = nil) {
-        guard flagOn ?? FeatureFlagsManager.shared.isEnabled(.rxRecap),
-              let raw = userInfo[RecapReminderScheduler.periodKey] as? String,
+        guard let raw = userInfo[RecapReminderScheduler.periodKey] as? String,
               let period = RecapPeriod(rawValue: raw) else { return }
-        TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: .notification))
-        pendingPeriod = period
+        open(period, source: .notification, flagOn: flagOn)
     }
 
     func consume() -> RecapPeriod? {

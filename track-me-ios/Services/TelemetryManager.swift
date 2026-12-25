@@ -735,6 +735,14 @@ class TelemetryManager {
         return true
     }
 
+    /// TASK-461 / §7: Records weekly goal choice (`1–7`).
+    func trackWeeklyGoalSet(goal: Int) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture("weekly_goal_set", properties: [
+            "goal": min(max(goal, ClassicHomeLayout.weeklyGoalRange.lowerBound), ClassicHomeLayout.weeklyGoalRange.upperBound)
+        ])
+    }
+
     /// TASK-379 (v1.9.5): One-time Day-1 first-trip local nudge delivered (zero PII).
     func trackFirstTripNudgeSent() {
         guard shouldTrack() else { return }
