@@ -10,11 +10,14 @@ nonisolated enum RecapHistoryEntry {
         flagOn && !selecting && hasTrips
     }
 
-    /// Only the rider's own trips count: no sample rides, nothing waiting to be deleted.
+    /// Only the rider's own trips count: no sample rides, nothing waiting to be deleted. An Auto
+    /// trip takes its activity from its average speed, as on Android, so the choice of trips and
+    /// the activity counts see walks and rides, not "Auto".
     static func candidate(id: UUID, startedAt: Date, distanceMeters: Double, persona: RidePersona,
-                          isSample: Bool, pendingDelete: Bool) -> RecapTripCandidate? {
+                          averageSpeedMps: Double? = nil, isSample: Bool, pendingDelete: Bool) -> RecapTripCandidate? {
         guard !isSample, !pendingDelete else { return nil }
-        return RecapTripCandidate(id: id, startedAt: startedAt, distanceMeters: distanceMeters, persona: persona)
+        return RecapTripCandidate(id: id, startedAt: startedAt, distanceMeters: distanceMeters,
+                                  persona: RecapItemBuilder.resolvePersona(persona, averageSpeedMps: averageSpeedMps))
     }
 
     /// The newest ready recap of `period` and its trips; nil when none is ready (the year is seasonal).

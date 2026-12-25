@@ -124,7 +124,8 @@ struct HistoryView: View {
     private var recapCandidates: [RecapTripCandidate] {
         summaries.compactMap {
             RecapHistoryEntry.candidate(id: $0.id, startedAt: $0.startTime, distanceMeters: $0.distanceMeters,
-                                        persona: $0.persona, isSample: $0.isSample, pendingDelete: $0.pendingDelete)
+                                        persona: $0.persona, averageSpeedMps: $0.avgSpeedMps,
+                                        isSample: $0.isSample, pendingDelete: $0.pendingDelete)
         }
     }
 
