@@ -7,7 +7,9 @@ final class RecapStringsTests: XCTestCase {
     private let languages = ["en", "de", "es", "fr", "hi", "ja", "zh-Hans"]
 
     func testEveryAndroidRecapIdHasAKey() {
-        XCTAssertEqual(RecapStrings.keys.count, 31)
+        // Android's 31, plus iOS's own recapSavedToPhotos (Android saves to Movies/TrackMe).
+        XCTAssertEqual(RecapStrings.keys.count, 32)
+        XCTAssertEqual(RecapStrings.text("recapSavedToPhotos", localeCode: "de"), "In Fotos gespeichert")
         XCTAssertTrue(RecapStrings.keys.keys.allSatisfy { $0.hasPrefix("recap") })
     }
 
@@ -52,5 +54,26 @@ final class RecapStringsTests: XCTestCase {
         XCTAssertEqual(RecapStrings.format("recapPeriodYear", localeCode: "de", 2026), "Mein 2026", "a year is never grouped")
         XCTAssertEqual(RecapStrings.format("recapExportingProgress", localeCode: "en", 40), "Creating video · 40%")
         XCTAssertEqual(RecapStrings.format("recapNotifTitle", localeCode: "en", "December"), "Your December recap is ready")
+    }
+
+    /// §13: the add-only Photos permission now names recap videos too, using the app's word for
+    /// "recap" in each language (Product, 25 Dec).
+    func testThePhotosPermissionNamesRecapVideosInEveryLanguage() throws {
+        let expected = [
+            "en": "TrackMe saves your share cards and recap videos to Photos.",
+            "de": "TrackMe speichert deine Karten zum Teilen und deine Rückblick-Videos in Fotos.",
+            "es": "TrackMe guarda en Fotos tus tarjetas para compartir y tus videos resumen.",
+            "fr": "TrackMe enregistre vos cartes de partage et vos vidéos récap dans Photos.",
+            "hi": "TrackMe आपके शेयर कार्ड और रीकैप वीडियो फ़ोटो में सेव करता है।",
+            "ja": "TrackMeは共有カードとリキャップ動画を「写真」に保存します。",
+            "zh-Hans": "TrackMe 会将你的分享卡片和回顾视频存储到“照片”。",
+        ]
+        let bundle = Bundle(for: RecapFrameComposer.self)
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") as? String, expected["en"])
+        for (language, text) in expected where language != "en" {
+            let path = try XCTUnwrap(bundle.path(forResource: "InfoPlist", ofType: "strings", inDirectory: nil, forLocalization: language), language)
+            let table = try XCTUnwrap(NSDictionary(contentsOfFile: path) as? [String: String], language)
+            XCTAssertEqual(table["NSPhotoLibraryAddUsageDescription"], text, language)
+        }
     }
 }

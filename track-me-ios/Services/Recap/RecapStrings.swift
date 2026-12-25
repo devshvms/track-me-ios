@@ -31,6 +31,7 @@ enum RecapStrings {
         "recapShareVideo": "Share video",
         "recapExportingProgress": "Creating video · %1$d%%",
         "recapSavedToMovies": "Saved to Movies/TrackMe",
+        "recapSavedToPhotos": "Saved to Photos",
         "recapExportFailed": "Could not create the recap video.",
         "recapSummaryAccessibility": "%1$@ recap: %2$@ across %3$d trips",
         "recapRemindersTitle": "Recap reminders",
