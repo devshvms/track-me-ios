@@ -5,6 +5,7 @@
 //  Created by Shivam Singh on 22/06/26.
 //
 
+import Combine
 import SwiftUI
 import SwiftData
 import UIKit
@@ -25,6 +26,17 @@ struct ContentView: View {
     @Bindable private var broadcasts = BroadcastStore.shared
     @Bindable private var bulletin = BulletinStore.shared
     @State private var selectedTab: AppTab = .home
+    /// TASK-456/461 (SCOPE_1.9.8 §6): Classic or Gamified Home, remembered on the device.
+    @State private var homeView: HomeViewKind = HomeViewChoice.effective()
+    /// TASK-470: Classic's tab bar, Home · History · You (§6), once the layout is on.
+    @State private var classicLayoutOn = ClassicHomeLayout.isOn(
+        homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+    )
+    @State private var showsHomeToggle = HomeViewChoice.showsToggle(
+        flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+    )
+    @State private var reportedLaunchView = false
+    @State private var visitClock = HomeViewVisitClock()
     @State private var tabScrollToTopRequest = 0
     // TASK-226. Per-tab so double-tapping History cannot pop Settings as a side effect.
     @State private var tabDoubleTap = TabDoubleTapDetector()
@@ -35,11 +47,49 @@ struct ContentView: View {
         OnboardingState(rawValue: onboardingStateRaw) ?? .legacy
     }
 
+    /// Starts or ends a timed visit to Home (`home_view_session`) after anything it reads changes.
+    private func updateHomeVisit(onScreen: Bool = true) {
+        let visible = HomeViewVisitClock.visibleView(
+            homeView,
+            onHomeTab: onScreen && selectedTab == .home,
+            appActive: scenePhase == .active,
+            recording: trackingManager.state != .idle,
+            flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+        )
+        if let session = visitClock.update(visibleView: visible, now: ProcessInfo.processInfo.systemUptime) {
+            TelemetryManager.shared.trackHomeView(session)
+        }
+    }
+
+    /// The toggle's binding. Only the person's own switch reports `home_view_switched`; the
+    /// re-read on return to the app sets `homeView` directly and reports nothing.
+    private var toggledHomeView: Binding<HomeViewKind> {
+        Binding(
+            get: { homeView },
+            set: { view in
+                HomeViewTelemetry.toggled(
+                    from: homeView, to: view, flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+                ).forEach { TelemetryManager.shared.trackHomeView($0) }
+                HomeViewChoice.personSwitched(to: view)
+                homeView = view
+            }
+        )
+    }
+
+    /// Left to right, as the tab bar shows them. `rx_live_ride` arrives with TASK-468 (iOS #64);
+    /// until then it reads as off, which keeps the Community tab (§14).
+    private var mainTabOrder: [AppTab] {
+        ClassicHomeLayout.tabs(liveRideOn: false)
+    }
+
     private var mainTabs: some View {
         TabView(selection: $selectedTab) {
             HomeView(
                 onNavigateHistory: { selectedTab = .history },
                 onNavigateCommunity: { selectedTab = .community },
+                onNavigateSettings: { selectedTab = .settings },
+                homeView: toggledHomeView,
+                showsHomeToggle: showsHomeToggle,
                 scrollToTopRequest: tabScrollToTopRequest,
                 popToRootRequest: tabPopToRootRequest[.home] ?? 0
             )
@@ -53,12 +103,19 @@ struct ContentView: View {
             .tabItem { Label("History", systemImage: "clock.fill") }
             .tag(AppTab.history)
 
-            CommunityView()
-                .tabItem { Label(LocalizationHelper.localized("Community"), systemImage: "person.2.fill") }
-                .tag(AppTab.community)
+            if mainTabOrder.contains(.community) {
+                CommunityView()
+                    .tabItem { Label(LocalizationHelper.localized("Community"), systemImage: "person.2.fill") }
+                    .tag(AppTab.community)
+            }
 
             SettingsView(popToRootRequest: tabPopToRootRequest[.settings] ?? 0)
-                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                .tabItem {
+                    Label(
+                        LocalizationHelper.localized(ClassicHomeLayout.settingsTabTitleKey(layoutOn: classicLayoutOn)),
+                        systemImage: ClassicHomeLayout.settingsTabIcon(layoutOn: classicLayoutOn)
+                    )
+                }
                 // §6.1.7: "a subtle unread badge". A dot rather than a count — a number turns a
                 // feed of things the app happened to notice into a queue the reader owes something
                 // to, which is the pressure the interruption budget exists to avoid. SwiftUI's
@@ -66,14 +123,57 @@ struct ContentView: View {
                 .badge(bulletin.unread().isEmpty ? nil : "")
                 .tag(AppTab.settings)
         }
+        .onAppear { reportHomeView() }
+        .onAppear { updateHomeVisit() }
+        .onDisappear { updateHomeVisit(onScreen: false) }
+        .onChange(of: selectedTab) { _, _ in updateHomeVisit() }
+        .onChange(of: homeView) { _, _ in updateHomeVisit() }
+        .onChange(of: scenePhase) { _, _ in updateHomeVisit() }
+        .onChange(of: trackingManager.state) { _, _ in updateHomeVisit() }
+        .onChange(of: scenePhase) { _, phase in
+            // The flag can change while the app is away; off shows Classic and hides the toggle.
+            if phase == .active { applyHomeWorldFlag() }
+        }
+        // And while it's in front: the kill switch works without leaving the app.
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            if scenePhase == .active { applyHomeWorldFlag() }
+        }
         .background(TabBarReselectObserver { index in
             // §4.4's scroll-to-top is unchanged and still fires first; TASK-226 sits on top of it.
             tabScrollToTopRequest += 1
             guard tabDoubleTap.tap(index: index, now: ProcessInfo.processInfo.systemUptime),
-                  let tab = AppTab.ordered[safe: index] else { return }
+                  let tab = mainTabOrder[safe: index] else { return }
             // The tab's main page, guaranteed: drop whatever is still above its root.
             tabPopToRootRequest[tab, default: 0] += 1
         })
+    }
+
+    /// Re-reads `rx_home_world`: the view shown, the layout and the toggle. Writes nothing; only a
+    /// person's own switch is remembered (`HomeViewChoice.personSwitched`).
+    private func applyHomeWorldFlag() {
+        homeView = HomeViewChoice.effective()
+        classicLayoutOn = ClassicHomeLayout.isOn(
+            homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+        )
+        selectedTab = ClassicHomeLayout.reachable(selectedTab, in: mainTabOrder)
+        showsHomeToggle = HomeViewChoice.showsToggle(
+            flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+        )
+        reportHomeView()
+    }
+
+    /// The assignment, then the launch's `home_view_shown`. Tried at launch, on return to the app
+    /// and when the flag changes, so a late flag or a later yes to analytics still counts.
+    private func reportHomeView() {
+        let flagOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+        HomeViewStore().deliverAssignment(flagOn: flagOn, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed,
+                                          send: { TelemetryManager.shared.trackHomeView($0) })
+        // Once per launch, though the tabs can appear again (after onboarding, say), and only once
+        // the flag is on: a flag that arrives later still reports the view shown.
+        guard flagOn, !reportedLaunchView else { return }
+        reportedLaunchView = true
+        HomeViewTelemetry.atLaunch(homeView, flagOn: flagOn, assignment: nil)
+            .forEach { TelemetryManager.shared.trackHomeView($0) }
     }
 
     var body: some View {
@@ -175,16 +275,6 @@ struct ContentView: View {
         // TASK-288: runs on every OS version. See View.ageSignalCheck() for why that matters.
         .ageSignalCheck()
     }
-}
-
-private enum AppTab: Hashable {
-    case home
-    case history
-    case community
-    case settings
-
-    /// Left-to-right, matching the `TabView` above — the tab bar reports a tapped *position*.
-    static let ordered: [AppTab] = [.home, .history, .community, .settings]
 }
 
 private extension Array {
