@@ -44,6 +44,8 @@ final class RecapStringsTests: XCTestCase {
         XCTAssertEqual(RecapStrings.text("recapVideoTitle", localeCode: "de"), "Rückblick-Video")
         XCTAssertEqual(RecapStrings.text("recapNotifTitleYear", localeCode: "ja"), "%1$@年のリキャップ動画ができました")
         XCTAssertEqual(RecapStrings.text("recapNotifTitleMonth", localeCode: "fr"), "Votre récap mensuel est prêt : %1$@")
+        // Product, 25 Dec 22:16: the Monday reminder is about the week that just ended ("last week's").
+        XCTAssertEqual(RecapStrings.text("recapNotifTitleWeek", localeCode: "ja"), "先週のリキャップ動画ができました")
         XCTAssertEqual(RecapStrings.text("recapEmptyGentle", localeCode: "en"), "Record at least 2 trips and 5 km in this period to create a recap video.")
         XCTAssertEqual(RecapStrings.text("recapPauseLabel", localeCode: "fr"), "Mettre en pause",
                        "the recap's own Pause, not the ride's")
