@@ -230,11 +230,14 @@ struct track_me_iosApp: App {
                         .onOpenURL { url in
                             if GIDSignIn.sharedInstance.handle(url) { return }
                             if Auth.auth().canHandle(url) { return }
+                            // TASK-468: a Live ride invitation first, only while Live ride is on.
+                            if LiveRideJoinRequest.shared.handle(url) { return }
                             if handleLiveShareDeepLink(url) { return }
                             _ = GroupRideManager.shared.handleIncomingURL(url)
                         }
                         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
                             guard let url = userActivity.webpageURL else { return }
+                            if LiveRideJoinRequest.shared.handle(url) { return }
                             if handleLiveShareDeepLink(url) { return }
                             _ = GroupRideManager.shared.handleIncomingURL(url)
                         }

@@ -20,6 +20,7 @@ struct ContentView: View {
     private var trackingManager = TrackingManager.shared
     @Bindable private var groupRide = GroupRideManager.shared
     @Bindable private var recapOpen = RecapOpenRequest.shared
+    @Bindable private var liveRideJoin = LiveRideJoinRequest.shared
     @Bindable private var trustedWatchers = TrustedWatchersManager.shared
     // SCOPE_1.8.7 §6.3: the in-app half of an operator broadcast. Held here rather than inside a
     // tab because a broadcast is about the app, not about riding — it has to reach someone who
@@ -222,6 +223,18 @@ struct ContentView: View {
             WeeklyRecapView(recap: recap) {
                 recapCoordinator.pending = nil
             }
+        }
+        // TASK-468: the join sheet for a Live ride link. Like Android it hides on Settings, where
+        // Sign in sends the rider, and returns when they leave with the invitation still pending.
+        .sheet(item: Binding(
+            get: { selectedTab == .settings ? nil : liveRideJoin.pending },
+            set: { if $0 == nil && selectedTab != .settings { liveRideJoin.consume() } }
+        )) { pending in
+            LiveRideJoinHost(
+                invite: pending.invite,
+                onSignIn: { selectedTab = .settings },
+                onFinished: { liveRideJoin.consume() }
+            )
         }
         .task { await recapCoordinator.check() }
         // TASK-119: a recap queued while idle must not stay on screen if tracking starts moments

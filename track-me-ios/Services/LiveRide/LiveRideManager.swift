@@ -154,6 +154,9 @@ final class LiveRideManager {
         }
     }
 
+    /// The app's one Live ride, built on first use (a join or a share), over the app's relays.
+    static let shared = LiveRideManager.coupled()
+
     /// The app's Live ride over its own live share and group relays.
     static func coupled(liveShare: LiveSharingManager = .shared, groups: GroupRideManager = .shared) -> LiveRideManager {
         let manager = LiveRideManager(
