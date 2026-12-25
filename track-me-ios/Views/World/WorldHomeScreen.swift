@@ -158,6 +158,7 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
             )
         }
         .onAppear {
+            controller.onTelemetry = { TelemetryManager.shared.trackHomeView($0) }
             WorldHomeSync.commands(minutes: model.minutes, now: Date()).forEach(controller.send)
         }
         .onChange(of: shownFallback, initial: true) { _, reason in

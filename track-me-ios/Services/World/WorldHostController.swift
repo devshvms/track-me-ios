@@ -22,6 +22,8 @@ final class WorldHostController: NSObject {
     private(set) var cachedFrame: UIImage?
     /// `checkpointTap` and `crossed` for the HUD. Set by the screen that hosts the world.
     @ObservationIgnored var onWorldEvent: ((WorldEvent) -> Void)?
+    /// The World's own telemetry (`world_quality_changed`); Home sends it to analytics.
+    @ObservationIgnored var onTelemetry: ((HomeViewTelemetryEvent) -> Void)?
 
     @ObservationIgnored private let initOptions: WorldInitOptions
     @ObservationIgnored private let deadlines: WorldHostDeadlines
@@ -181,7 +183,12 @@ final class WorldHostController: NSObject {
     func receive(_ body: Any) {
         guard let event = WorldEvent.decode(body) else { return }
         let wasRestoring: Bool = { if case .restoring = state.phase { return true }; return false }()
+        let tierBefore = state.phase.liveTier
         state.apply(event)
+        if case .tier(let tier, _, let reason) = event,
+           let quality = WorldFallbackPolicy.qualityChanged(from: tierBefore, to: tier, reason: reason) {
+            onTelemetry?(quality)
+        }
         switch (event, state.phase) {
         case (.ready, _):
             loadDeadline?.cancel()

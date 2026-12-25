@@ -21,6 +21,25 @@ nonisolated enum WorldFallbackPolicy {
     static func shownEvent(_ reason: String) -> HomeViewTelemetryEvent {
         HomeViewTelemetryEvent(name: "world_fallback_shown", properties: ["reason": reason])
     }
+
+    /// `world_quality_changed {from, to, reason}` (§7): the live world changed tier because its
+    /// frame rate dropped, as Android reports it. Nothing before `ready`, on the fallback, or for
+    /// a tier event that doesn't change the tier.
+    static func qualityChanged(from: WorldTier?, to: WorldTier, reason: String) -> HomeViewTelemetryEvent? {
+        guard let from, from != to, reason == "low_fps" else { return nil }
+        return HomeViewTelemetryEvent(name: "world_quality_changed",
+                                      properties: ["from": from.rawValue, "to": to.rawValue, "reason": reason])
+    }
+}
+
+extension WorldHostPhase {
+    /// The tier the 3D world is drawing at, while it is up.
+    nonisolated var liveTier: WorldTier? {
+        switch self {
+        case .ready(let tier), .restoring(let tier): return tier
+        case .loading, .fallback: return nil
+        }
+    }
 }
 
 extension WorldFallbackReason {
