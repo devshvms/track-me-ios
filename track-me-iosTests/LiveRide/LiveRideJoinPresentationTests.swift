@@ -43,6 +43,8 @@ final class LiveRideJoinPresentationTests: XCTestCase {
         XCTAssertEqual(state.watch, .secondary(sessionId: "sess_1"))
         XCTAssertNotNil(state.joinConsent)
         XCTAssertEqual(state.watchersCount, 3)
+        XCTAssertEqual(state.watchLabel, "Watch")
+        XCTAssertEqual(state.cancelLabel, "Cancel")
     }
 
     func testAWatchOnlyLinkShowsWatchAsTheMainActionAndNoJoin() {

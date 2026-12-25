@@ -39,6 +39,9 @@ struct LiveRideJoinPresentation: Equatable {
     let joinConsent: String?
     let join: JoinButton
     let watch: WatchButton
+    /// "Watch" and "Cancel", in the same language as the rest of the sheet.
+    let watchLabel: String
+    let cancelLabel: String
     /// While a join is in flight, Join shows progress and Join and Watch are disabled (as on Android,
     /// a watch-only link's Watch stays enabled).
     let isJoining: Bool
@@ -92,6 +95,8 @@ struct LiveRideJoinPresentation: Equatable {
         } else {
             watch = .hidden
         }
+        watchLabel = LiveRideStrings.text("liveRideWatchAction", localeCode: localeCode) ?? ""
+        cancelLabel = LocalizationHelper.localized("Cancel", localeCode: localeCode)
         self.isJoining = isJoining
         watchersCount = counts?.watchers
     }
