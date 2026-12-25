@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import MapKit
@@ -29,6 +30,8 @@ struct HomeView: View {
     @Environment(\.displayScale) private var displayScale
     @Query(filter: #Predicate<Ride> { !$0.isSynced && !$0.isSample && !$0.pendingDelete })
     private var unsyncedRides: [Ride]
+    @Query(filter: #Predicate<Ride> { !$0.isSample && !$0.pendingDelete })
+    private var eligibleRides: [Ride]
     @State private var position: MapCameraPosition = .region(HomeMapCamera.neutralRegion)
     @State private var mapRegion: MKCoordinateRegion?
     /// §6.1.6 #28. Recomputed when the view appears rather than continuously: sunset moves by
@@ -68,6 +71,11 @@ struct HomeView: View {
     @State private var showGamificationCollection = false
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
+    @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
+    @State private var classicLayoutOn: Bool = ClassicHomeLayout.isOn(
+        homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+        forced: HomeViewStore().forced
+    )
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -139,6 +147,7 @@ struct HomeView: View {
                 distanceMeters: summary?.currentWeek.distanceMeters ?? 0,
                 activeMillis: summary?.currentWeek.activeDurationMillis ?? 0
             ),
+            weekGoal: classicWeekGoal,
             lastTrip: summary?.latestActivity.map {
                 WorldLastTrip(persona: $0.persona, distanceMeters: $0.distanceMeters,
                               startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
@@ -147,6 +156,13 @@ struct HomeView: View {
             catalog: catalog,
             lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
         )
+    }
+
+    private var classicRecapReady: Bool {
+        ClassicRecapAvailability.readyPeriod(
+            rxRecapEnabled: FeatureFlagsManager.shared.isEnabled(.rxRecap),
+            rides: eligibleRides.map(ClassicRecapRideInput.init(ride:))
+        ) != nil
     }
 
     @ViewBuilder
@@ -224,7 +240,16 @@ struct HomeView: View {
                         // Announce the loss once; don't re-read the ticking seconds.
                         .accessibilityLabel(LocalizationHelper.localized("GPS signal lost"))
                         .accessibilityAddTraits(.updatesFrequently)
-                        .onAppear {
+                        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
+            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                forced: HomeViewStore().forced
+            )
+        }
+        .onAppear {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("GPS signal lost")
                             ).post()
@@ -244,7 +269,16 @@ struct HomeView: View {
                         // Non-tappable: iOS has no public storage-settings deep link,
                         // and opening the app's own settings here would mislead.
                         .accessibilityLabel(LocalizationHelper.localized("Storage almost full. Free space to resume."))
-                        .onAppear {
+                        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
+            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                forced: HomeViewStore().forced
+            )
+        }
+        .onAppear {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("Storage almost full. Free space to resume.")
                             ).post()
@@ -366,7 +400,9 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, trackingManager.state == .idle ? 12 : 4)
+            .padding(.bottom, trackingManager.state == .idle
+                ? (classicLayoutOn && !showsWorld ? HomeIdleBackdrop.attributionStrip + 6 : 12)
+                : 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
@@ -707,7 +743,12 @@ struct HomeView: View {
                 explicitGroupMap = false
                 showFullRideHudForPrimaryShare = false
                 pendingDirectShareDuration = nil
-                selectedDashboardPersona = DashboardPersonaPreference.selected()
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                forced: HomeViewStore().forced
+            )
+            selectedDashboardPersona = DashboardPersonaPreference.selected()
                 dashboardSelectionCameFromPicker = false
                 dashboard.invalidate()
             }
@@ -806,6 +847,15 @@ struct HomeView: View {
                 persona: persona
             )
         }
+        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
+            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                forced: HomeViewStore().forced
+            )
+        }
         .onAppear {
             // §6.1.6 #28: computed from the fix iOS already has. No new request, no new
             // subscription, no new permission — reading `CLLocationManager.location` is free when
@@ -820,6 +870,11 @@ struct HomeView: View {
                     utcOffsetMinutes: SunsetCalculator.utcOffsetMinutes()
                 )
             }
+            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+            classicLayoutOn = ClassicHomeLayout.isOn(
+                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                forced: HomeViewStore().forced
+            )
             selectedDashboardPersona = DashboardPersonaPreference.selected()
             // §6.1.2 #10b. Purely local: a SwiftData read and two pure functions, no network and
             // no new permission.
@@ -949,7 +1004,20 @@ struct HomeView: View {
                 if let found = ride(with: rideId) {
                     exportRide = found
                 }
-            }
+            },
+            classicLayoutOn: classicLayoutOn,
+            classicWeekGoal: classicWeekGoal,
+            classicRecapReady: classicRecapReady,
+            // `rx_live_ride` lands with TASK-468 (#64); keeping off preserves Ride together + Live sharing cards (§14).
+            rxLiveRide: false,
+            topBarClearance: showsHomeToggle ? 54 : 0,
+            onSelectWeekGoal: { nextGoal in
+                let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
+                classicWeekGoal = saved
+                TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
+            },
+            // Navigates to History (where the recap sheet opens; direct open connects once iOS #63 merges).
+            onOpenRecap: classicRecapReady ? onNavigateHistory : nil
         )
     }
 
@@ -1345,6 +1413,38 @@ struct HomeView: View {
 
     @ViewBuilder
     private var idleControlsView: some View {
+        if classicLayoutOn && !showsWorld {
+            VStack(spacing: 8) {
+                if let minutes = minutesUntilSunset {
+                    Text(LocalizationHelper.formatted("Sunset in %@ min", String(minutes)))
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(.secondary)
+                }
+                if let proximity = startProximity {
+                    Text(LocalizationHelper.formatted(
+                        "This one takes you past %@.", proximity.levelName
+                    ))
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.secondary)
+                }
+                ClassicStartDock(
+                    selectedPersona: selectedDashboardPersona,
+                    onOpenStartSheet: { showDashboardPersonaPicker = true },
+                    onStartImmediately: {
+                        legacyStartHintSeen = true
+                        let method = dashboardSelectionCameFromPicker
+                            ? "persona_picker"
+                            : "primary"
+                        TelemetryManager.shared.trackActivityStartCTATapped(
+                            persona: selectedDashboardPersona,
+                            method: method
+                        )
+                        dashboardSelectionCameFromPicker = false
+                        trackingManager.startTracking(persona: selectedDashboardPersona)
+                    }
+                )
+            }
+        } else {
         ZStack(alignment: .bottom) {
             RadialStartTrackingControl(
                 launchState: $rideStartLaunch,
@@ -1422,6 +1522,7 @@ struct HomeView: View {
                 .padding(.bottom, 108)
                 .transition(.opacity)
             }
+        }
         }
     }
 

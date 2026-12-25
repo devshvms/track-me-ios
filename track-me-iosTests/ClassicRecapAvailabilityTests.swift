@@ -1,0 +1,141 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import track_me_ios
+
+/// TASK-470 (iOS): Production-path SwiftData + FeatureFlagsManager regression for Classic Home's
+/// `Recap ready` card (SCOPE_1.9.8 §6 & §13).
+@MainActor
+final class ClassicRecapAvailabilityTests: XCTestCase {
+    func testProductionSwiftDataAndFeatureFlagGateReadyDisabledAndIneligibleRecapCard() throws {
+        let suiteName = "test.recap.flags.\(UUID().uuidString)"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        prefs.removePersistentDomain(forName: suiteName)
+        defer { prefs.removePersistentDomain(forName: suiteName) }
+
+        let flags = FeatureFlagsManager(defaults: prefs)
+        let container = try ModelContainer(
+            for: Ride.self, GPSPoint.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let mondayNov16 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 12)))
+        let prevWeekMon = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 9, hour: 8)))
+        let prevWeekWed = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 11, hour: 9)))
+
+        let r1 = Ride(startTime: prevWeekMon, title: "Monday ride")
+        r1.endTime = prevWeekMon.addingTimeInterval(1_200)
+        r1.distanceMeters = 3_200
+        let r2 = Ride(startTime: prevWeekWed, title: "Wednesday walk")
+        r2.endTime = prevWeekWed.addingTimeInterval(1_200)
+        r2.distanceMeters = 3_000
+        context.insert(r1)
+        context.insert(r2)
+        try context.save()
+
+        let fetchedEligible = try context.fetch(FetchDescriptor<Ride>()).map(ClassicRecapRideInput.init(ride:))
+
+        // 1. Disabled (`rx_recap = false`) -> never ready even with qualifying rides.
+        XCTAssertFalse(flags.isEnabled(.rxRecap))
+        XCTAssertNil(ClassicRecapAvailability.readyPeriod(
+            rxRecapEnabled: flags.isEnabled(.rxRecap),
+            rides: fetchedEligible,
+            now: mondayNov16,
+            timeZone: utc.timeZone
+        ))
+
+        // 2. Enabled (`rx_recap = true`) + qualifying rides -> ready (.week).
+        flags.applyRemoteDocument([FeatureFlag.rxRecap.key: true])
+        XCTAssertTrue(flags.isEnabled(.rxRecap))
+        XCTAssertEqual(
+            ClassicRecapAvailability.readyPeriod(
+                rxRecapEnabled: flags.isEnabled(.rxRecap),
+                rides: fetchedEligible,
+                now: mondayNov16,
+                timeZone: utc.timeZone
+            ),
+            .week
+        )
+
+        // 3. Ineligible (< 5.0 km, sample rides, or unfinished current week) -> nil even when enabled.
+        context.delete(r1)
+        context.delete(r2)
+
+        let shortPrev = Ride(startTime: prevWeekMon, title: "Short")
+        shortPrev.endTime = prevWeekMon.addingTimeInterval(600)
+        shortPrev.distanceMeters = 1_500
+
+        let samplePrev = Ride(startTime: prevWeekWed, title: "Sample")
+        samplePrev.endTime = prevWeekWed.addingTimeInterval(600)
+        samplePrev.distanceMeters = 4_500
+        samplePrev.isSample = true
+
+        let unfinishedCurrentWeekTue = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 17, hour: 9)))
+        let currentWeekRide = Ride(startTime: unfinishedCurrentWeekTue, title: "Current")
+        currentWeekRide.endTime = unfinishedCurrentWeekTue.addingTimeInterval(900)
+        currentWeekRide.distanceMeters = 8_000
+
+        context.insert(shortPrev)
+        context.insert(samplePrev)
+        context.insert(currentWeekRide)
+        try context.save()
+
+        let fetchedIneligible = try context.fetch(FetchDescriptor<Ride>()).map(ClassicRecapRideInput.init(ride:))
+        XCTAssertNil(ClassicRecapAvailability.readyPeriod(
+            rxRecapEnabled: flags.isEnabled(.rxRecap),
+            rides: fetchedIneligible,
+            now: mondayNov16,
+            timeZone: utc.timeZone
+        ))
+    }
+
+    func testPrioritizesYearOverMonthOverWeekAndRespectsMondayNineAmThreshold() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+
+        let oct10 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 10, day: 10, hour: 9)))
+        let nov3 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 9)))
+        let nov9 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 9, hour: 9)))
+        let nov11 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 11, hour: 9)))
+        let nov16Before9 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 8, minute: 30)))
+        let nov16At9 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 9)))
+        let dec14 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 9)))
+        let dec16 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9)))
+        let dec21At9 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 9)))
+
+        let yearMonthWeek = [
+            ClassicRecapRideInput(startTime: nov3, endTime: nov3.addingTimeInterval(900), distanceMeters: 4_000),
+            ClassicRecapRideInput(startTime: nov3.addingTimeInterval(3_600), endTime: nov3.addingTimeInterval(4_500), distanceMeters: 2_500),
+            ClassicRecapRideInput(startTime: dec14, endTime: dec14.addingTimeInterval(900), distanceMeters: 3_000),
+            ClassicRecapRideInput(startTime: dec16, endTime: dec16.addingTimeInterval(900), distanceMeters: 3_000),
+        ]
+        XCTAssertEqual(
+            ClassicRecapAvailability.readyPeriod(rxRecapEnabled: true, rides: yearMonthWeek, now: dec21At9, timeZone: utc.timeZone),
+            .year
+        )
+
+        let monthAndWeek = [
+            ClassicRecapRideInput(startTime: oct10, endTime: oct10.addingTimeInterval(900), distanceMeters: 4_000),
+            ClassicRecapRideInput(startTime: oct10.addingTimeInterval(3_600), endTime: oct10.addingTimeInterval(4_500), distanceMeters: 2_000),
+            ClassicRecapRideInput(startTime: nov9, endTime: nov9.addingTimeInterval(900), distanceMeters: 3_000),
+            ClassicRecapRideInput(startTime: nov11, endTime: nov11.addingTimeInterval(900), distanceMeters: 3_000),
+        ]
+        XCTAssertEqual(
+            ClassicRecapAvailability.readyPeriod(rxRecapEnabled: true, rides: monthAndWeek, now: nov16At9, timeZone: utc.timeZone),
+            .month
+        )
+
+        let lastWeekOnly = [
+            ClassicRecapRideInput(startTime: nov9, endTime: nov9.addingTimeInterval(900), distanceMeters: 3_000),
+            ClassicRecapRideInput(startTime: nov11, endTime: nov11.addingTimeInterval(900), distanceMeters: 3_000),
+        ]
+        XCTAssertNil(ClassicRecapAvailability.readyPeriod(rxRecapEnabled: true, rides: lastWeekOnly, now: nov16Before9, timeZone: utc.timeZone))
+        XCTAssertEqual(
+            ClassicRecapAvailability.readyPeriod(rxRecapEnabled: true, rides: lastWeekOnly, now: nov16At9, timeZone: utc.timeZone),
+            .week
+        )
+    }
+}

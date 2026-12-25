@@ -56,12 +56,17 @@ extension WorldHomeModel {
     /// - The This week postcard: this week's distance and moving time, in Classic's own formats.
     /// - The Last trip postcard needs its TASK-460 kicker (`hud_last_trip_kicker`, "Last trip · %1$@",
     ///   the weekday). With no kicker it doesn't show: no invented text.
-    static func make(gamificationMillis: Int64, week: WorldWeekNumbers, lastTrip: WorldLastTrip?,
+    static func make(gamificationMillis: Int64, week: WorldWeekNumbers, weekGoal: Int? = nil,
+                     lastTrip: WorldLastTrip?,
                      unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
                      localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {
         let minutes = Int(max(0, gamificationMillis) / 60_000)
+        let resolvedGoal = min(
+            max(weekGoal ?? catalog.weeklyGoal.default, catalog.weeklyGoal.min),
+            catalog.weeklyGoal.max
+        )
         let content = WorldHudContent(progress: catalog.progress(atMinutes: Double(minutes)), catalog: catalog,
-                                      weekDone: week.trips, weekGoal: catalog.weeklyGoal.default,
+                                      weekDone: week.trips, weekGoal: resolvedGoal,
                                       localeCode: localeCode)
         let weekLines = [
             UnitFormatter.distance(meters: max(0, week.distanceMeters), unit: unit, decimals: 1),
