@@ -101,6 +101,8 @@ struct HistoryView: View {
     @State private var selectedRides: [Ride] = []
     @State private var recapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
     @State private var showRecap = false
+    @State private var recapPeriod: RecapPeriod = RecapHistoryEntry.openingPeriod
+    @Bindable private var recapOpen = RecapOpenRequest.shared
     @State private var selectionMessage: String?
     @State private var showDeleteSelectionConfirm = false
     @State private var isDeletingSelection = false
@@ -216,6 +218,7 @@ struct HistoryView: View {
                             RecapHistoryCard {
                                 TelemetryManager.shared.trackRecap(
                                     RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
+                                recapPeriod = RecapHistoryEntry.openingPeriod
                                 showRecap = true
                             }
                         }
@@ -363,7 +366,12 @@ struct HistoryView: View {
         }
         .sheet(isPresented: $showRecap) {
             RecapPreviewSheet(candidates: recapCandidates, unit: unitSettings.unit, points: recapPoints,
-                              period: RecapHistoryEntry.openingPeriod)
+                              period: recapPeriod)
+        }
+        .onChange(of: recapOpen.pendingPeriod, initial: true) { _, _ in
+            guard let requested = recapOpen.consume(), recapEnabled else { return }
+            recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
+            showRecap = true
         }
         .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
             recapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)

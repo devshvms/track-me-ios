@@ -214,6 +214,27 @@ final class RecapReminderTests: XCTestCase {
         XCTAssertEqual(RecapReminderScheduler.settleDelivered(foreign, preferences: preferences, ledger: ledger), [])
     }
 
+    // MARK: Tapping the reminder
+
+    @MainActor
+    func testATappedReminderAsksHistoryForItsPeriodOnce() {
+        let request = RecapOpenRequest()
+        request.openFromNotification([RecapReminderScheduler.periodKey: "year", RecapReminderScheduler.windowKey: "2026"])
+        XCTAssertEqual(request.pendingPeriod, .year)
+        XCTAssertEqual(request.consume(), .year)
+        XCTAssertNil(request.consume(), "consumed once")
+        request.openFromNotification(["type": "live_share_started"])
+        XCTAssertNil(request.pendingPeriod, "not a recap reminder")
+    }
+
+    func testTheSheetOpensOnTheAnnouncedPeriodWhileItIsOffered() {
+        XCTAssertEqual(RecapOpenRequest.openingPeriod(requested: .year, now: at(2026, 12, 31, 10), calendar: utc), .year)
+        XCTAssertEqual(RecapOpenRequest.openingPeriod(requested: .year, now: at(2027, 1, 20, 10), calendar: utc), .year)
+        XCTAssertEqual(RecapOpenRequest.openingPeriod(requested: .week, now: at(2027, 1, 20, 10), calendar: utc), .week)
+        XCTAssertEqual(RecapOpenRequest.openingPeriod(requested: .year, now: at(2027, 2, 3, 10), calendar: utc),
+                       RecapHistoryEntry.openingPeriod, "a year recap tapped in February: the usual period, not an empty sheet")
+    }
+
     // MARK: Stored state
 
     private func freshDefaults() -> UserDefaults {
