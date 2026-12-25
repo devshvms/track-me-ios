@@ -1,0 +1,227 @@
+import WebKit
+import XCTest
+@testable import track_me_ios
+
+/// TASK-456: the World host against a real WKWebView and a stand-in world page.
+@MainActor
+final class WorldHostControllerTests: XCTestCase {
+    private var directories: [URL] = []
+
+    override func tearDown() {
+        directories.forEach { try? FileManager.default.removeItem(at: $0) }
+        directories = []
+        super.tearDown()
+    }
+
+    func testBridgeRoundTripQueuesCallsUntilInitAndReachesReady() throws {
+        let page = try writePage("""
+        window.TrackMeWorld = {
+          init(o) {
+            TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 42.4, tier: 'medium', lang: o.lang}));
+            return Promise.resolve('a value the host ignores');
+          },
+          camera(o) {
+            TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: o.preset}));
+          }
+        };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        controller.send(.camera(.bird))   // before the page loads: queued behind init
+        _ = controller.makeWebView()
+
+        waitUntil { hudEvents.count == 1 }
+        XCTAssertEqual(controller.state.phase, .ready(tier: .medium))
+        XCTAssertEqual(controller.state.firstFrameMs, 42)
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "bird")])
+        controller.tearDown()
+    }
+
+    func testMissingPageFallsBackAtOnce() {
+        let controller = WorldHostController(initOptions: Self.options, pageURL: nil)
+        _ = controller.makeWebView()
+        XCTAssertEqual(controller.state.phase, .fallback(.loadFailed))
+    }
+
+    func testPageWithoutTheModuleFallsBackWhenInitThrows() throws {
+        let page = try writePage("/* no TrackMeWorld here */")
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        _ = controller.makeWebView()
+        waitUntil { controller.state.isShowingFallback }
+        XCTAssertEqual(controller.state.phase, .fallback(.bridgeCallFailed))
+        controller.tearDown()
+    }
+
+    func testWorldThatNeverSaysReadyFallsBackAtTheDeadline() throws {
+        let page = try writePage("window.TrackMeWorld = { init() {} };")
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(ready: 0.5, restore: 3))
+        _ = controller.makeWebView()
+        waitUntil { controller.state.isShowingFallback }
+        XCTAssertEqual(controller.state.phase, .fallback(.readyTimeout))
+        controller.tearDown()
+    }
+
+    func testReadyDeadlineCountsFromPageLoadNotFromCreatingTheWebView() throws {
+        // A cold start: the page takes 1 s to load (web content process launch, parsing), then
+        // the world answers `init` at once. That is slow, not broken, so it must reach `ready`.
+        let page = try writePage("""
+        const loadStart = Date.now(); while (Date.now() - loadStart < 1000) {}
+        window.TrackMeWorld = {
+          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 1100, tier: 'low'})); }
+        };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(load: 5, ready: 0.5, restore: 3))
+        _ = controller.makeWebView()
+        waitUntil { controller.state.phase != .loading }
+        XCTAssertEqual(controller.state.phase, .ready(tier: .low))
+        controller.tearDown()
+    }
+
+    func testPageThatNeverFinishesLoadingFallsBackAtTheLoadDeadline() throws {
+        let page = try writePage("""
+        const loadStart = Date.now(); while (Date.now() - loadStart < 1500) {}
+        window.TrackMeWorld = { init() {} };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(load: 0.5, ready: 5, restore: 3))
+        _ = controller.makeWebView()
+        waitUntil { controller.state.isShowingFallback }
+        XCTAssertEqual(controller.state.phase, .fallback(.loadFailed))
+        controller.tearDown()
+    }
+
+    func testTrackMeHostExistsBeforeTheWorldScriptRuns() throws {
+        // The world posts at load time; the document-start shim must already be there.
+        let page = try writePage("""
+        window.TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: typeof window.webkit.messageHandlers.trackmeWorld}));
+        window.TrackMeWorld = { init() {} };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        _ = controller.makeWebView()
+        waitUntil { !hudEvents.isEmpty }
+        // The old `trackmeWorld` handler is gone.
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "undefined")])
+        XCTAssertFalse(controller.state.isShowingFallback)
+        controller.tearDown()
+    }
+
+    private func frameCache() -> WorldFrameCache {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("world-frame-\(UUID().uuidString)", isDirectory: true)
+        directories.append(directory)
+        return WorldFrameCache(directory: directory)
+    }
+
+    func testPauseSavesTheFrameForTheNextFirstPaintThenPauses() throws {
+        let page = try writePage("""
+        window.TrackMeWorld = {
+          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 30, tier: 'medium'})); },
+          snapshot(o) { return Promise.resolve('\(WorldFrameCacheTests.pngDataURL())'); },
+          pause() { TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: 'paused'})); }
+        };
+        """)
+        let cache = frameCache()
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: cache)
+        XCTAssertNil(controller.cachedFrame)
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        controller.makeWebView().frame = CGRect(x: 0, y: 0, width: 40, height: 80)
+        waitUntil { controller.showsLiveWorld }
+        controller.setVisible(sceneActive: false, onScreen: true)
+        waitUntil { !hudEvents.isEmpty }
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "paused")])
+        XCTAssertNotNil(cache.load(lang: "en"))
+        // The next Home paints that frame at once, before the world is ready.
+        let next = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: cache)
+        XCTAssertNotNil(next.cachedFrame)
+        XCTAssertFalse(next.showsLiveWorld)
+        controller.tearDown()
+    }
+
+    func testPauseStillGoesOutWhenTheSnapshotNeverAnswers() throws {
+        let page = try writePage("""
+        window.TrackMeWorld = {
+          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 30, tier: 'low'})); },
+          snapshot() { return new Promise(() => {}); },
+          pause() { TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: 'paused'})); }
+        };
+        """)
+        let cache = frameCache()
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page,
+                                             deadlines: WorldHostDeadlines(ready: 5, restore: 3, pauseSnapshot: 0.3),
+                                             frameCache: cache)
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        controller.makeWebView().frame = CGRect(x: 0, y: 0, width: 40, height: 80)
+        waitUntil { controller.showsLiveWorld }
+        controller.setVisible(sceneActive: true, onScreen: false)
+        waitUntil { !hudEvents.isEmpty }
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "paused")])
+        XCTAssertNil(cache.load(lang: "en"))
+        controller.tearDown()
+    }
+
+    func testNoLiveWorldBeforeReady() throws {
+        let page = try writePage("window.TrackMeWorld = { init() {} };")
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: frameCache())
+        _ = controller.makeWebView()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(controller.showsLiveWorld, "init sent but no ready: the cached frame or 2.5D image stays")
+        controller.tearDown()
+    }
+
+    func testWorldErrorMessageFallsBack() throws {
+        let page = try writePage("""
+        window.TrackMeWorld = { init() { window.TrackMeHost.postMessage(JSON.stringify({type: 'error', code: 'no_webgl'})); } };
+        """)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        _ = controller.makeWebView()
+        waitUntil { controller.state.isShowingFallback }
+        XCTAssertEqual(controller.state.phase, .fallback(.worldError(code: "no_webgl")))
+        controller.tearDown()
+    }
+
+    // MARK: Helpers
+
+    private static let options = WorldInitOptions(
+        dpr: 3, quality: .auto, reduceMotion: false, lang: "en", strings: [:], data: Data("{}".utf8)
+    )
+
+    private func writePage(_ script: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("world-host-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        directories.append(directory)
+        let page = directory.appendingPathComponent("world.html")
+        try "<!doctype html><html><body><script>\(script)</script></body></html>"
+            .write(to: page, atomically: true, encoding: .utf8)
+        return page
+    }
+
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) {
+        let end = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    func testPauseSnapshotIsCappedAtTwiceThePointSize() {
+        let phone = WorldHostController.snapshotPixelSize(points: CGSize(width: 393, height: 852), screenScale: 3)
+        XCTAssertEqual(phone.width, 786)
+        XCTAssertEqual(phone.height, 1704)
+        let older = WorldHostController.snapshotPixelSize(points: CGSize(width: 375, height: 667), screenScale: 2)
+        XCTAssertEqual(older.width, 750)
+        XCTAssertEqual(older.height, 1334)
+        let tablet = WorldHostController.snapshotPixelSize(points: CGSize(width: 1032, height: 1376), screenScale: 2)
+        XCTAssertEqual(tablet.height, 2048, "long side capped")
+        XCTAssertEqual(tablet.width, 1536, "aspect kept")
+        let empty = WorldHostController.snapshotPixelSize(points: .zero, screenScale: 3)
+        XCTAssertEqual(empty.width, 0)
+    }
+
+}

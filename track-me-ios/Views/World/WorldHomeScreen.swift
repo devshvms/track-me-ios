@@ -1,0 +1,205 @@
+import Combine
+import SwiftUI
+
+// TASK-456 (1.9.8 spike, draft only): the Gamified Home (SCOPE_1.9.8 §6), the World with the
+// HUD over it. It owns the World's controller: created when Gamified first shows, released when
+// the screen goes (WorldHostView pauses and resumes it with the app and the screen). HomeView
+// passes in its own Start control and activity chip unchanged, so recording starts exactly as
+// it does in Classic.
+
+extension WorldInitOptions {
+    /// The app's init for the World: app language, TASK-460 strings, the bundled checkpoints.
+    /// Nil when the checkpoints are missing from the bundle; the host then shows the 2.5D image.
+    static func forApp(reduceMotion: Bool, displayScale: CGFloat, bundle: Bundle = .main,
+                       localeCode: String? = nil) -> WorldInitOptions? {
+        guard let url = bundle.url(forResource: "world-checkpoints-v1", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        let code = localeCode ?? LocalizationHelper.selectedLanguageCode
+        return WorldInitOptions(
+            dpr: Double(min(max(displayScale, 1), 3)),
+            quality: .auto,
+            reduceMotion: reduceMotion,
+            lang: code,
+            strings: WorldStrings.forWorld(localeCode: code),
+            data: data
+        )
+    }
+}
+
+/// What Home knows that the World and its HUD show.
+struct WorldHomeModel: Equatable {
+    var content: WorldHudContent
+    /// Total moving minutes, any trip mode: where the rider stands in the world.
+    var minutes: Int
+    var lastTrip: WorldTripPostcard?
+    var weekLines: [String]
+    var topCard: WorldTopCard?
+}
+
+/// This week's numbers, as Classic Home's This week card has them.
+struct WorldWeekNumbers: Equatable {
+    var trips: Int
+    var distanceMeters: Double
+    var activeMillis: Int64
+}
+
+/// The latest trip, as Classic Home's dashboard has it.
+struct WorldLastTrip: Equatable {
+    var persona: RidePersona
+    var distanceMeters: Double
+    var startedAt: Date
+}
+
+extension WorldHomeModel {
+    /// Built from what Classic Home already shows: the Moving level's minutes (the world's levels
+    /// are today's thresholds) and this week's trips against the catalog's default goal.
+    /// - The This week postcard: this week's distance and moving time, in Classic's own formats.
+    /// - The Last trip postcard needs its TASK-460 kicker (`hud_last_trip_kicker`, "Last trip · %1$@",
+    ///   the weekday). With no kicker it doesn't show: no invented text.
+    static func make(gamificationMillis: Int64, week: WorldWeekNumbers, lastTrip: WorldLastTrip?,
+                     unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
+                     localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {
+        let minutes = Int(max(0, gamificationMillis) / 60_000)
+        let content = WorldHudContent(progress: catalog.progress(atMinutes: Double(minutes)), catalog: catalog,
+                                      weekDone: week.trips, weekGoal: catalog.weeklyGoal.default,
+                                      localeCode: localeCode)
+        let weekLines = [
+            UnitFormatter.distance(meters: max(0, week.distanceMeters), unit: unit, decimals: 1),
+            dashboardDuration(week.activeMillis),
+        ]
+        let postcard = lastTrip.flatMap { trip in
+            lastTripKickerFormat.map {
+                WorldTripPostcard.make(trip, kickerFormat: $0, unit: unit, localeCode: localeCode, calendar: calendar)
+            }
+        }
+        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: nil)
+    }
+}
+
+extension WorldTripPostcard {
+    /// "Last trip · Sun" over "Walk · 3.2 km"; VoiceOver reads "Walk, 3.2 km, Sunday".
+    static func make(_ trip: WorldLastTrip, kickerFormat: String, unit: UnitSystem,
+                     localeCode: String? = nil, calendar: Calendar = .current) -> WorldTripPostcard {
+        let locale = Locale(identifier: localeCode ?? LocalizationHelper.selectedLanguageCode)
+        func weekday(_ format: String) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.setLocalizedDateFormatFromTemplate(format)
+            return formatter.string(from: trip.startedAt)
+        }
+        let activity = LocalizationHelper.localized(trip.persona.displayName)
+        let distance = UnitFormatter.distance(meters: max(0, trip.distanceMeters), unit: unit, decimals: 1)
+        return WorldTripPostcard(
+            kicker: String(format: kickerFormat, locale: locale, weekday("EEE")),
+            title: "\(activity) · \(distance)",
+            accessibilityLabel: "\(activity), \(distance), \(weekday("EEEE"))"
+        )
+    }
+}
+
+/// The calls the screen makes to the World when it starts and when Home's numbers change.
+enum WorldHomeSync {
+    static func commands(minutes: Int, now: Date, locale: Locale = .current,
+                         calendar: Calendar = .current) -> [WorldCommand] {
+        [
+            .setProgress(minutes: max(0, minutes), glowFromMinutes: nil),
+            WorldClock.season(now: now, locale: locale, calendar: calendar),
+            WorldClock.time(now: now, calendar: calendar),
+        ]
+    }
+}
+
+struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: View {
+    @State private var controller: WorldHostController
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    let model: WorldHomeModel
+    var actions: WorldHudActions
+    @ViewBuilder let toggle: () -> Toggle
+    @ViewBuilder let activityChip: () -> ActivityChip
+    @ViewBuilder let startControl: () -> StartControl
+
+    init(controller: @autoclosure @escaping () -> WorldHostController,
+         model: WorldHomeModel,
+         actions: WorldHudActions,
+         @ViewBuilder toggle: @escaping () -> Toggle,
+         @ViewBuilder activityChip: @escaping () -> ActivityChip,
+         @ViewBuilder startControl: @escaping () -> StartControl) {
+        _controller = State(wrappedValue: controller())
+        self.model = model
+        self.actions = actions
+        self.toggle = toggle
+        self.activityChip = activityChip
+        self.startControl = startControl
+    }
+
+    var body: some View {
+        ZStack {
+            // Reduce Motion and Low Power Mode show the 2.5D frame and never start the 3D world.
+            if hostFallback != nil {
+                WorldFallbackImage()
+            } else {
+                WorldHostView(controller: controller) { WorldFallbackImage() }
+                    .ignoresSafeArea()
+            }
+            WorldHudView(
+                content: model.content,
+                lastTrip: model.lastTrip,
+                weekLines: model.weekLines,
+                topCard: model.topCard,
+                actions: actions,
+                toggle: toggle,
+                activityChip: activityChip,
+                startControl: startControl
+            )
+        }
+        .onAppear {
+            controller.onTelemetry = { TelemetryManager.shared.trackHomeView($0) }
+            WorldHomeSync.commands(minutes: model.minutes, now: Date()).forEach(controller.send)
+        }
+        .onChange(of: shownFallback, initial: true) { _, reason in
+            if let reason { TelemetryManager.shared.trackHomeView(WorldFallbackPolicy.shownEvent(reason)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from the background: the season or the hour may have moved on.
+            if phase == .active {
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                WorldHomeSync.commands(minutes: model.minutes, now: Date()).dropFirst().forEach(controller.send)
+            }
+        }
+        .onChange(of: model.minutes) { _, minutes in
+            controller.send(.setProgress(minutes: max(0, minutes), glowFromMinutes: nil))
+        }
+    }
+
+    private var hostFallback: String? {
+        WorldFallbackPolicy.hostReason(reduceMotion: reduceMotion, lowPower: lowPower)
+    }
+
+    /// `world_fallback_shown` goes out each time the World appears on the frame, and again if
+    /// the reason changes, as Android's.
+    private var shownFallback: String? {
+        WorldFallbackPolicy.shownReason(host: hostFallback, phase: controller.state.phase)
+    }
+
+}
+
+/// The plain sky behind everything until TASK-459's 2.5D art lands: the World page's own
+/// background colour, so the crossfade into the 3D world doesn't flash.
+struct WorldSkyFallback: View {
+    var body: some View {
+        LinearGradient(
+            colors: [Color(red: 156 / 255, green: 195 / 255, blue: 224 / 255),
+                     Color(red: 214 / 255, green: 232 / 255, blue: 242 / 255)],
+            startPoint: .top, endPoint: .bottom
+        )
+        .accessibilityHidden(true)
+    }
+}

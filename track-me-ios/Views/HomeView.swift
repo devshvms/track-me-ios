@@ -12,6 +12,11 @@ private struct LiveViewerSessionItem: Identifiable {
 struct HomeView: View {
     var onNavigateHistory: () -> Void = {}
     var onNavigateCommunity: () -> Void = {}
+    var onNavigateSettings: () -> Void = {}
+    /// TASK-456/461 (SCOPE_1.9.8 §6): Classic ("2026") or Gamified ("2027"), and whether the
+    /// toggle shows (only while `rx_home_world` is on). Nil keeps today's Home exactly.
+    var homeView: Binding<HomeViewKind>? = nil
+    var showsHomeToggle: Bool = false
     var scrollToTopRequest: Int = 0
     /// TASK-226: bumped when the rider double-taps this tab. Pops back to the deck.
     var popToRootRequest: Int = 0
@@ -21,6 +26,7 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Query(filter: #Predicate<Ride> { !$0.isSynced && !$0.isSample && !$0.pendingDelete })
     private var unsyncedRides: [Ride]
     @State private var position: MapCameraPosition = .region(HomeMapCamera.neutralRegion)
@@ -60,6 +66,8 @@ struct HomeView: View {
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// The one-time "Try the 2027 home" hint went away this session (§6).
+    @State private var tryHintDismissed = false
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -95,12 +103,85 @@ struct HomeView: View {
     }
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
+
+    /// Gamified Home shows the World only while idle; a ride in progress keeps today's map, and
+    /// standby or a watcher's invitation keeps the deck that acts on them.
+    private var showsWorld: Bool {
+        HomeViewChoice.showsWorld(gamified: homeView?.wrappedValue == .gamified,
+                                  idleDashboard: presentationMode == .idleDashboard,
+                                  trackingIdle: trackingManager.state == .idle,
+                                  worldAvailable: Self.worldCatalog != nil,
+                                  standbyActive: trackingManager.isStandbyActive,
+                                  watcherInvite: trustedWatchers.inboxInvite != nil)
+    }
+
+    private var showsTryHint: Bool {
+        let store = HomeViewStore()
+        return !tryHintDismissed && HomeViewChoice.showsTryHint(
+            cohort: store.cohort, hintShown: store.tryHintShown,
+            view: homeView?.wrappedValue ?? .classic, toggleShown: showsHomeToggle)
+    }
+
+    private func dismissTryHint() {
+        tryHintDismissed = true
+        HomeViewStore().markTryHintShown()
+    }
+
+    private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
+
+    private var worldModel: WorldHomeModel? {
+        guard let catalog = Self.worldCatalog else { return nil }
+        let summary = dashboard.summary
+        return WorldHomeModel.make(
+            gamificationMillis: summary?.gamificationActiveDurationMillis ?? 0,
+            week: WorldWeekNumbers(
+                trips: summary?.currentWeek.activityCount ?? 0,
+                distanceMeters: summary?.currentWeek.distanceMeters ?? 0,
+                activeMillis: summary?.currentWeek.activeDurationMillis ?? 0
+            ),
+            lastTrip: summary?.latestActivity.map {
+                WorldLastTrip(persona: $0.persona, distanceMeters: $0.distanceMeters,
+                              startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
+            },
+            unit: UnitSettings.shared.unit,
+            catalog: catalog,
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
+        )
+    }
+
+    @ViewBuilder
+    private var homeViewToggle: some View {
+        if showsHomeToggle, let homeView {
+            HomeViewToggle(selection: homeView)
+        }
+    }
+
+    @ViewBuilder
+    private var worldLayer: some View {
+        if let model = worldModel,
+           let options = WorldInitOptions.forApp(reduceMotion: reduceMotion, displayScale: displayScale) {
+            WorldHomeScreen(
+                controller: WorldHostController(initOptions: options),
+                model: model,
+                actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
+                                              openHistory: onNavigateHistory, openSettings: onNavigateSettings),
+                toggle: { homeViewToggle },
+                activityChip: { EmptyView() },
+                startControl: { idleControlsView }
+            )
+            .transition(.opacity)
+        }
+    }
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
     @State private var bottomChromeHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
         ZStack(alignment: .bottom) {
+            if showsWorld {
+                // TASK-456: Gamified Home, the World with its HUD; Start inside it is today's.
+                worldLayer
+            } else {
             mapLayer
 
             // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
@@ -110,6 +191,7 @@ struct HomeView: View {
             HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
 
             dashboardLayer
+            }
 
             // Top UI (Map Style, GPS Warning & Offline Tracking Shield)
             VStack(spacing: 8) {
@@ -275,6 +357,7 @@ struct HomeView: View {
                 }
             }
 
+            if !showsWorld {
             VStack(spacing: 10) {
                 if trackingManager.state == .idle {
                     idleControlsView
@@ -289,7 +372,36 @@ struct HomeView: View {
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
                 value: presentationMode
             )
+            }
+
+            // TASK-461 (§6): the 2026 | 2027 toggle, top centre on Classic's idle Home too.
+            if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
+                VStack(spacing: 6) {
+                    homeViewToggle.padding(.top, 8)
+                    if showsTryHint {
+                        Button {
+                            homeView?.wrappedValue = .gamified
+                            dismissTryHint()
+                        } label: {
+                            Text(WorldStrings.text("worldTryHome") ?? "Try the 2027 home")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home_view_try_hint")
+                        .transition(.opacity)
+                        .task {
+                            try? await Task.sleep(for: .seconds(HomeViewChoice.tryHintSeconds))
+                            if !Task.isCancelled { dismissTryHint() }
+                        }
+                    }
+                    Spacer()
+                }
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: showsWorld)
         .sheet(item: $liveShareSharePayload) { payload in
             ShareSheet(activityItems: payload.activityItems)
         }
@@ -559,7 +671,9 @@ struct HomeView: View {
                 )
             }
         }
-        .toolbar(presentationMode == .activeTrackingMap ? .hidden : .visible, for: .tabBar)
+        // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
+        // One modifier for both: an inner .hidden loses to this one's .visible.
+        .toolbar(presentationMode == .activeTrackingMap || showsWorld ? .hidden : .visible, for: .tabBar)
         .trackScreen("home")
         .task(id: groupRide.state.isActive && isMapInteractive) {
             guard groupRide.state.isActive && isMapInteractive else { return }

@@ -41,7 +41,15 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         // This must be the first launch action. Cleanup and SDK initialization below can write
         // defaults, which would make a fresh install indistinguishable from an upgrade.
-        OnboardingGate.resolveAtLaunch()
+        // (Reading the version it is about to overwrite writes nothing.)
+        let previousVersion = UserDefaults.standard.string(forKey: OnboardingGate.lastVersionKey)
+        let onboarding = OnboardingGate.resolveAtLaunch()
+        // TASK-461 (SCOPE_1.9.8 §6): new install or existing user, told now or never.
+        HomeViewStore().recordCohortIfNeeded(
+            onboarding: onboarding,
+            previousVersion: previousVersion,
+            currentVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        )
         // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolveAtLaunch().
         HandsFreePreferencesMigration.migrateIfNeeded()
         AppLaunchEnvironment.configureFirebase()
