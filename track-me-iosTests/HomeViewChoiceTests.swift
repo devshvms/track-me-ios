@@ -35,7 +35,7 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(HomeViewChoice.effective(flagOn: true, forced: nil, stored: .classic, defaultView: .gamified), .classic)
         XCTAssertEqual(HomeViewChoice.effective(flagOn: true, forced: nil, stored: nil, defaultView: .gamified), .gamified)
         XCTAssertEqual(HomeViewChoice.effective(flagOn: true, forced: nil, stored: nil), .classic,
-                       "Classic until shvm confirms the default (§6)")
+                       "with no draw recorded, Classic")
         XCTAssertTrue(HomeViewChoice.showsToggle(flagOn: true, forced: nil))
     }
 
@@ -101,11 +101,32 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertTrue((120...280).contains(gamified), "about half: \(gamified) of 400")
     }
 
-    func testTheDrawOnlyCountsOnceTheDefaultIsConfirmed() {
-        XCTAssertFalse(HomeViewChoice.assignmentPolicyConfirmed, "pending shvm (§6)")
-        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified), .classic)
-        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified, policyConfirmed: true), .gamified)
-        XCTAssertEqual(HomeViewChoice.defaultView(assigned: nil, policyConfirmed: true), .classic)
+    func testTheDrawIsTheDefaultNowThatShvmConfirmedIt() {
+        XCTAssertTrue(HomeViewChoice.assignmentPolicyConfirmed, "shvm, 25 Dec 06:30 (§12.7)")
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified), .gamified)
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .classic), .classic)
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: nil), .classic)
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: .gamified, policyConfirmed: false), .classic,
+                       "turning the policy off puts everyone on Classic again")
+    }
+
+    func testANewInstallThatDrew2027OpensOnItAndReportsItOnce() {
+        let store = HomeViewStore(defaults: defaults)
+        store.recordCohortIfNeeded(onboarding: .pending, previousVersion: nil, currentVersion: "1.9.8", drawsGamified: { true })
+        let view = HomeViewChoice.effective(flagOn: true, forced: nil, stored: store.stored,
+                                            defaultView: HomeViewChoice.defaultView(assigned: store.assignedDefault))
+        XCTAssertEqual(view, .gamified)
+        XCTAssertEqual(store.assignmentToReport(flagOn: true, policyConfirmed: HomeViewChoice.assignmentPolicyConfirmed)?.properties,
+                       ["name": "home_view", "default": "gamified", "cohort": "new"])
+        XCTAssertEqual(HomeViewChoice.effective(flagOn: false, forced: nil, stored: store.stored,
+                                                defaultView: HomeViewChoice.defaultView(assigned: store.assignedDefault)),
+                       .classic, "the flag off still shows Classic")
+    }
+
+    func testAnExistingUserOpensOnClassic() {
+        let store = HomeViewStore(defaults: defaults)
+        store.recordCohortIfNeeded(onboarding: .done, previousVersion: "1.9.7", currentVersion: "1.9.8", drawsGamified: { true })
+        XCTAssertEqual(HomeViewChoice.defaultView(assigned: store.assignedDefault), .classic)
     }
 
     func testAssignmentIsReportedOnceAndOnlyWhenItIsReallyTheDefault() {

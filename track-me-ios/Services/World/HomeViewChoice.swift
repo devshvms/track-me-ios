@@ -79,15 +79,13 @@ nonisolated struct HomeViewStore: @unchecked Sendable {
 }
 
 nonisolated enum HomeViewChoice {
-    /// The view a person gets before they have ever switched.
-    /// Pending shvm (§6 "Claude's proposal, shvm to confirm": a random 50/50 for new 1.9.8
-    /// installs, Classic for existing users). Classic for everyone until that is confirmed,
-    /// which is also what the flag-off state shows.
+    /// The view when an install has no recorded draw, and what the flag-off state shows: Classic.
     static let unconfirmedDefault: HomeViewKind = .classic
 
-    /// Flips to true when shvm confirms §6's default; until then every install defaults to
-    /// Classic, though each one's cohort and draw are already recorded.
-    static let assignmentPolicyConfirmed = false
+    /// §6's default, confirmed by shvm on 25 Dec 06:30 (SCOPE_1.9.8 §12.7): new 1.9.8 installs
+    /// get 2026 or 2027 at random, 50/50, kept for the install; existing users start on 2026.
+    /// Setting this back to false puts everyone on Classic again, draws kept.
+    static let assignmentPolicyConfirmed = true
 
     /// New 1.9.8 install, or an existing user: someone who launched an earlier version, or whom
     /// onboarding already counts as existing (`legacy`) or done.
@@ -97,7 +95,7 @@ nonisolated enum HomeViewChoice {
         return .new
     }
 
-    /// §6 as proposed: new installs draw 50/50, existing users get Classic.
+    /// §6: new installs draw 50/50, existing users get Classic.
     static func drawDefault(cohort: HomeViewCohort, drawsGamified: () -> Bool) -> HomeViewKind {
         cohort == .new && drawsGamified() ? .gamified : .classic
     }
