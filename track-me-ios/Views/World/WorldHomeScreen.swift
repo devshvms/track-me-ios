@@ -53,8 +53,8 @@ extension WorldHomeModel {
     /// Built from what Classic Home already shows: the Moving level's minutes (the world's levels
     /// are today's thresholds) and this week's trips against the catalog's default goal.
     /// - The This week postcard: this week's distance and moving time, in Classic's own formats.
-    /// - The Last trip postcard needs its TASK-460 kicker ("Last trip · %1$@", the weekday). With
-    ///   no kicker it doesn't show: no invented text.
+    /// - The Last trip postcard needs its TASK-460 kicker (`hud_last_trip_kicker`, "Last trip · %1$@",
+    ///   the weekday). With no kicker it doesn't show: no invented text.
     static func make(gamificationMillis: Int64, week: WorldWeekNumbers, lastTrip: WorldLastTrip?,
                      unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
                      localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {

@@ -78,6 +78,7 @@ enum WorldStrings {
     static let hudKeys: [String: String] = [
         "hud_this_week": "This week",
         "hud_change_activity": "Change activity",
+        "hud_last_trip_kicker": "World: Last trip · %1$@",
     ]
 
     /// One string in the app language (or `localeCode`), with iOS placeholders (`%1$@`).

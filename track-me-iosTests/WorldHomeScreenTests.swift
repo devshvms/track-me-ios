@@ -112,4 +112,25 @@ final class WorldHomeScreenTests: XCTestCase {
         XCTAssertTrue(german.kicker.hasPrefix("Letzte Fahrt · So"), "the weekday in the app language, \(german.kicker)")
     }
 
+    func testTheLastTripKickerShipsInEveryLanguageWithTheWeekday() throws {
+        let catalog = try WorldCatalog.bundled()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let sunday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 7))!
+        let trip = WorldLastTrip(persona: .walk, distanceMeters: 3_240, startedAt: sunday)
+        let week = WorldWeekNumbers(trips: 1, distanceMeters: 3_240, activeMillis: 40 * 60_000)
+        let expected = ["en": "Last trip · ", "es": "Último viaje · ", "fr": "Dernier trajet · ", "de": "Letzte Aktivität · ",
+                        "hi": "पिछली यात्रा · ", "ja": "前回のアクティビティ · ", "zh-Hans": "上次行程 · "]
+        for (code, prefix) in expected {
+            let format = try XCTUnwrap(WorldStrings.text("hud_last_trip_kicker", localeCode: code), code)
+            XCTAssertEqual(format, prefix + "%1$@", code)
+            let model = WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: trip, unit: .metric, catalog: catalog,
+                                            lastTripKickerFormat: format, localeCode: code, calendar: calendar)
+            let kicker = try XCTUnwrap(model.lastTrip?.kicker, code)
+            XCTAssertTrue(kicker.hasPrefix(prefix) && kicker.count > prefix.count, "\(code): \(kicker)")
+            XCTAssertFalse(kicker.contains("%"), "\(code): \(kicker)")
+        }
+        XCTAssertNil(WorldStrings.forWorld(localeCode: "en")["hud_last_trip_kicker"], "HUD-only: the world never gets it")
+    }
+
 }

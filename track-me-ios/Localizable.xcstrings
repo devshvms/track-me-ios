@@ -41383,6 +41383,54 @@
           }
         }
       }
+    },
+    "World: Last trip · %1$@" : {
+      "comment" : "TASK-460 hud_last_trip_kicker: kicker on the Gamified Home's Last trip postcard; %1$@ is the short weekday from the platform. Product's text, 25 Dec; hi, ja and zh need a native check.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last trip · %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Último viaje · %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dernier trajet · %1$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letzte Aktivität · %1$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पिछली यात्रा · %1$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回のアクティビティ · %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次行程 · %1$@"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

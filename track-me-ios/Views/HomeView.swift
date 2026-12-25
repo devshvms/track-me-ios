@@ -125,7 +125,8 @@ struct HomeView: View {
                               startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
             },
             unit: UnitSettings.shared.unit,
-            catalog: catalog
+            catalog: catalog,
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
         )
     }
 
