@@ -726,6 +726,15 @@ class TelemetryManager {
         ])
     }
 
+    /// TASK-461 (SCOPE_1.9.8 §6–7): the home view's events, enums and buckets only.
+    /// True when it went out; false while analytics is off (the assignment is then retried).
+    @discardableResult
+    func trackHomeView(_ event: HomeViewTelemetryEvent) -> Bool {
+        guard shouldTrack() else { return false }
+        PostHogSDK.shared.capture(event.name, properties: event.properties)
+        return true
+    }
+
     /// TASK-379 (v1.9.5): One-time Day-1 first-trip local nudge delivered (zero PII).
     func trackFirstTripNudgeSent() {
         guard shouldTrack() else { return }
@@ -1193,6 +1202,12 @@ class TelemetryManager {
 
     /// TASK-468 (SCOPE_1.9.8 §14): Live ride's events, built by `LiveRideTelemetry` (enums only).
     func trackLiveRide(_ event: LiveRideTelemetryEvent) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(event.name, properties: event.properties.mapValues { $0 as Any })
+    }
+
+    /// TASK-465 (SCOPE_1.9.8 §13): the recap's events, built by `RecapTelemetry` (enums only).
+    func trackRecap(_ event: RecapTelemetryEvent) {
         guard shouldTrack() else { return }
         PostHogSDK.shared.capture(event.name, properties: event.properties.mapValues { $0 as Any })
     }

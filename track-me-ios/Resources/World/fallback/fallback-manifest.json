@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "camera": "home",
+  "defaultCountry": "ZZ",
+  "seasons": [
+    "winterSnow",
+    "winterMild",
+    "spring",
+    "summer",
+    "heat",
+    "monsoon",
+    "autumn",
+    "autumnDry"
+  ],
+  "countries": {
+    "IN": [
+      "winterMild",
+      "winterMild",
+      "heat",
+      "heat",
+      "heat",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "autumnDry",
+      "autumnDry",
+      "winterMild"
+    ],
+    "BR": [
+      "monsoon",
+      "monsoon",
+      "autumn",
+      "autumn",
+      "autumn",
+      "winterMild",
+      "winterMild",
+      "winterMild",
+      "spring",
+      "spring",
+      "spring",
+      "monsoon"
+    ],
+    "PH": [
+      "winterMild",
+      "winterMild",
+      "heat",
+      "heat",
+      "heat",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "winterMild"
+    ],
+    "ID": [
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "monsoon",
+      "summer",
+      "summer",
+      "summer",
+      "summer",
+      "summer",
+      "monsoon",
+      "monsoon",
+      "monsoon"
+    ],
+    "ZZ": [
+      "winterSnow",
+      "winterSnow",
+      "spring",
+      "spring",
+      "spring",
+      "summer",
+      "summer",
+      "summer",
+      "autumn",
+      "autumn",
+      "autumn",
+      "winterSnow"
+    ]
+  },
+  "dayBounds": {
+    "default": {
+      "sunriseHour": 5.8,
+      "sunsetHour": 18.7
+    },
+    "winter": {
+      "sunriseHour": 6.8,
+      "sunsetHour": 17.6
+    }
+  },
+  "frames": {
+    "winterSnow": {
+      "day": "winterSnow-day.webp",
+      "night": "winterSnow-night.webp"
+    },
+    "winterMild": {
+      "day": "winterMild-day.webp",
+      "night": "winterMild-night.webp"
+    },
+    "spring": {
+      "day": "spring-day.webp",
+      "night": "spring-night.webp"
+    },
+    "summer": {
+      "day": "summer-day.webp",
+      "night": "summer-night.webp"
+    },
+    "heat": {
+      "day": "heat-day.webp",
+      "night": "heat-night.webp"
+    },
+    "monsoon": {
+      "day": "monsoon-day.webp",
+      "night": "monsoon-night.webp"
+    },
+    "autumn": {
+      "day": "autumn-day.webp",
+      "night": "autumn-night.webp"
+    },
+    "autumnDry": {
+      "day": "autumnDry-day.webp",
+      "night": "autumnDry-night.webp"
+    }
+  },
+  "webpQuality": 70,
+  "size": {
+    "width": 1290,
+    "height": 2796
+  }
+}
