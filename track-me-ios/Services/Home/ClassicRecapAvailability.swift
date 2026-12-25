@@ -3,6 +3,14 @@ import SwiftData
 
 nonisolated enum ClassicRecapPeriod: String, Equatable, Sendable {
     case week, month, year
+
+    var toRecapPeriod: RecapPeriod {
+        switch self {
+        case .week: .week
+        case .month: .month
+        case .year: .year
+        }
+    }
 }
 
 nonisolated struct ClassicRecapRideInput: Equatable, Sendable {
@@ -75,6 +83,40 @@ nonisolated enum ClassicRecapAvailability {
         }
     }
 
+    static func readyPeriod(
+        classicLayoutOn: Bool,
+        rxRecapEnabled: Bool,
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        fetchRides: () -> [ClassicRecapRideInput]
+    ) -> ClassicRecapPeriod? {
+        guard classicLayoutOn && rxRecapEnabled else { return nil }
+        return readyPeriod(
+            rxRecapEnabled: true,
+            rides: fetchRides(),
+            now: now,
+            timeZone: timeZone
+        )
+    }
+
+    @MainActor
+    static func readyPeriod(
+        classicLayoutOn: Bool,
+        rxRecapEnabled: Bool,
+        context: ModelContext,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> ClassicRecapPeriod? {
+        readyPeriod(
+            classicLayoutOn: classicLayoutOn,
+            rxRecapEnabled: rxRecapEnabled,
+            now: now,
+            timeZone: timeZone
+        ) {
+            fetchRideInputs(in: context)
+        }
+    }
+
     static func isReady(
         classicLayoutOn: Bool,
         rxRecapEnabled: Bool,
@@ -82,12 +124,12 @@ nonisolated enum ClassicRecapAvailability {
         timeZone: TimeZone = .current,
         fetchRides: () -> [ClassicRecapRideInput]
     ) -> Bool {
-        guard classicLayoutOn && rxRecapEnabled else { return false }
-        return readyPeriod(
-            rxRecapEnabled: true,
-            rides: fetchRides(),
+        readyPeriod(
+            classicLayoutOn: classicLayoutOn,
+            rxRecapEnabled: rxRecapEnabled,
             now: now,
-            timeZone: timeZone
+            timeZone: timeZone,
+            fetchRides: fetchRides
         ) != nil
     }
 
@@ -99,14 +141,45 @@ nonisolated enum ClassicRecapAvailability {
         now: Date = Date(),
         timeZone: TimeZone = .current
     ) -> Bool {
-        isReady(
+        readyPeriod(
             classicLayoutOn: classicLayoutOn,
             rxRecapEnabled: rxRecapEnabled,
+            context: context,
             now: now,
             timeZone: timeZone
-        ) {
-            fetchRideInputs(in: context)
-        }
+        ) != nil
+    }
+
+    /// Earliest future local boundary where recap readiness can change without a ride write
+    /// (Monday 09:00, 1st of month, or Dec 31 — matching Android #91).
+    static func nextRefreshBoundary(
+        after now: Date,
+        timeZone: TimeZone = .current
+    ) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        calendar.firstWeekday = 2 // Monday
+        let todayStart = calendar.startOfDay(for: now)
+        let weekday = calendar.component(.weekday, from: todayStart)
+        let daysSinceMonday = (weekday - 2 + 7) % 7
+        let thisMonday = calendar.date(byAdding: .day, value: -daysSinceMonday, to: todayStart) ?? todayStart
+        let thisMondayReady = calendar.date(bySettingHour: weekReadyHourLocal, minute: 0, second: 0, of: thisMonday) ?? now
+        let nextWeekReady = thisMondayReady > now
+            ? thisMondayReady
+            : (calendar.date(byAdding: .weekOfYear, value: 1, to: thisMondayReady) ?? now.addingTimeInterval(86_400))
+
+        let comps = calendar.dateComponents([.year, .month], from: now)
+        let year = comps.year ?? launchYear
+        let month = comps.month ?? 1
+        let thisMonthStart = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? todayStart
+        let nextMonthStart = calendar.date(byAdding: .month, value: 1, to: thisMonthStart) ?? now.addingTimeInterval(86_400)
+
+        let dec31ThisYear = calendar.date(from: DateComponents(year: year, month: 12, day: 31)) ?? todayStart
+        let nextYearBoundary = dec31ThisYear > now
+            ? dec31ThisYear
+            : (calendar.date(from: DateComponents(year: year + 1, month: 12, day: 31)) ?? now.addingTimeInterval(86_400))
+
+        return min(nextWeekReady, nextMonthStart, nextYearBoundary)
     }
 
     static func readyPeriod(

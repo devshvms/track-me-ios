@@ -225,4 +225,62 @@ final class ClassicRecapAvailabilityTests: XCTestCase {
             .week
         )
     }
+
+    @MainActor
+    func testReadyYearAndWeekCardsRequestMatchingRecapPeriodAndRespectFlagGuard() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let nov3 = utc.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 9))!
+        let dec21At9 = utc.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 9))!
+        let nov9 = utc.date(from: DateComponents(year: 2026, month: 11, day: 9, hour: 9))!
+        let nov11 = utc.date(from: DateComponents(year: 2026, month: 11, day: 11, hour: 9))!
+        let nov16At9 = utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 9))!
+
+        let yearRides = [
+            ClassicRecapRideInput(startTime: nov3, endTime: nov3.addingTimeInterval(900), distanceMeters: 4_000),
+            ClassicRecapRideInput(startTime: nov3.addingTimeInterval(3_600), endTime: nov3.addingTimeInterval(4_500), distanceMeters: 2_500),
+        ]
+        let yearPeriod = ClassicRecapAvailability.readyPeriod(
+            classicLayoutOn: true, rxRecapEnabled: true, now: dec21At9, timeZone: utc.timeZone
+        ) { yearRides }
+        XCTAssertEqual(yearPeriod, .year)
+
+        let request = RecapOpenRequest()
+        request.open(yearPeriod!.toRecapPeriod, source: .history, flagOn: false)
+        XCTAssertNil(request.pendingPeriod, "rx_recap off must not request recap")
+        request.open(yearPeriod!.toRecapPeriod, source: .history, flagOn: true)
+        XCTAssertEqual(request.pendingPeriod, .year)
+        XCTAssertEqual(request.consume(), .year)
+        XCTAssertNil(request.consume())
+
+        let weekRides = [
+            ClassicRecapRideInput(startTime: nov9, endTime: nov9.addingTimeInterval(900), distanceMeters: 3_000),
+            ClassicRecapRideInput(startTime: nov11, endTime: nov11.addingTimeInterval(900), distanceMeters: 3_000),
+        ]
+        let weekPeriod = ClassicRecapAvailability.readyPeriod(
+            classicLayoutOn: true, rxRecapEnabled: true, now: nov16At9, timeZone: utc.timeZone
+        ) { weekRides }
+        XCTAssertEqual(weekPeriod, .week)
+        request.open(weekPeriod!.toRecapPeriod, source: .history, flagOn: true)
+        XCTAssertEqual(request.pendingPeriod, .week)
+        XCTAssertEqual(request.consume(), .week)
+        XCTAssertNil(request.pendingPeriod)
+    }
+
+    func testNextRefreshBoundaryMatchesMondayMonthAndYearRollovers() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let mon859 = utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 8, minute: 59))!
+        let mon900 = utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 9, minute: 0))!
+        XCTAssertEqual(ClassicRecapAvailability.nextRefreshBoundary(after: mon859, timeZone: utc.timeZone), mon900)
+
+        let nov30 = utc.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23, minute: 0))!
+        let dec1 = utc.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 0, minute: 0))!
+        XCTAssertEqual(ClassicRecapAvailability.nextRefreshBoundary(after: nov30, timeZone: utc.timeZone), dec1)
+
+        let dec30 = utc.date(from: DateComponents(year: 2027, month: 12, day: 30, hour: 23, minute: 0))!
+        let dec31 = utc.date(from: DateComponents(year: 2027, month: 12, day: 31, hour: 0, minute: 0))!
+        XCTAssertEqual(ClassicRecapAvailability.nextRefreshBoundary(after: dec30, timeZone: utc.timeZone), dec31)
+    }
 }
