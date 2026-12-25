@@ -2,13 +2,13 @@ import Foundation
 
 /// TASK-468 (SCOPE_1.9.8 §14): whether Live ride is on in this build.
 ///
-/// `rx_live_ride` is one key in the `config/feature_flags` document both apps read. Android's
-/// Live ride (#88) is complete, so QA may turn the flag on for it while iOS still lacks its share
-/// sheet and join screen. Until those land, iOS keeps today's Live share and Groups whatever the
-/// flag says, so the flag can never take away a working path on iOS or swallow a group link.
-/// The slice that adds the screens flips `iosScreensReady`.
+/// `rx_live_ride` is one key in the `config/feature_flags` document both apps read. iOS kept
+/// today's Live share and Groups whatever the flag said until its share sheet, join sheet and
+/// Home entry points landed (#64), so the flag could never take away a working path on iOS or
+/// swallow a group link. They have, so `iosScreensReady` is on and the flag alone decides; it
+/// stays as the one place to hold iOS back again.
 enum LiveRideAvailability {
-    static let iosScreensReady = false
+    static let iosScreensReady = true
 
     static func isOn(flagOn: Bool, screensReady: Bool = iosScreensReady) -> Bool {
         flagOn && screensReady

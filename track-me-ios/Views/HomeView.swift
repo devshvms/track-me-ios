@@ -267,7 +267,7 @@ struct HomeView: View {
                     let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
                     GroupPresencePillView(
                         pill: presencePill,
-                        onOpenCommunity: { showGroupSheet = true },
+                        onOpenCommunity: { openGroupPillTarget() },
                         onClearStatus: { groupRide.clearStatus() }
                     )
                     .padding(.horizontal, 12)
@@ -384,7 +384,7 @@ struct HomeView: View {
                         let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
                         GroupPresencePillView(
                             pill: presencePill,
-                            onOpenCommunity: { showGroupSheet = true },
+                            onOpenCommunity: { openGroupPillTarget() },
                             onClearStatus: { groupRide.clearStatus() }
                         )
                         .onChange(of: presencePill, initial: true) { _, current in
@@ -1039,6 +1039,12 @@ struct HomeView: View {
     /// Whether Live ride replaces Live sharing and Ride together here (`rx_live_ride` and the iOS screens).
     private var liveRideOn: Bool { LiveRideAvailability.isOn() }
 
+    /// The group pill opens Live ride's share sheet with Live ride on (Android's GroupPresenceHost),
+    /// and the Community sheet otherwise.
+    private func openGroupPillTarget() {
+        if liveRideOn { showHomeSharing = true } else { showGroupSheet = true }
+    }
+
     /// The activity a Live ride starts with: the picked one before a ride, the ride's own during one.
     private var liveRidePersona: RidePersona {
         trackingManager.state == .idle ? selectedDashboardPersona : trackingManager.selectedPersona
@@ -1497,7 +1503,8 @@ struct HomeView: View {
 
     @ViewBuilder
     private var groupMapFloatingButton: some View {
-        if groupRide.state.isActive {
+        // TASK-468: Android hides its GroupMapButton with Live ride on; the Live chip leads instead.
+        if groupRide.state.isActive && !liveRideOn {
             Button(action: { showGroupSheet = true }) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "person.2.fill")
@@ -1698,6 +1705,19 @@ struct HomeView: View {
                             }
                         }
                     )
+                    if liveRideOn {
+                        // TASK-468: Android's "Share live" chip under the mode strip opens the share sheet.
+                        Button { showHomeSharing = true } label: {
+                            Label(LiveRideStrings.text("liveRideShareLiveSwitch") ?? "", systemImage: "dot.radiowaves.left.and.right")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(.regularMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, -2)
+                    }
                 }
                 .padding(.bottom, 108)
                 .transition(.opacity)
@@ -1791,7 +1811,10 @@ struct HomeView: View {
                 distanceAccessibilityValue: UnitFormatter.distance(meters: trackingManager.totalDistance, unit: unitSettings.unit),
                 showsStationaryHint: shouldShowStationaryHint,
                 activeLiveViewers: liveSharingManager.activeViewers,
+                // TASK-468: with Live ride on, Share opens its sheet instead of the live share drawer.
+                liveRideActive: liveRideOn && LiveRideManager.shared.state.isActive,
                 stopResetToken: stopControlResetToken,
+                onOpenLiveRideSheet: liveRideOn ? { showHomeSharing = true } : nil,
                 onPauseToggle: {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
                         if trackingManager.state == .paused || trackingManager.state == .storageLow {
@@ -2353,7 +2376,8 @@ struct ActiveRideHUD: View {
                     .buttonStyle(.plain)
                     .disabled(isTouchLocked)
                     .opacity(isTouchLocked ? 0.4 : 1.0)
-                    .accessibilityLabel(LocalizationHelper.localized("Live sharing actions"))
+                    // Android's `liveRideTitle`: this button only shows with Live ride on.
+                    .accessibilityLabel(LiveRideStrings.text("liveRideTitle") ?? LocalizationHelper.localized("Live ride"))
                 } else {
                     LiveShareActionDrawer(
                         isActive: isLiveSharing,

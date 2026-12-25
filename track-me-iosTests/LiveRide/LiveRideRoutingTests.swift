@@ -14,11 +14,11 @@ final class LiveRideRoutingTests: XCTestCase {
         XCTAssertEqual(FeatureFlagsManager.parsePayload(["rx_live_ride": true])[.rxLiveRide], true)
     }
 
-    func testTheSharedFlagCantTurnLiveRideOnBeforeIOSHasItsScreens() {
-        XCTAssertFalse(LiveRideAvailability.iosScreensReady)
-        XCTAssertFalse(LiveRideAvailability.isOn(flagOn: true), "Android QA turning the flag on changes nothing on iOS yet")
-        XCTAssertTrue(LiveRideAvailability.isOn(flagOn: true, screensReady: true))
-        XCTAssertFalse(LiveRideAvailability.isOn(flagOn: false, screensReady: true))
+    func testTheFlagAloneDecidesNowThatIOSHasItsScreens() {
+        XCTAssertTrue(LiveRideAvailability.iosScreensReady)
+        XCTAssertTrue(LiveRideAvailability.isOn(flagOn: true))
+        XCTAssertFalse(LiveRideAvailability.isOn(flagOn: false), "off keeps Live share and Groups")
+        XCTAssertFalse(LiveRideAvailability.isOn(flagOn: true, screensReady: false), "the switch can still hold iOS back")
     }
 
     func testLiveRideOffLeavesEveryLinkToTodaysHandlers() throws {

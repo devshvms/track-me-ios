@@ -152,7 +152,7 @@ struct HomeDashboardDeck: View {
                                 .padding(.vertical, 8)
                         }
                     } else {
-                        actionCards
+                        legacyLiveCards
                             .dashboardCardMotion(
                                 // Second in the deck, so it staggers in after the contextual notice
                                 // rather than alongside it.
@@ -324,6 +324,21 @@ struct HomeDashboardDeck: View {
             }
         } else {
             EmptyView()
+        }
+    }
+
+    /// TASK-468: Android's dashboard shows the Live ride card in place of Live sharing + Ride
+    /// together with `rx_live_ride` on, in the older layout too.
+    @ViewBuilder
+    private var legacyLiveCards: some View {
+        if rxLiveRide {
+            ClassicLiveRideCard(
+                liveRideActive: liveRideActive ?? liveSharingActive,
+                countsLine: liveRideCountsLine,
+                onOpenLiveRide: onOpenLiveSharing
+            )
+        } else {
+            actionCards
         }
     }
 

@@ -78,17 +78,17 @@ struct ContentView: View {
         )
     }
 
-    /// Left to right, as the tab bar shows them. `rx_live_ride` arrives with TASK-468 (iOS #64);
-    /// until then it reads as off, which keeps the Community tab (§14).
+    /// Left to right, as the tab bar shows them. With Live ride on (`rx_live_ride` and the iOS
+    /// screens, TASK-468) the Community tab goes (§14).
     private var mainTabOrder: [AppTab] {
-        ClassicHomeLayout.tabs(liveRideOn: false)
+        ClassicHomeLayout.tabs(liveRideOn: LiveRideAvailability.isOn())
     }
 
     private var mainTabs: some View {
         TabView(selection: $selectedTab) {
             HomeView(
                 onNavigateHistory: { selectedTab = .history },
-                onNavigateCommunity: { selectedTab = .community },
+                onNavigateCommunity: { openCommunityTab() },
                 onNavigateSettings: { selectedTab = .settings },
                 homeView: toggledHomeView,
                 showsHomeToggle: showsHomeToggle,
@@ -152,6 +152,12 @@ struct ContentView: View {
 
     /// Re-reads `rx_home_world`: the view shown, the layout and the toggle. Writes nothing; only a
     /// person's own switch is remembered (`HomeViewChoice.personSwitched`).
+    /// Community, or Home when Live ride has taken its tab away (§14; a group status alert can
+    /// still ask for it during a Live ride).
+    private func openCommunityTab() {
+        selectedTab = ClassicHomeLayout.reachable(.community, in: mainTabOrder)
+    }
+
     private func applyHomeWorldFlag() {
         homeView = HomeViewChoice.effective()
         classicLayoutOn = ClassicHomeLayout.isOn(
@@ -260,13 +266,13 @@ struct ContentView: View {
             if sessionId != nil { selectedTab = .home }
         }
         .onChange(of: groupRide.pendingJoinCode, initial: true) { _, code in
-            if code != nil { selectedTab = .community }
+            if code != nil { openCommunityTab() }
         }
         .onChange(of: groupRide.pendingJoinToken, initial: true) { _, token in
-            if token != nil { selectedTab = .community }
+            if token != nil { openCommunityTab() }
         }
         .onChange(of: groupRide.communityNavigationRequest) { _, _ in
-            selectedTab = .community
+            openCommunityTab()
         }
         // TASK-465: a tapped recap reminder opens History's recap sheet.
         .onChange(of: recapOpen.pendingPeriod, initial: true) { _, period in
