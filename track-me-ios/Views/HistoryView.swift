@@ -375,6 +375,8 @@ struct HistoryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
             recapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
+            // Gemini's #63 review, as Android's HistoryScreen: the flag turning off closes an open sheet.
+            if !recapEnabled { showRecap = false }
         }
         .sheet(isPresented: Binding(get: { !selectedRides.isEmpty }, set: { if !$0 { selectedRides = [] } })) {
             AggregateExportView(rides: selectedRides) {
