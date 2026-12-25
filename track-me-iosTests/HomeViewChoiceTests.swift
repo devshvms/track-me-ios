@@ -192,4 +192,29 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(clock.current, HomeViewVisitClock.Visit(view: .gamified, since: 8))
         XCTAssertEqual(clock.update(visibleView: nil, now: 300)?.properties, ["view": "gamified", "seconds": "gt120"])
     }
+
+    /// Codex, #61 review: pick 2027, the flag goes off (Classic shows), then on again: 2027 is back.
+    func testOnlyAPersonsSwitchIsRememberedSoAFlagRoundTripKeepsTheirView() {
+        let store = HomeViewStore(defaults: defaults)
+        HomeViewChoice.personSwitched(to: .gamified, store: store)
+        XCTAssertEqual(HomeViewChoice.effective(flagOn: false, forced: nil, stored: store.stored), .classic)
+        XCTAssertEqual(store.stored, .gamified, "showing Classic for the kill switch writes nothing")
+        XCTAssertEqual(HomeViewChoice.effective(flagOn: true, forced: nil, stored: store.stored,
+                                                defaultView: HomeViewChoice.defaultView(assigned: .classic)), .gamified)
+        HomeViewChoice.personSwitched(to: .classic, store: store)
+        XCTAssertEqual(store.stored, .classic, "a person's own switch back is remembered")
+    }
+
+    func testEveryWorldHudButtonOnHomeHasADestination() {
+        var opened: [String] = []
+        let actions = WorldHudActions.home(openProgress: { opened.append("progress") },
+                                           openHistory: { opened.append("history") },
+                                           openSettings: { opened.append("settings") })
+        actions.openProgress()
+        actions.openWeek()
+        actions.openHistory()
+        actions.openSettings()
+        XCTAssertEqual(opened, ["progress", "history", "history", "settings"],
+                       "level → progress, This week and Last trip → History, gear → Settings")
+    }
 }

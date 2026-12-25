@@ -119,6 +119,13 @@ nonisolated enum HomeViewChoice {
         return stored ?? defaultView
     }
 
+    /// The only write of the choice: a person's own switch (Codex, #61 review). What the flag or
+    /// a QA force shows is never written back, so turning the flag off and on again, or a kill
+    /// switch while away, gives back the view the person picked.
+    static func personSwitched(to view: HomeViewKind, store: HomeViewStore = HomeViewStore()) {
+        store.remember(view)
+    }
+
     static func effective(flags: FeatureFlagsManager = .shared, store: HomeViewStore = HomeViewStore()) -> HomeViewKind {
         effective(flagOn: flags.isEnabled(.rxHomeWorld), forced: store.forced, stored: store.stored,
                   defaultView: defaultView(assigned: store.assignedDefault))

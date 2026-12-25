@@ -144,7 +144,8 @@ struct HomeView: View {
             WorldHomeScreen(
                 controller: WorldHostController(initOptions: options),
                 model: model,
-                actions: WorldHudActions(openSettings: onNavigateSettings, openHistory: onNavigateHistory),
+                actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
+                                              openHistory: onNavigateHistory, openSettings: onNavigateSettings),
                 toggle: { homeViewToggle },
                 activityChip: { EmptyView() },
                 startControl: { idleControlsView }

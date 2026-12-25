@@ -5,6 +5,7 @@
 //  Created by Shivam Singh on 22/06/26.
 //
 
+import Combine
 import SwiftUI
 import SwiftData
 import UIKit
@@ -69,6 +70,7 @@ struct ContentView: View {
                 HomeViewTelemetry.toggled(
                     from: homeView, to: view, flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
                 ).forEach(TelemetryManager.shared.trackHomeView)
+                HomeViewChoice.personSwitched(to: view)
                 homeView = view
             }
         )
@@ -121,7 +123,6 @@ struct ContentView: View {
                 .badge(bulletin.unread().isEmpty ? nil : "")
                 .tag(AppTab.settings)
         }
-        .onChange(of: homeView) { _, view in HomeViewStore().remember(view) }
         .onAppear {
             // Once per launch, though the tabs can appear again (after onboarding, say).
             guard !reportedLaunchView else { return }
@@ -141,15 +142,11 @@ struct ContentView: View {
         .onChange(of: trackingManager.state) { _, _ in updateHomeVisit() }
         .onChange(of: scenePhase) { _, phase in
             // The flag can change while the app is away; off shows Classic and hides the toggle.
-            guard phase == .active else { return }
-            homeView = HomeViewChoice.effective()
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
-            )
-            selectedTab = ClassicHomeLayout.reachable(selectedTab, in: mainTabOrder)
-            showsHomeToggle = HomeViewChoice.showsToggle(
-                flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
-            )
+            if phase == .active { applyHomeWorldFlag() }
+        }
+        // And while it's in front: the kill switch works without leaving the app.
+        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            if scenePhase == .active { applyHomeWorldFlag() }
         }
         .background(TabBarReselectObserver { index in
             // §4.4's scroll-to-top is unchanged and still fires first; TASK-226 sits on top of it.
@@ -159,6 +156,19 @@ struct ContentView: View {
             // The tab's main page, guaranteed: drop whatever is still above its root.
             tabPopToRootRequest[tab, default: 0] += 1
         })
+    }
+
+    /// Re-reads `rx_home_world`: the view shown, the layout and the toggle. Writes nothing; only a
+    /// person's own switch is remembered (`HomeViewChoice.personSwitched`).
+    private func applyHomeWorldFlag() {
+        homeView = HomeViewChoice.effective()
+        classicLayoutOn = ClassicHomeLayout.isOn(
+            homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+        )
+        selectedTab = ClassicHomeLayout.reachable(selectedTab, in: mainTabOrder)
+        showsHomeToggle = HomeViewChoice.showsToggle(
+            flagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld), forced: HomeViewStore().forced
+        )
     }
 
     var body: some View {

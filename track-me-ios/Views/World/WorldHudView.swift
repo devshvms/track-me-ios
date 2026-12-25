@@ -16,6 +16,17 @@ struct WorldHudActions {
     var openTopCard: () -> Void = {}
 }
 
+extension WorldHudActions {
+    /// Home's wiring, as Android #84's: the level badge opens the progress collection, the gear
+    /// Settings, and both postcards (Last trip, This week) History. No visible button is left
+    /// without a destination.
+    static func home(openProgress: @escaping () -> Void, openHistory: @escaping () -> Void,
+                     openSettings: @escaping () -> Void, openTopCard: @escaping () -> Void = {}) -> WorldHudActions {
+        WorldHudActions(openProgress: openProgress, openWeek: openHistory, openSettings: openSettings,
+                        openHistory: openHistory, openTopCard: openTopCard)
+    }
+}
+
 /// The Last trip postcard, formatted by the host: "Last trip · Sun", "Walk · 3.2 km".
 struct WorldTripPostcard: Equatable {
     let kicker: String
