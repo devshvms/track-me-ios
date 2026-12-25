@@ -41431,6 +41431,54 @@
           }
         }
       }
+    },
+    "World: Try the 2027 home" : {
+      "comment" : "TASK-461 worldTryHome (SCOPE_1.9.8 §6): one-time hint under the 2026 | 2027 toggle for existing users on Classic; tapping it opens 2027. Text and translations from Android #84's AppStrings.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try the 2027 home"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba el inicio de 2027"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essayez l’accueil 2027"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probiere den Startbildschirm 2027 aus"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2027 की होम स्क्रीन आज़माएँ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2027年のホームを試す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试试 2027 主屏幕"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

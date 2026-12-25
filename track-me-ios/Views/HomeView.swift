@@ -66,6 +66,8 @@ struct HomeView: View {
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// The one-time "Try the 2027 home" hint went away this session (§6).
+    @State private var tryHintDismissed = false
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -102,10 +104,27 @@ struct HomeView: View {
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
 
-    /// Gamified Home shows the World only while idle; a ride in progress keeps today's map.
+    /// Gamified Home shows the World only while idle; a ride in progress keeps today's map, and
+    /// standby or a watcher's invitation keeps the deck that acts on them.
     private var showsWorld: Bool {
-        homeView?.wrappedValue == .gamified && presentationMode == .idleDashboard
-            && trackingManager.state == .idle && Self.worldCatalog != nil
+        HomeViewChoice.showsWorld(gamified: homeView?.wrappedValue == .gamified,
+                                  idleDashboard: presentationMode == .idleDashboard,
+                                  trackingIdle: trackingManager.state == .idle,
+                                  worldAvailable: Self.worldCatalog != nil,
+                                  standbyActive: trackingManager.isStandbyActive,
+                                  watcherInvite: trustedWatchers.inboxInvite != nil)
+    }
+
+    private var showsTryHint: Bool {
+        let store = HomeViewStore()
+        return !tryHintDismissed && HomeViewChoice.showsTryHint(
+            cohort: store.cohort, hintShown: store.tryHintShown,
+            view: homeView?.wrappedValue ?? .classic, toggleShown: showsHomeToggle)
+    }
+
+    private func dismissTryHint() {
+        tryHintDismissed = true
+        HomeViewStore().markTryHintShown()
     }
 
     private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
@@ -357,8 +376,27 @@ struct HomeView: View {
 
             // TASK-461 (§6): the 2026 | 2027 toggle, top centre on Classic's idle Home too.
             if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
-                VStack {
+                VStack(spacing: 6) {
                     homeViewToggle.padding(.top, 8)
+                    if showsTryHint {
+                        Button {
+                            homeView?.wrappedValue = .gamified
+                            dismissTryHint()
+                        } label: {
+                            Text(WorldStrings.text("worldTryHome") ?? "Try the 2027 home")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home_view_try_hint")
+                        .transition(.opacity)
+                        .task {
+                            try? await Task.sleep(for: .seconds(HomeViewChoice.tryHintSeconds))
+                            if !Task.isCancelled { dismissTryHint() }
+                        }
+                    }
                     Spacer()
                 }
             }

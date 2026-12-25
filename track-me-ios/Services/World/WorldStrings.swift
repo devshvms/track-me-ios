@@ -79,6 +79,7 @@ enum WorldStrings {
         "hud_this_week": "This week",
         "hud_change_activity": "Change activity",
         "hud_last_trip_kicker": "World: Last trip · %1$@",
+        "worldTryHome": "World: Try the 2027 home",
     ]
 
     /// One string in the app language (or `localeCode`), with iOS placeholders (`%1$@`).

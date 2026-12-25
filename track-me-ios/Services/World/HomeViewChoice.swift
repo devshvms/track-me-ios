@@ -19,6 +19,7 @@ nonisolated struct HomeViewStore: @unchecked Sendable {
     static let cohortKey = "home_view_cohort"
     static let assignedDefaultKey = "home_view_assigned_default"
     static let assignmentReportedKey = "home_view_assignment_reported"
+    static let tryHintShownKey = "home_view_try_hint_shown"
     /// Debug builds only: forces a view for QA (`rx_home_world_force`, §6).
     static let forceKey = "rx_home_world_force"
 
@@ -38,6 +39,13 @@ nonisolated struct HomeViewStore: @unchecked Sendable {
 
     var cohort: HomeViewCohort? {
         defaults.string(forKey: Self.cohortKey).flatMap(HomeViewCohort.init(rawValue:))
+    }
+
+    /// The "Try the 2027 home" hint has been seen out, or the person switched (§6: one-time).
+    var tryHintShown: Bool { defaults.bool(forKey: Self.tryHintShownKey) }
+
+    func markTryHintShown() {
+        defaults.set(true, forKey: Self.tryHintShownKey)
     }
 
     /// The default this install drew (§6: "kept for the life of the install").
@@ -134,6 +142,24 @@ nonisolated enum HomeViewChoice {
     /// switch while away, gives back the view the person picked.
     static func personSwitched(to view: HomeViewKind, store: HomeViewStore = HomeViewStore()) {
         store.remember(view)
+        store.markTryHintShown()
+    }
+
+    /// §6: existing users get a one-time hint on the toggle, "Try the 2027 home", while they're
+    /// on Classic with the toggle showing, as Android's. Seen out (6 s) or any switch ends it.
+    static func showsTryHint(cohort: HomeViewCohort?, hintShown: Bool, view: HomeViewKind, toggleShown: Bool) -> Bool {
+        toggleShown && view == .classic && cohort == .existing && !hintShown
+    }
+
+    /// How long the hint stays, as Android's.
+    static let tryHintSeconds: Double = 6
+
+    /// Codex, #61 review: the World stands in for the Classic deck only while nothing on the
+    /// deck needs action. Hands-free standby (its Stop) and a watcher's invitation (Watch) live
+    /// only there, so while either is up the deck shows, with the toggle still on 2027.
+    static func showsWorld(gamified: Bool, idleDashboard: Bool, trackingIdle: Bool, worldAvailable: Bool,
+                           standbyActive: Bool, watcherInvite: Bool) -> Bool {
+        gamified && idleDashboard && trackingIdle && worldAvailable && !standbyActive && !watcherInvite
     }
 
     static func effective(flags: FeatureFlagsManager = .shared, store: HomeViewStore = HomeViewStore()) -> HomeViewKind {

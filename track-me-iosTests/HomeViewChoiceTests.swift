@@ -235,4 +235,45 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(opened, ["progress", "history", "history", "settings"],
                        "level → progress, This week and Last trip → History, gear → Settings")
     }
+
+    /// §6: existing users on Classic get "Try the 2027 home" once; Android #84's rule.
+    func testTheTryHintIsForExistingUsersOnClassicOnce() {
+        XCTAssertTrue(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: true))
+        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .new, hintShown: false, view: .classic, toggleShown: true), "new installs drew their default")
+        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: true, view: .classic, toggleShown: true), "once")
+        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .gamified, toggleShown: true))
+        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: false),
+                       "no toggle while the flag is off")
+        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: nil, hintShown: false, view: .classic, toggleShown: true))
+        let store = HomeViewStore(defaults: defaults)
+        XCTAssertFalse(store.tryHintShown)
+        HomeViewChoice.personSwitched(to: .gamified, store: store)
+        XCTAssertTrue(store.tryHintShown, "any switch ends the hint")
+    }
+
+    func testTheTryHintShipsInEveryLanguage() throws {
+        let expected = ["en": "Try the 2027 home", "es": "Prueba el inicio de 2027", "fr": "Essayez l’accueil 2027",
+                        "de": "Probiere den Startbildschirm 2027 aus", "hi": "2027 की होम स्क्रीन आज़माएँ",
+                        "ja": "2027年のホームを試す", "zh-Hans": "试试 2027 主屏幕"]
+        for (code, text) in expected {
+            XCTAssertEqual(WorldStrings.text("worldTryHome", localeCode: code), text, code)
+        }
+    }
+
+    /// Codex, #61 review: standby's Stop and a watcher's Watch live only on the Classic deck.
+    func testTheWorldStepsAsideWhileTheDeckHasSomethingToActOn() {
+        func shows(standby: Bool = false, invite: Bool = false, idle: Bool = true, tracking: Bool = true) -> Bool {
+            HomeViewChoice.showsWorld(gamified: true, idleDashboard: idle, trackingIdle: tracking, worldAvailable: true,
+                                      standbyActive: standby, watcherInvite: invite)
+        }
+        XCTAssertTrue(shows())
+        XCTAssertFalse(shows(standby: true), "hands-free standby needs its Stop")
+        XCTAssertFalse(shows(invite: true), "a watcher's invitation needs its Watch")
+        XCTAssertFalse(shows(idle: false))
+        XCTAssertFalse(shows(tracking: false), "a ride keeps today's map")
+        XCTAssertFalse(HomeViewChoice.showsWorld(gamified: false, idleDashboard: true, trackingIdle: true, worldAvailable: true,
+                                                 standbyActive: false, watcherInvite: false))
+        XCTAssertFalse(HomeViewChoice.showsWorld(gamified: true, idleDashboard: true, trackingIdle: true, worldAvailable: false,
+                                                 standbyActive: false, watcherInvite: false))
+    }
 }
