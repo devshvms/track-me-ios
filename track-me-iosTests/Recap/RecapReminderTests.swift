@@ -68,6 +68,57 @@ final class RecapReminderTests: XCTestCase {
         XCTAssertNil(due(mondayNineIST), "still Monday 03:31 in UTC")
     }
 
+    // MARK: Scheduled ahead
+
+    private func next(_ now: Date, calendar: Calendar? = nil, enabled: Bool = true,
+                      notified: @escaping (RecapPeriod) -> String? = { _ in nil },
+                      eligible: @escaping (RecapWindow) -> Bool = { _ in true }) -> (window: RecapWindow, fireAt: Date)? {
+        RecapReminderSchedule.nextFire(after: now, calendar: calendar ?? utc, remindersEnabled: enabled,
+                                       lastNotifiedKey: notified, isEligible: eligible)
+    }
+
+    func testMidweekTheNextMondayAt0900IsScheduled() {
+        let fire = next(at(2026, 12, 23, 18))
+        XCTAssertEqual(fire?.fireAt, at(2026, 12, 28, 9))
+        XCTAssertEqual(fire?.window.key, "2026-W52", "Monday 28 Dec announces the week of 21 Dec")
+    }
+
+    func testOnTheDayBefore0900ItWaitsAndAfter0900ItFiresNowUnlessAnnounced() {
+        XCTAssertEqual(next(at(2026, 12, 21, 8))?.fireAt, at(2026, 12, 21, 9))
+        let late = at(2026, 12, 21, 11)
+        XCTAssertEqual(next(late)?.fireAt, late, "due and not yet announced: now")
+        XCTAssertEqual(next(late)?.window.key, "2026-W51")
+        let announced = next(late, notified: { $0 == .week ? "2026-W51" : nil })
+        XCTAssertEqual(announced?.fireAt, at(2026, 12, 28, 9), "announced: the next Monday")
+    }
+
+    func testAPeriodBelowTheFloorIsPassedOverForTheNextOne() {
+        // The week of 21 Dec has too little: 31 Dec announces My 2026 instead.
+        let fire = next(at(2026, 12, 23, 18), eligible: { $0.period != .week })
+        XCTAssertEqual(fire?.fireAt, at(2026, 12, 31, 9))
+        XCTAssertEqual(fire?.window.period, .year)
+        XCTAssertEqual(fire?.window.key, "2026")
+    }
+
+    func testAfterTheNewYearIsAnnouncedTheFirstMondayIsNext() {
+        let fire = next(at(2027, 1, 1, 10), notified: { $0 == .year ? "2026" : ($0 == .month ? "2026-12" : nil) })
+        XCTAssertEqual(fire?.fireAt, at(2027, 1, 4, 9))
+        XCTAssertEqual(fire?.window.period, .week)
+    }
+
+    func testNothingIsScheduledWithoutTripsOrWithRemindersOff() {
+        XCTAssertNil(next(at(2026, 12, 23, 18), eligible: { _ in false }), "no period has trips")
+        XCTAssertNil(next(at(2026, 12, 23, 18), enabled: false), "the Settings switch is off")
+    }
+
+    func testTheFireTimeIs0900WhereTheRiderIs() {
+        var kolkata = Calendar(identifier: .gregorian)
+        kolkata.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        let fire = next(at(2026, 12, 23, 12), calendar: kolkata)
+        XCTAssertEqual(fire?.fireAt, kolkata.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 9)))
+        XCTAssertEqual(fire?.fireAt, at(2026, 12, 28, 3, 30), "09:00 IST is 03:30 UTC")
+    }
+
     // MARK: Stored state
 
     private func freshDefaults() -> UserDefaults {

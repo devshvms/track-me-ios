@@ -42,4 +42,43 @@ nonisolated enum RecapReminderSchedule {
         }
         return nil
     }
+
+    /// The next reminder to hand the phone, scheduled ahead (Product, 25 Dec 19:16: "schedule it
+    /// ahead for the next due time … and recompute after every ride, import or delete, and on app
+    /// open").
+    ///
+    /// iOS has no daily background check like Android's worker, so the phone gets one dated
+    /// notification instead. The day is found by asking `duePeriod` at 09:00 local on each coming
+    /// day, so the two can never disagree about which recap a day announces. A recap that is due
+    /// today and not yet announced fires now.
+    ///
+    /// `isEligible` sees the trips recorded so far. A period with no trips yet (or below §13's
+    /// floor) schedules nothing, and the next ride's recompute schedules it once it qualifies.
+    static func nextFire(
+        after now: Date,
+        calendar base: Calendar = .current,
+        remindersEnabled: Bool,
+        lastNotifiedKey: (RecapPeriod) -> String?,
+        isEligible: (RecapWindow) -> Bool,
+        horizonDays: Int = 32
+    ) -> (window: RecapWindow, fireAt: Date)? {
+        guard remindersEnabled else { return nil }
+        if let window = duePeriod(now: now, calendar: base, remindersEnabled: true,
+                                  lastNotifiedKey: lastNotifiedKey, isEligible: isEligible) {
+            return (window, now)
+        }
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = base.timeZone
+        let today = calendar.startOfDay(for: now)
+        for offset in 0...horizonDays {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
+                  let fireAt = calendar.date(bySettingHour: readyHour, minute: 0, second: 0, of: day),
+                  fireAt > now,
+                  let window = duePeriod(now: fireAt, calendar: calendar, remindersEnabled: true,
+                                         lastNotifiedKey: lastNotifiedKey, isEligible: isEligible)
+            else { continue }
+            return (window, fireAt)
+        }
+        return nil
+    }
 }
