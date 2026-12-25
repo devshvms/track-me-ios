@@ -111,9 +111,9 @@ struct HomeView: View {
 
             dashboardLayer
 
-            // Top UI (Map Style, GPS Warning & Offline Tracking Shield)
+            // Top UI (Map status pills + map controls on right)
             VStack(spacing: 8) {
-                if groupRide.state.isActive && presentationMode != .idleDashboard {
+                if presentationMode == .explicitGroupMap && groupRide.state.isActive {
                     let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
                     GroupPresencePillView(
                         pill: presencePill,
@@ -126,74 +126,58 @@ struct HomeView: View {
                         groupRide.observePresencePill(current, nowElapsedMillis: groupClockTick)
                     }
                 }
-                if presentationMode == .activeTrackingMap
-                    && trackingManager.isGpsLostWarningActive {
-                    let seconds = Int(trackingManager.timeSinceLastGps)
-                    let timeString = seconds > 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
-                    Text(LocalizationHelper.formatted("No GPS signal for %@", timeString))
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.destructive.opacity(0.94))
-                        .clipShape(Capsule())
-                        .padding(.top, 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // Announce the loss once; don't re-read the ticking seconds.
-                        .accessibilityLabel(LocalizationHelper.localized("GPS signal lost"))
-                        .accessibilityAddTraits(.updatesFrequently)
-                        .onAppear {
+
+                if presentationMode == .activeTrackingMap {
+                    HStack(alignment: .top, spacing: 12) {
+                        ActiveRideMapStatusColumn(
+                            model: activeMapStatusModel,
+                            onTapErrorPill: openAppSettings,
+                            onTapLiveChip: handleTapLiveChip
+                        )
+
+                        VStack(spacing: 16) {
+                            MapStyleMenu(selection: $mapStyle) {
+                                Image(systemName: "map")
+                                    .trackMeMapControlStyle()
+                            }
+
+                            Button {
+                                Haptics.selection()
+                                rearmCameraFollow()
+                            } label: {
+                                Image(systemName: "location.fill")
+                                    .trackMeMapControlStyle()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(LocalizationHelper.localized("Center on my location"))
+
+                            // TASK-238 (iOS half, shvm 2026-08-27): no compass button here. It was the
+                            // third control in this stack and duplicated MapKit's own, which this map
+                            // still gets — no `.mapControls { }` suppresses the defaults, so the built-in
+                            // compass appears whenever the map is rotated off north. The hand-placed one
+                            // showed for the whole ride, including north-up, which is exactly when a
+                            // compass says nothing. Same reasoning as the Android removal.
+
+                            groupMapFloatingButton
+                        }
+                        .padding(.trailing, 4)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 50)
+                    .onChange(of: trackingManager.isGpsLostWarningActive, initial: true) { _, active in
+                        if active {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("GPS signal lost")
                             ).post()
                         }
-                }
-
-                if presentationMode == .activeTrackingMap && trackingManager.state == .storageLow {
-                    Text(LocalizationHelper.localized("Storage almost full — free space to resume"))
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.destructive.opacity(0.94))
-                        .clipShape(Capsule())
-                        .padding(.top, 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // Non-tappable: iOS has no public storage-settings deep link,
-                        // and opening the app's own settings here would mislead.
-                        .accessibilityLabel(LocalizationHelper.localized("Storage almost full. Free space to resume."))
-                        .onAppear {
+                    }
+                    .onChange(of: trackingManager.state == .storageLow, initial: true) { _, low in
+                        if low {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("Storage almost full. Free space to resume.")
                             ).post()
                         }
-                }
-                if !networkMonitor.isConnected
-                    && presentationMode == .activeTrackingMap
-                    && !groupRide.state.isActive {
-                    let shieldText = trackingManager.state != .idle
-                        ? "🛡️ Offline Tracking Shield Active • Route Safely Recording"
-                        : "🛡️ Offline Tracking Shield • Ready to Record Locally"
-
-                    let shieldA11yLabel = trackingManager.state != .idle
-                        ? LocalizationHelper.localized("Offline tracking active. Route is recording locally.")
-                        : LocalizationHelper.localized("Offline mode. Rides will record locally.")
-
-                    Text(LocalizationHelper.localized(shieldText))
-                        .font(.caption.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.successContainerDark.opacity(0.95))
-                        .overlay(
-                            Capsule()
-                                .stroke(BrandColor.success, lineWidth: 1)
-                        )
-                        .clipShape(Capsule())
-                        .padding(.top, trackingManager.isGpsLostWarningActive ? 0 : 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // VoiceOver reads "🛡️" as "shield" before the sentence; use a clean label.
-                        .accessibilityLabel(shieldA11yLabel)
+                    }
                 }
 
                 if let notice = groupRide.endNotice {
@@ -216,40 +200,6 @@ struct HomeView: View {
                     .accessibilityElement(children: .combine)
                 }
 
-                if presentationMode == .activeTrackingMap {
-                HStack {
-                    Spacer()
-
-                    VStack(spacing: 16) {
-                        MapStyleMenu(selection: $mapStyle) {
-                            Image(systemName: "map")
-                                .trackMeMapControlStyle()
-                        }
-
-                        Button {
-                            Haptics.selection()
-                            rearmCameraFollow()
-                        } label: {
-                            Image(systemName: "location.fill")
-                                .trackMeMapControlStyle()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(LocalizationHelper.localized("Center on my location"))
-
-                        // TASK-238 (iOS half, shvm 2026-08-27): no compass button here. It was the
-                        // third control in this stack and duplicated MapKit's own, which this map
-                        // still gets — no `.mapControls { }` suppresses the defaults, so the built-in
-                        // compass appears whenever the map is rotated off north. The hand-placed one
-                        // showed for the whole ride, including north-up, which is exactly when a
-                        // compass says nothing. Same reasoning as the Android removal.
-
-                        groupMapFloatingButton
-
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.top, trackingManager.state == .gpsLost ? 16 : 50)
-                }
-                }
                 Spacer()
             }
 
@@ -279,6 +229,17 @@ struct HomeView: View {
                 if trackingManager.state == .idle {
                     idleControlsView
                 } else {
+                    if groupRide.state.isActive && presentationMode == .activeTrackingMap {
+                        let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
+                        GroupPresencePillView(
+                            pill: presencePill,
+                            onOpenCommunity: { showGroupSheet = true },
+                            onClearStatus: { groupRide.clearStatus() }
+                        )
+                        .onChange(of: presencePill, initial: true) { _, current in
+                            groupRide.observePresencePill(current, nowElapsedMillis: groupClockTick)
+                        }
+                    }
                     activeHUDView
                 }
             }
@@ -1079,26 +1040,29 @@ struct HomeView: View {
         }
     }
 
-    private var movementMetric: RideMovementMetric {
-        if trackingManager.selectedPersona == .walk {
-            let value = UnitFormatter.paceValue(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-            let accessibilityValue = value == "--"
-                ? LocalizationHelper.localized("No current pace")
-                : UnitFormatter.pace(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-            return RideMovementMetric(
-                label: LocalizationHelper.localized("Pace"),
-                value: value,
-                unit: UnitFormatter.paceUnitLabel(unitSettings.unit),
-                accessibilityValue: accessibilityValue
-            )
-        }
+    private var activeMetricLine: RideHudMetrics.Line {
+        RideHudMetrics.line(
+            persona: trackingManager.selectedPersona,
+            currentSpeedMps: trackingManager.currentSpeed,
+            distanceMeters: trackingManager.totalDistance,
+            durationSeconds: trackingManager.durationInMillis / 1000.0,
+            unit: unitSettings.unit
+        )
+    }
 
+    private var movementMetric: RideMovementMetric {
+        let line = activeMetricLine
+        let label = line.kind == .pace
+            ? LocalizationHelper.localized("Pace")
+            : LocalizationHelper.localized("Speed")
+        let a11y = (line.kind == .pace && line.current == "--")
+            ? LocalizationHelper.localized("No current pace")
+            : line.currentAccessibility
         return RideMovementMetric(
-            label: LocalizationHelper.localized("Speed"),
-            value: UnitFormatter.speed(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-                .split(separator: " ").first.map(String.init) ?? "0.0",
-            unit: UnitFormatter.speedUnitLabel(unitSettings.unit),
-            accessibilityValue: UnitFormatter.speed(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
+            label: label,
+            value: line.current,
+            unit: line.unit,
+            accessibilityValue: a11y
         )
     }
 
@@ -1213,6 +1177,53 @@ struct HomeView: View {
         (trackingManager.state == .tracking || trackingManager.state == .gpsLost)
             && trackingManager.totalDistance < 5.0
             && trackingManager.elapsedDurationInMillis >= 12_000
+    }
+
+    private var isPowerSaveActive: Bool {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBattery = UIDevice.current.batteryLevel
+        let battery = rawBattery >= 0 ? Int(rawBattery * 100) : 100
+        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        return LiveSharingManager.isEffectivePowerSave(isOsLowPower: isLowPower, batteryLevel: battery)
+    }
+
+    private var activeMapStatusModel: ActiveRideMapStatusModel {
+        let showBackToBroadcast = liveSharingManager.isLiveSharePrimary
+            && (liveSharingManager.isActive || liveSharingManager.isStarting)
+            && showFullRideHudForPrimaryShare
+        return ActiveRideMapStatusModel.resolve(
+            trackingState: trackingManager.state,
+            gpsAccuracyMeters: trackingManager.gpsAccuracyMeters,
+            isGpsLostWarningActive: trackingManager.isGpsLostWarningActive,
+            timeSinceLastGps: trackingManager.timeSinceLastGps,
+            unit: unitSettings.unit,
+            isAutoPaused: trackingManager.isAutoPaused,
+            autoPauseEnabled: AutoPausePreference.isEnabled(),
+            autoTripChainingEnabled: autoTripChainingEnabled,
+            isCurrentRideAutoStarted: trackingManager.isCurrentRideAutoStarted,
+            isOffline: !networkMonitor.isConnected && !groupRide.state.isActive,
+            groupPresenceShown: groupRide.state.isActive,
+            isLiveSharing: liveSharingManager.isActive,
+            activeLiveViewers: liveSharingManager.activeViewers,
+            isPowerSaveActive: isPowerSaveActive,
+            liveRideChipText: nil,
+            showBackToBroadcastPill: showBackToBroadcast
+        )
+    }
+
+    private func handleTapLiveChip() {
+        if liveSharingManager.isLiveSharePrimary && showFullRideHudForPrimaryShare {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                showFullRideHudForPrimaryShare = false
+            }
+        } else {
+            shareLiveShareLink()
+        }
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
     }
 
     private func handleStopRide() {
@@ -1372,6 +1383,8 @@ struct HomeView: View {
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
+            let line = activeMetricLine
+            let metric = movementMetric
             ActiveRideHUD(
                 trackingState: trackingManager.state,
                 persona: trackingManager.selectedPersona,
@@ -1382,10 +1395,13 @@ struct HomeView: View {
                 isOffline: !networkMonitor.isConnected && !groupRide.state.isActive,
                 duration: formatDuration(trackingManager.durationInMillis / 1000),
                 elapsedDuration: formatDuration(trackingManager.elapsedDurationInMillis / 1000),
-                speedLabel: movementMetric.label,
-                speedValue: movementMetric.value,
-                speedUnit: movementMetric.unit,
-                speedAccessibilityValue: movementMetric.accessibilityValue,
+                speedLabel: metric.label,
+                speedValue: line.current,
+                speedUnit: line.unit,
+                speedAccessibilityValue: metric.accessibilityValue,
+                avgSpeedValue: line.average,
+                avgSpeedAccessibilityValue: line.averageAccessibility,
+                rideStartTime: trackingManager.rideStartTime,
                 distanceValue: UnitFormatter.distanceValue(meters: trackingManager.totalDistance, unit: unitSettings.unit),
                 distanceUnit: UnitFormatter.distanceUnitLabel(unitSettings.unit),
                 distanceAccessibilityValue: UnitFormatter.distance(meters: trackingManager.totalDistance, unit: unitSettings.unit),
@@ -1859,11 +1875,16 @@ struct ActiveRideHUD: View {
     let speedValue: String
     let speedUnit: String
     let speedAccessibilityValue: String
+    var avgSpeedValue: String? = nil
+    var avgSpeedAccessibilityValue: String? = nil
+    var rideStartTime: Date? = nil
     let distanceValue: String
     let distanceUnit: String
     let distanceAccessibilityValue: String
     var showsStationaryHint: Bool = false
     var activeLiveViewers: Int = 0
+    var liveRideActive: Bool = false
+    var onOpenLiveRideSheet: (() -> Void)? = nil
     let onPauseToggle: () -> Void
     let onStop: () -> Void
     let onStartShare: () -> Void
@@ -1873,120 +1894,274 @@ struct ActiveRideHUD: View {
     let onShareAuthRequired: () -> Void
 
     @State private var isTouchLocked: Bool = false
+    @ScaledMetric(relativeTo: .title2) private var largeValueSize: CGFloat = 24
 
     private var isPaused: Bool {
-        trackingState == .paused || trackingState == .storageLow
+        trackingState == .paused || trackingState == .gpsLost || trackingState == .storageLow
+    }
+
+    private var usesPace: Bool {
+        RideHudMetrics.usesPace(persona)
+    }
+
+    private var primaryMetricLabel: String {
+        LocalizationHelper.localized(usesPace ? "Pace" : "Speed")
+    }
+
+    private var averageMetricLabel: String {
+        LocalizationHelper.localized(usesPace ? "Avg Pace" : "Avg Speed")
+    }
+
+    private var resolvedAvgValue: String {
+        if let avgSpeedValue { return avgSpeedValue }
+        return usesPace ? "--" : "0.0"
+    }
+
+    private var resolvedAvgA11yValue: String {
+        if let avgSpeedAccessibilityValue { return avgSpeedAccessibilityValue }
+        return "\(resolvedAvgValue) \(speedUnit)"
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            RideStatusChips(
-                trackingState: trackingState,
-                persona: persona,
-                isAutoPaused: isAutoPaused,
-                isLiveSharing: isLiveSharing,
-                isOffline: isOffline,
-                isTouchLocked: isTouchLocked,
-                onToggleTouchLock: {
+        VStack(spacing: 10) {
+            // Row 1: Activity + start time on the left; 48 pt Share + Lock icon buttons on the right (§15).
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: persona.systemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(BrandColor.primary)
+                        .frame(width: 34, height: 34)
+                        .background(BrandColor.primary.opacity(0.14), in: Circle())
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(LocalizationHelper.localized(persona.displayName))
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if let startText = RideHudMetrics.formatStartTimeLabel(rideStartTime) {
+                            Text(startText)
+                                .font(.caption2)
+                                .foregroundStyle(BrandColor.cardSecondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let onOpenLiveRideSheet {
+                    Button {
+                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) {
+                            onOpenLiveRideSheet()
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(liveRideActive ? BrandColor.navy900 : .primary)
+                            .frame(width: 48, height: 48)
+                            .background(
+                                liveRideActive ? AnyShapeStyle(BrandColor.cyanBright) : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isTouchLocked)
+                    .opacity(isTouchLocked ? 0.4 : 1.0)
+                    .accessibilityLabel(LocalizationHelper.localized("Live sharing actions"))
+                } else {
+                    LiveShareActionDrawer(
+                        isActive: isLiveSharing,
+                        isStarting: isLiveShareStarting,
+                        isAuthenticated: isLiveShareAuthenticated,
+                        activeViewers: activeLiveViewers,
+                        compactSize: 48,
+                        isDisabled: isTouchLocked,
+                        onStart: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStartShare() }
+                        },
+                        onStop: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStopShare() }
+                        },
+                        onShare: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onShareLink() }
+                        },
+                        onCopy: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onCopyLink() }
+                        },
+                        onAuthRequired: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onShareAuthRequired() }
+                        }
+                    )
+                }
+
+                Button {
+                    guard RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isTouchLocked = true
                     }
-                },
-                onShareLink: onShareLink
-            )
+                } label: {
+                    Image(systemName: isTouchLocked ? "lock.fill" : "lock.open.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isTouchLocked ? BrandColor.onWarning : .primary)
+                        .frame(width: 48, height: 48)
+                        .background(
+                            isTouchLocked ? BrandColor.warning : Color(uiColor: .secondarySystemGroupedBackground),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isTouchLocked)
+                .accessibilityLabel(LocalizationHelper.localized(isTouchLocked ? "Locked" : "Lock"))
+            }
+            .zIndex(20)
 
-            VStack(spacing: 6) {
-                RideStatsRow(
-                    isTracking: true,
-                    duration: duration,
-                    elapsedDuration: elapsedDuration,
-                    speedLabel: speedLabel,
-                    speedValue: speedValue,
-                    speedUnit: speedUnit,
-                    speedAccessibilityValue: speedAccessibilityValue,
-                    distanceValue: distanceValue,
-                    distanceUnit: distanceUnit,
-                    distanceAccessibilityValue: distanceAccessibilityValue
+            // Row 2: Duration and Distance, large (§15).
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LocalizationHelper.localized("Duration"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .lineLimit(1)
+                    Text(duration)
+                        .font(.system(size: min(largeValueSize, 32), weight: .heavy, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(LocalizationHelper.formatted("Total %@", elapsedDuration))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(LocalizationHelper.localized("Duration"))
+                .accessibilityValue("\(duration), \(LocalizationHelper.formatted("Total %@", elapsedDuration))")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LocalizationHelper.localized("Distance"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(distanceValue)
+                            .font(.system(size: min(largeValueSize, 32), weight: .heavy, design: .rounded).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(distanceUnit)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(BrandColor.cardSecondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(LocalizationHelper.localized("Distance"))
+                .accessibilityValue(distanceAccessibilityValue)
+            }
+
+            Divider()
+
+            // Row 3: Pace (Walk/Run) or Speed (Cycle/Bike/Car/Auto), with average. Never both (§15).
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(primaryMetricLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(speedValue)
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                        Text(speedUnit)
+                            .font(.caption2)
+                            .foregroundStyle(BrandColor.cardSecondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(primaryMetricLabel)
+                .accessibilityValue(speedAccessibilityValue)
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(averageMetricLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(resolvedAvgValue)
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                        Text(speedUnit)
+                            .font(.caption2)
+                            .foregroundStyle(BrandColor.cardSecondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(averageMetricLabel)
+                .accessibilityValue(resolvedAvgA11yValue)
+            }
+
+            if showsStationaryHint {
+                Text(LocalizationHelper.localized("Waiting for movement — start moving outdoors to record your route."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
+            }
+
+            if !isLiveShareAuthenticated {
+                Text(LocalizationHelper.localized("Sign in to share your live location."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+
+            // Row 4: Pause and "Slide to finish" side by side, in today's slider style (§15).
+            ZStack {
+                UnifiedPauseStopSlider(
+                    isPaused: isPaused,
+                    isDisabled: isTouchLocked,
+                    onPauseToggle: {
+                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onPauseToggle() }
+                    },
+                    onStop: {
+                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStop() }
+                    }
                 )
+                .opacity(isTouchLocked ? 0.35 : 1.0)
+                .disabled(isTouchLocked)
 
-                Divider()
-
-                if showsStationaryHint {
-                    Text(LocalizationHelper.localized("Waiting for movement — start moving outdoors to record your route."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
+                if isTouchLocked {
+                    TouchLockGuardView(onUnlock: {
+                        withAnimation(.spring(response: 0.3)) {
+                            isTouchLocked = false
+                        }
+                    })
                 }
-
-                if !isLiveShareAuthenticated {
-                    Text(LocalizationHelper.localized("Sign in to share your live location."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                }
-
-                ZStack {
-                    HStack(spacing: 12) {
-                        UnifiedPauseStopSlider(
-                            isPaused: isPaused,
-                            onPauseToggle: {
-                                if !isTouchLocked { onPauseToggle() }
-                            },
-                            onStop: {
-                                if !isTouchLocked { onStop() }
-                            }
-                        )
-
-                        LiveShareActionDrawer(
-                            isActive: isLiveSharing,
-                            isStarting: isLiveShareStarting,
-                            isAuthenticated: isLiveShareAuthenticated,
-                            activeViewers: activeLiveViewers,
-                            onStart: {
-                                if !isTouchLocked { onStartShare() }
-                            },
-                            onStop: {
-                                if !isTouchLocked { onStopShare() }
-                            },
-                            onShare: {
-                                if !isTouchLocked { onShareLink() }
-                            },
-                            onCopy: {
-                                if !isTouchLocked { onCopyLink() }
-                            },
-                            onAuthRequired: {
-                                if !isTouchLocked { onShareAuthRequired() }
-                            }
-                        )
-                    }
-                    .opacity(isTouchLocked ? 0.35 : 1.0)
-                    .disabled(isTouchLocked)
-
-                    if isTouchLocked {
-                        TouchLockGuardView(onUnlock: {
-                            withAnimation(.spring(response: 0.3)) {
-                                isTouchLocked = false
-                            }
-                        })
-                    }
-                }
-                .frame(height: 54)
             }
-            .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(.white.opacity(0.18), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 8)
+            .frame(height: 54)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 8)
     }
 }
 
+/// Kept for any standalone chip preview; active map status pills now live in `ActiveRideMapStatusColumn`.
 private struct RideStatusChips: View {
     let trackingState: TrackingState
     let persona: RidePersona
@@ -2270,53 +2445,82 @@ internal enum RideStopSliderPolicy {
 
 struct UnifiedPauseStopSlider: View {
     let isPaused: Bool
+    var isDisabled: Bool = false
     let onPauseToggle: () -> Void
     let onStop: () -> Void
 
     @State private var dragOffset: CGFloat = 0
     @State private var isStopping = false
 
+    private var controlsEnabled: Bool {
+        RideHudControlPolicy.isInteractive(isTouchLocked: isDisabled, isStopping: isStopping)
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let halfWidth = proxy.size.width / 2
+            let spacing: CGFloat = 10
+            let available = max(0, proxy.size.width - spacing)
+            let pauseWidth = available * 0.36
+            let stopTrackWidth = available - pauseWidth
 
-            ZStack(alignment: .leading) {
-                Capsule().fill(BrandColor.primaryFill)
-
+            HStack(spacing: spacing) {
                 Button {
-                    guard !isStopping else { return }
+                    guard controlsEnabled else { return }
                     Haptics.impact(.medium)
                     onPauseToggle()
                 } label: {
-                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                        .font(.title3.bold())
-                        .foregroundStyle(BrandColor.onPrimary)
-                        .frame(width: halfWidth, height: 54)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                            .font(.subheadline.bold())
+                        Text(LocalizationHelper.localized(isPaused ? "Resume" : "Pause"))
+                            .font(.footnote.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                    }
+                    .foregroundStyle(BrandColor.onPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(width: pauseWidth, height: 54)
+                    .background(BrandColor.primaryFill, in: Capsule())
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .disabled(!controlsEnabled)
                 .accessibilityLabel(LocalizationHelper.localized(isPaused ? "Resume tracking" : "Pause tracking"))
 
-                stopThumb(maxSlide: halfWidth)
-                    .frame(width: halfWidth, height: 54)
-                    .offset(x: halfWidth + dragOffset)
+                stopTrack(trackWidth: stopTrackWidth)
+                    .frame(width: stopTrackWidth, height: 54)
             }
-            .clipShape(Capsule())
         }
         .frame(maxWidth: .infinity)
         .frame(height: 54)
     }
 
-    private func stopThumb(maxSlide: CGFloat) -> some View {
-        ZStack {
+    private func stopTrack(trackWidth: CGFloat) -> some View {
+        let thumbWidth: CGFloat = 68
+        let maxSlide = max(1, trackWidth - thumbWidth)
+
+        return ZStack(alignment: .trailing) {
             Capsule().fill(isStopping ? BrandColor.destructiveDeep : BrandColor.destructive)
+
             if isStopping {
                 Label(LocalizationHelper.localized("Ride stopped"), systemImage: "stop.fill")
                     .font(.caption.bold())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                HStack(spacing: 7) {
+                Text(LocalizationHelper.localized("Slide to finish"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.65)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 12)
+                    .padding(.trailing, thumbWidth)
+
+                HStack(spacing: 6) {
                     Image(systemName: "chevron.left.2")
                         .font(.caption.bold())
                         .foregroundStyle(.white)
@@ -2326,45 +2530,54 @@ struct UnifiedPauseStopSlider: View {
                         .frame(width: 40, height: 40)
                         .background(.white, in: Circle())
                 }
-            }
-        }
-        .contentShape(Capsule())
-        .gesture(
-            DragGesture(minimumDistance: 4)
-                .onChanged { value in
-                    guard !isStopping else { return }
-                    dragOffset = min(0, max(-maxSlide, value.translation.width))
-                    if RideStopSliderPolicy.shouldStop(
-                        translation: dragOffset,
-                        maxSlide: maxSlide
-                    ) {
-                        requestStop(maxSlide: maxSlide)
+                .frame(width: thumbWidth, height: 54)
+                .padding(.trailing, 4)
+                .offset(x: dragOffset)
+                .contentShape(Capsule())
+                .gesture(
+                    DragGesture(minimumDistance: 4)
+                        .onChanged { value in
+                            guard controlsEnabled else { return }
+                            dragOffset = min(0, max(-maxSlide, value.translation.width))
+                            if RideStopSliderPolicy.shouldStop(
+                                translation: dragOffset,
+                                maxSlide: maxSlide
+                            ) {
+                                requestStop(maxSlide: maxSlide)
+                            }
+                        }
+                        .onEnded { _ in
+                            guard controlsEnabled else { return }
+                            withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
+                        }
+                )
+                .onTapGesture {
+                    guard controlsEnabled else { return }
+                    Haptics.selection()
+                    withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        guard controlsEnabled else { return }
+                        withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
                     }
                 }
-                .onEnded { _ in
-                    guard !isStopping else { return }
-                    withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
-                }
-        )
-        .onTapGesture {
-            guard !isStopping else { return }
-            Haptics.selection()
-            withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !isStopping else { return }
-                withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
             }
         }
+        .clipShape(Capsule())
+        .disabled(!controlsEnabled)
+        .allowsHitTesting(controlsEnabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(LocalizationHelper.localized("Stop tracking"))
         .accessibilityHint(LocalizationHelper.localized("Slide left to stop the ride"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { requestStop(maxSlide: maxSlide) }
+        .accessibilityAction {
+            guard controlsEnabled else { return }
+            requestStop(maxSlide: maxSlide)
+        }
     }
 
     private func requestStop(maxSlide: CGFloat) {
-        guard !isStopping else { return }
+        guard controlsEnabled else { return }
         isStopping = true
         Haptics.notify(.warning)
         withAnimation(.easeOut(duration: 0.15)) { dragOffset = -maxSlide }
@@ -2380,6 +2593,8 @@ struct LiveShareActionDrawer: View {
     let isStarting: Bool
     let isAuthenticated: Bool
     var activeViewers: Int = 0
+    var compactSize: CGFloat? = nil
+    var isDisabled: Bool = false
     let onStart: () -> Void
     let onStop: () -> Void
     let onShare: () -> Void
@@ -2393,6 +2608,7 @@ struct LiveShareActionDrawer: View {
 
     var body: some View {
         Button {
+            guard !isDisabled else { return }
             guard isAuthenticated else {
                 onAuthRequired()
                 return
@@ -2418,7 +2634,7 @@ struct LiveShareActionDrawer: View {
                             .dynamicTypeSize(...(controlsV2 ? Self.largestIconTypeSize : .accessibility5))
                     }
                 }
-                .foregroundStyle(controlsV2 ? v2Foreground : BrandColor.navy900)
+                .foregroundStyle(controlsV2 ? v2Foreground : compactIdleForeground)
                 .frame(width: buttonSize, height: buttonSize)
                 .background(controlsV2 ? v2Background : AnyShapeStyle(baseBackground), in: Circle())
                 .contentShape(Circle())
@@ -2444,7 +2660,12 @@ struct LiveShareActionDrawer: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1.0)
         .accessibilityLabel(baseAccessibilityLabel)
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled { isOpen = false }
+        }
         .overlay {
             // TASK-428: a tap anywhere outside the speed-dial closes it, as Android's tap outside
             // and Back do. Between the button and the stack, so a tap on the button closes it too.
@@ -2545,7 +2766,7 @@ struct LiveShareActionDrawer: View {
     static let largestIconTypeSize: DynamicTypeSize = .xxLarge
     /// Twice the longest screen side on any iPhone or iPad, so the catcher reaches every edge.
     static let outsideTapCatcherSize: CGFloat = 4000
-    private var buttonSize: CGFloat { controlsV2 ? Self.v2Size : 54 }
+    private var buttonSize: CGFloat { compactSize ?? (controlsV2 ? Self.v2Size : 54) }
 
     /// State shows as colour: the map-control material while idle, sky blue while sharing.
     private var v2Background: AnyShapeStyle {
@@ -2585,11 +2806,18 @@ struct LiveShareActionDrawer: View {
         return "antenna.radiowaves.left.and.right"
     }
 
+    private var compactIdleForeground: Color {
+        if compactSize != nil && isAuthenticated && !isActive && !isStarting && !isOpen {
+            return .primary
+        }
+        return BrandColor.navy900
+    }
+
     private var baseBackground: Color {
         if !isAuthenticated { return Color(.systemGray3).opacity(0.7) }
         if isActive || isStarting { return BrandColor.cyanBright }
         if isOpen { return Color(.systemGray4) }
-        return Color(.systemGray3)
+        return compactSize != nil ? Color(uiColor: .secondarySystemGroupedBackground) : Color(.systemGray3)
     }
 
     private var baseAccessibilityLabel: String {

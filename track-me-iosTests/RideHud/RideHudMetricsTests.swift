@@ -1,8 +1,9 @@
 import XCTest
 @testable import track_me_ios
 
-/// TASK-469 (iOS): the ride screen's figures (SCOPE_1.9.8 §15). Cases follow Android's
-/// `ActiveRideHudPanelTest` (#89) where the two agree.
+/// TASK-469 (iOS): the ride screen's figures, map status pills, control lock guard, and 7-language
+/// catalog coverage (SCOPE_1.9.8 §15). Cases follow Android's `ActiveRideHudPanelTest` (#89) where
+/// the two platforms share the contract.
 @MainActor
 final class RideHudMetricsTests: XCTestCase {
     func testWalkAndRunShowPaceAndEverythingElseShowsSpeed() {
@@ -64,5 +65,112 @@ final class RideHudMetricsTests: XCTestCase {
         XCTAssertEqual(RideHudMetrics.gpsAccuracyLabel(-1, unit: .metric), "GPS", "Core Location's 'invalid'")
         XCTAssertEqual(RideHudMetrics.gpsAccuracyLabel(5.7, unit: .metric), "GPS ±6 m")
         XCTAssertEqual(RideHudMetrics.gpsAccuracyLabel(5.7, unit: .imperial), "GPS ±19 ft")
+    }
+
+    func testStartTimeFormatsPerLocaleAndReturnsNilWhenMissing() {
+        XCTAssertNil(RideHudMetrics.formatStartTimeLabel(nil, localeCode: "en"))
+        let sampleDate = Date(timeIntervalSince1970: 1_735_028_100) // Fixed timestamp
+        let deLabel = RideHudMetrics.formatStartTimeLabel(
+            sampleDate,
+            localeCode: "de",
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        )
+        XCTAssertNotNil(deLabel)
+        XCTAssertTrue(deLabel?.contains("Gestartet") == true, "Got: \(deLabel ?? "nil")")
+        XCTAssertFalse(deLabel?.contains("%1$@") == true)
+    }
+
+    func testMapStatusModelPillsAndLiveChipStates() {
+        let healthy = ActiveRideMapStatusModel.resolve(
+            trackingState: .tracking,
+            gpsAccuracyMeters: 7.4,
+            isGpsLostWarningActive: false,
+            timeSinceLastGps: 0.2,
+            unit: .metric,
+            isAutoPaused: false,
+            autoPauseEnabled: true,
+            autoTripChainingEnabled: true,
+            isCurrentRideAutoStarted: true,
+            isOffline: true,
+            groupPresenceShown: false,
+            isLiveSharing: true,
+            activeLiveViewers: 3,
+            isPowerSaveActive: true,
+            liveRideChipText: "2 walking · 3 watching"
+        )
+        XCTAssertEqual(healthy.statusPills.map(\.id), ["gps_accuracy", "auto_pause_armed", "hands_free", "offline_shield"])
+        XCTAssertEqual(healthy.statusPills[0].text, "GPS ±7 m")
+        XCTAssertEqual(healthy.statusPills[2].style, .highlight)
+        XCTAssertEqual(healthy.liveChip?.text, "2 walking · 3 watching")
+        XCTAssertEqual(healthy.powerSavePill?.id, "power_saving")
+
+        let gpsLostAutoPaused = ActiveRideMapStatusModel.resolve(
+            trackingState: .gpsLost,
+            gpsAccuracyMeters: 7.4,
+            isGpsLostWarningActive: true,
+            timeSinceLastGps: 18,
+            unit: .metric,
+            isAutoPaused: true,
+            autoPauseEnabled: true,
+            autoTripChainingEnabled: false,
+            isCurrentRideAutoStarted: false,
+            isOffline: true,
+            groupPresenceShown: true,
+            isLiveSharing: false,
+            activeLiveViewers: 0,
+            isPowerSaveActive: false
+        )
+        XCTAssertEqual(gpsLostAutoPaused.statusPills.map(\.id), ["gps_lost", "auto_paused"])
+        XCTAssertEqual(gpsLostAutoPaused.statusPills[0].style, .error)
+        XCTAssertEqual(gpsLostAutoPaused.statusPills[1].style, .caution)
+        XCTAssertNil(gpsLostAutoPaused.liveChip)
+        XCTAssertNil(gpsLostAutoPaused.powerSavePill)
+    }
+
+    func testControlPolicyDisablesActionsWhileLockedOrStopping() {
+        XCTAssertTrue(RideHudControlPolicy.isInteractive(isTouchLocked: false, isStopping: false))
+        XCTAssertFalse(RideHudControlPolicy.isInteractive(isTouchLocked: true, isStopping: false))
+        XCTAssertFalse(RideHudControlPolicy.isInteractive(isTouchLocked: false, isStopping: true))
+        XCTAssertFalse(RideHudControlPolicy.isInteractive(isTouchLocked: true, isStopping: true))
+    }
+
+    func testHudStringsAreTranslatedAcrossAllSevenLanguages() throws {
+        let keys = [
+            "Hands-free",
+            "Started %1$@",
+            "Slide to finish",
+            "Resume",
+            "Pause",
+            "Avg Pace",
+            "Avg Speed",
+            "Lock",
+            "Locked",
+            "Hold 1.2s to unlock",
+            "Unlocking...",
+            "Storage almost full — free space to resume",
+        ]
+        let locales = ["de", "es", "fr", "hi", "ja", "zh-Hans"]
+        let catalogURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("track-me-ios/Localizable.xcstrings")
+        let root = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any]
+        )
+        let strings = try XCTUnwrap(root["strings"] as? [String: Any])
+        for key in keys {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any], key)
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], key)
+            for locale in locales {
+                let unit = (localizations[locale] as? [String: Any])?["stringUnit"] as? [String: Any]
+                XCTAssertEqual(unit?["state"] as? String, "translated", "\(locale) \(key)")
+                let value = unit?["value"] as? String ?? ""
+                XCTAssertFalse(value.isEmpty, "\(locale) \(key)")
+                if key.contains("%1$@") {
+                    XCTAssertTrue(value.contains("%1$@"), "\(locale) \(key) must keep %1$@ placeholder")
+                }
+            }
+        }
     }
 }

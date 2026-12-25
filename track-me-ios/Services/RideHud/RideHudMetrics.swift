@@ -1,14 +1,15 @@
 import Foundation
 
-/// The ride screen's figures (SCOPE_1.9.8 §15, TASK-469). Pure, so the panel's rules are tested
-/// without a ride:
+/// The ride screen's figures and map status rules (SCOPE_1.9.8 §15, TASK-469). Pure, so the
+/// panel's layout rules are tested without a live recording:
 /// - **One more line** under duration and distance: pace for Walk and Run, speed for Cycle,
 ///   Bike and Car, each with its average. Never both.
 /// - **GPS pill** with the fix's accuracy.
+/// - **Map status pills** (GPS / warning, Auto-pause / Paused, Hands-free, Offline shield) and
+///   the **Live chip** beneath them.
 ///
-/// Labels ("Pace", "Speed", "Avg") are the view's, through TASK-460. Unlike Android's HUD, which
-/// shows pace per kilometre in both unit modes, iOS keeps today's behaviour: pace in the rider's
-/// unit (/km or /mi).
+/// Labels ("Pace", "Speed", "Avg Pace", "Avg Speed") live in the view and Localizable.xcstrings.
+/// Pace and speed both follow the rider's distance unit (`/km` or `/mi`, `km/h` or `mph`).
 enum RideHudMetrics {
     nonisolated enum Kind: Equatable, Sendable { case pace, speed }
 
@@ -61,7 +62,190 @@ enum RideHudMetrics {
         return "GPS ±\(UnitFormatter.elevation(meters: accuracyMeters, unit: unit))"
     }
 
+    /// Formatted start time for Row 1 (`"Started 8:15 AM"` / `"शुरू 8:15 am"`). Returns `nil`
+    /// when the start timestamp isn't set.
+    static func formatStartTimeLabel(
+        _ startTime: Date?,
+        localeCode: String? = nil,
+        timeZone: TimeZone = .current
+    ) -> String? {
+        guard let startTime else { return nil }
+        let resolvedLocale = localeCode.map { Locale(identifier: $0) } ?? LocalizationHelper.selectedLocale
+        let formatter = DateFormatter()
+        formatter.locale = resolvedLocale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let timeText = formatter.string(from: startTime)
+        let format = LocalizationHelper.localized("Started %1$@", localeCode: localeCode)
+        return String(format: format, locale: resolvedLocale, timeText)
+    }
+
     private static func speedValue(_ mps: Double, _ unit: UnitSystem) -> String {
         String(format: "%.1f", locale: Locale.current, mps * (unit == .imperial ? 2.236936 : 3.6))
+    }
+}
+
+/// Pure lock-and-stop guard for the active HUD buttons and slider.
+nonisolated enum RideHudControlPolicy {
+    static func isInteractive(isTouchLocked: Bool, isStopping: Bool = false) -> Bool {
+        !isTouchLocked && !isStopping
+    }
+}
+
+/// Ordered map status pills and Live chip for `ActiveRideMapStatusColumn` (§15).
+nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
+    nonisolated enum Style: Equatable, Sendable {
+        case neutral
+        case caution
+        case error
+        case highlight
+        case success
+    }
+
+    nonisolated struct Pill: Equatable, Sendable {
+        let id: String
+        let text: String
+        let systemImage: String
+        let style: Style
+        let accessibilityLabel: String?
+    }
+
+    let statusPills: [Pill]
+    let liveChip: Pill?
+    let powerSavePill: Pill?
+
+    static func resolve(
+        trackingState: TrackingState,
+        gpsAccuracyMeters: Double?,
+        isGpsLostWarningActive: Bool,
+        timeSinceLastGps: TimeInterval,
+        unit: UnitSystem,
+        isAutoPaused: Bool,
+        autoPauseEnabled: Bool,
+        autoTripChainingEnabled: Bool,
+        isCurrentRideAutoStarted: Bool,
+        isOffline: Bool,
+        groupPresenceShown: Bool,
+        isLiveSharing: Bool,
+        activeLiveViewers: Int,
+        isPowerSaveActive: Bool,
+        liveRideChipText: String? = nil,
+        showBackToBroadcastPill: Bool = false
+    ) -> ActiveRideMapStatusModel {
+        var pills: [Pill] = []
+
+        if trackingState == .storageLow {
+            pills.append(Pill(
+                id: "storage_low",
+                text: LocalizationHelper.localized("Storage low"),
+                systemImage: "exclamationmark.triangle.fill",
+                style: .error,
+                accessibilityLabel: LocalizationHelper.localized("Storage almost full — free space to resume")
+            ))
+        } else if isGpsLostWarningActive || trackingState == .gpsLost {
+            let seconds = max(1, Int(timeSinceLastGps))
+            let lostText = seconds > 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
+            pills.append(Pill(
+                id: "gps_lost",
+                text: LocalizationHelper.formatted("No GPS signal for %@", lostText),
+                systemImage: "exclamationmark.triangle.fill",
+                style: .error,
+                accessibilityLabel: LocalizationHelper.localized("GPS signal lost")
+            ))
+        } else {
+            pills.append(Pill(
+                id: "gps_accuracy",
+                text: RideHudMetrics.gpsAccuracyLabel(gpsAccuracyMeters, unit: unit),
+                systemImage: "scope",
+                style: .neutral,
+                accessibilityLabel: nil
+            ))
+        }
+
+        if isAutoPaused {
+            pills.append(Pill(
+                id: "auto_paused",
+                text: LocalizationHelper.localized("Auto Paused"),
+                systemImage: "pause.fill",
+                style: .caution,
+                accessibilityLabel: nil
+            ))
+        } else if trackingState == .paused {
+            pills.append(Pill(
+                id: "paused",
+                text: LocalizationHelper.localized("Paused"),
+                systemImage: "pause.fill",
+                style: .caution,
+                accessibilityLabel: nil
+            ))
+        } else if autoPauseEnabled {
+            pills.append(Pill(
+                id: "auto_pause_armed",
+                text: LocalizationHelper.localized("Auto-pause"),
+                systemImage: "pause.circle",
+                style: .neutral,
+                accessibilityLabel: nil
+            ))
+        }
+
+        if autoTripChainingEnabled {
+            pills.append(Pill(
+                id: "hands_free",
+                text: LocalizationHelper.localized("Hands-free"),
+                systemImage: "sparkles",
+                style: isCurrentRideAutoStarted ? .highlight : .neutral,
+                accessibilityLabel: nil
+            ))
+        }
+
+        if isOffline && !groupPresenceShown {
+            pills.append(Pill(
+                id: "offline_shield",
+                text: LocalizationHelper.localized("Offline shield"),
+                systemImage: "shield.checkered",
+                style: .success,
+                accessibilityLabel: nil
+            ))
+        }
+
+        let liveChip: Pill?
+        if let liveRideChipText, !liveRideChipText.isEmpty {
+            liveChip = Pill(
+                id: "live_ride",
+                text: liveRideChipText,
+                systemImage: "antenna.radiowaves.left.and.right",
+                style: .highlight,
+                accessibilityLabel: nil
+            )
+        } else if isLiveSharing {
+            let base = LocalizationHelper.localized("Live sharing")
+            let label = activeLiveViewers > 0 ? "\(base) · \(activeLiveViewers)" : base
+            liveChip = Pill(
+                id: "live_sharing",
+                text: label,
+                systemImage: "antenna.radiowaves.left.and.right",
+                style: .highlight,
+                accessibilityLabel: nil
+            )
+        } else {
+            liveChip = nil
+        }
+
+        let powerSavePill: Pill? = (isLiveSharing || liveRideChipText != nil) && isPowerSaveActive
+            ? Pill(
+                id: "power_saving",
+                text: LocalizationHelper.localized("Power Saving"),
+                systemImage: "battery.25",
+                style: .caution,
+                accessibilityLabel: LocalizationHelper.localized("Power saving mode active, location updates spaced out to conserve battery")
+            )
+            : nil
+
+        return ActiveRideMapStatusModel(
+            statusPills: pills,
+            liveChip: liveChip,
+            powerSavePill: powerSavePill
+        )
     }
 }
