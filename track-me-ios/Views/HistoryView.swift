@@ -133,10 +133,10 @@ struct HistoryView: View {
 
     /// A recap trip's points, oldest first: a joined activity's legs in order, else the ride's own.
     private func recapPoints(_ id: UUID) -> [GPSPoint] {
-        if let group = joined[id] { return group.legs.flatMap(ExportTemplateBuilder.sortedPoints) }
+        if let group = joined[id] { return group.legs.flatMap { ExportTemplateBuilder.sortedPoints($0) } }
         var descriptor = FetchDescriptor<Ride>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return ((try? modelContext.fetch(descriptor)) ?? []).first.map(ExportTemplateBuilder.sortedPoints) ?? []
+        return ((try? modelContext.fetch(descriptor)) ?? []).first.map { ExportTemplateBuilder.sortedPoints($0) } ?? []
     }
 
     private var hasActiveFilters: Bool {
