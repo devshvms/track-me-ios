@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // TASK-456 (1.9.8 spike, draft only): the Gamified Home (SCOPE_1.9.8 §6), the World with the
@@ -113,6 +114,8 @@ enum WorldHomeSync {
 struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: View {
     @State private var controller: WorldHostController
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     let model: WorldHomeModel
     var actions: WorldHudActions
@@ -136,8 +139,13 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
 
     var body: some View {
         ZStack {
-            WorldHostView(controller: controller) { WorldFallbackImage() }
-                .ignoresSafeArea()
+            // Reduce Motion and Low Power Mode show the 2.5D frame and never start the 3D world.
+            if hostFallback != nil {
+                WorldFallbackImage()
+            } else {
+                WorldHostView(controller: controller) { WorldFallbackImage() }
+                    .ignoresSafeArea()
+            }
             WorldHudView(
                 content: model.content,
                 lastTrip: model.lastTrip,
@@ -152,15 +160,32 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
         .onAppear {
             WorldHomeSync.commands(minutes: model.minutes, now: Date()).forEach(controller.send)
         }
+        .onChange(of: shownFallback, initial: true) { _, reason in
+            if let reason { TelemetryManager.shared.trackHomeView(WorldFallbackPolicy.shownEvent(reason)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
         .onChange(of: scenePhase) { _, phase in
             // Back from the background: the season or the hour may have moved on.
             if phase == .active {
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 WorldHomeSync.commands(minutes: model.minutes, now: Date()).dropFirst().forEach(controller.send)
             }
         }
         .onChange(of: model.minutes) { _, minutes in
             controller.send(.setProgress(minutes: max(0, minutes), glowFromMinutes: nil))
         }
+    }
+
+    private var hostFallback: String? {
+        WorldFallbackPolicy.hostReason(reduceMotion: reduceMotion, lowPower: lowPower)
+    }
+
+    /// `world_fallback_shown` goes out each time the World appears on the frame, and again if
+    /// the reason changes, as Android's.
+    private var shownFallback: String? {
+        WorldFallbackPolicy.shownReason(host: hostFallback, phase: controller.state.phase)
     }
 
 }
