@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 nonisolated enum ClassicRecapPeriod: String, Equatable, Sendable {
     case week, month, year
@@ -42,6 +43,71 @@ nonisolated enum ClassicRecapAvailability {
     static let minTotalKm = 5.0
     static let launchYear = 2026
     static let weekReadyHourLocal = 9
+
+    static let ridePropertiesToFetch: [PartialKeyPath<Ride>] = [
+        \Ride.startTime,
+        \Ride.endTime,
+        \Ride.distanceMeters,
+        \Ride.isSample,
+        \Ride.pendingDelete,
+    ]
+
+    static func rideFetchDescriptor() -> FetchDescriptor<Ride> {
+        var descriptor = FetchDescriptor<Ride>(
+            predicate: #Predicate {
+                !$0.isSample && !$0.pendingDelete && !$0.purgePending && $0.endTime != nil
+            }
+        )
+        descriptor.propertiesToFetch = ridePropertiesToFetch
+        return descriptor
+    }
+
+    @MainActor
+    static func fetchRideInputs(in context: ModelContext) -> [ClassicRecapRideInput] {
+        ((try? context.fetch(rideFetchDescriptor())) ?? []).map {
+            ClassicRecapRideInput(
+                startTime: $0.startTime,
+                endTime: $0.endTime,
+                distanceMeters: $0.distanceMeters ?? 0,
+                isSample: $0.isSample,
+                pendingDelete: $0.pendingDelete
+            )
+        }
+    }
+
+    static func isReady(
+        classicLayoutOn: Bool,
+        rxRecapEnabled: Bool,
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        fetchRides: () -> [ClassicRecapRideInput]
+    ) -> Bool {
+        guard classicLayoutOn && rxRecapEnabled else { return false }
+        return readyPeriod(
+            rxRecapEnabled: true,
+            rides: fetchRides(),
+            now: now,
+            timeZone: timeZone
+        ) != nil
+    }
+
+    @MainActor
+    static func isReady(
+        classicLayoutOn: Bool,
+        rxRecapEnabled: Bool,
+        context: ModelContext,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> Bool {
+        isReady(
+            classicLayoutOn: classicLayoutOn,
+            rxRecapEnabled: rxRecapEnabled,
+            now: now,
+            timeZone: timeZone
+        ) {
+            fetchRideInputs(in: context)
+        }
+    }
 
     static func readyPeriod(
         rxRecapEnabled: Bool,

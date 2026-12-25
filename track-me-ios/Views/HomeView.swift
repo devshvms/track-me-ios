@@ -10,6 +10,45 @@ private struct LiveViewerSessionItem: Identifiable {
     let id: String
 }
 
+private struct ClassicHomeLifecycleModifier: ViewModifier {
+    @Binding var classicWeekGoal: Int
+    @Binding var classicLayoutOn: Bool
+    let selectedRecentRideId: UUID?
+    let onRefreshRecap: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: selectedRecentRideId) { _, newId in
+                if newId == nil { onRefreshRecap() }
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification)
+                    .receive(on: RunLoop.main)
+            ) { _ in
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)
+                    .receive(on: RunLoop.main)
+            ) { _ in
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                onRefreshRecap()
+            }
+            .onAppear {
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                onRefreshRecap()
+            }
+    }
+}
+
 struct HomeView: View {
     var onNavigateHistory: () -> Void = {}
     var onNavigateCommunity: () -> Void = {}
@@ -30,8 +69,6 @@ struct HomeView: View {
     @Environment(\.displayScale) private var displayScale
     @Query(filter: #Predicate<Ride> { !$0.isSynced && !$0.isSample && !$0.pendingDelete })
     private var unsyncedRides: [Ride]
-    @Query(filter: #Predicate<Ride> { !$0.isSample && !$0.pendingDelete })
-    private var eligibleRides: [Ride]
     @State private var position: MapCameraPosition = .region(HomeMapCamera.neutralRegion)
     @State private var mapRegion: MKCoordinateRegion?
     /// §6.1.6 #28. Recomputed when the view appears rather than continuously: sunset moves by
@@ -76,6 +113,7 @@ struct HomeView: View {
         homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
         forced: HomeViewStore().forced
     )
+    @State private var classicRecapReady: Bool = false
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -158,11 +196,12 @@ struct HomeView: View {
         )
     }
 
-    private var classicRecapReady: Bool {
-        ClassicRecapAvailability.readyPeriod(
+    private func refreshClassicRecapReady() {
+        classicRecapReady = ClassicRecapAvailability.isReady(
+            classicLayoutOn: classicLayoutOn,
             rxRecapEnabled: FeatureFlagsManager.shared.isEnabled(.rxRecap),
-            rides: eligibleRides.map(ClassicRecapRideInput.init(ride:))
-        ) != nil
+            context: modelContext
+        )
     }
 
     @ViewBuilder
@@ -240,16 +279,7 @@ struct HomeView: View {
                         // Announce the loss once; don't re-read the ticking seconds.
                         .accessibilityLabel(LocalizationHelper.localized("GPS signal lost"))
                         .accessibilityAddTraits(.updatesFrequently)
-                        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
-            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
-                forced: HomeViewStore().forced
-            )
-        }
-        .onAppear {
+                        .onAppear {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("GPS signal lost")
                             ).post()
@@ -269,16 +299,7 @@ struct HomeView: View {
                         // Non-tappable: iOS has no public storage-settings deep link,
                         // and opening the app's own settings here would mislead.
                         .accessibilityLabel(LocalizationHelper.localized("Storage almost full. Free space to resume."))
-                        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
-            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
-                forced: HomeViewStore().forced
-            )
-        }
-        .onAppear {
+                        .onAppear {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("Storage almost full. Free space to resume.")
                             ).post()
@@ -744,11 +765,12 @@ struct HomeView: View {
                 showFullRideHudForPrimaryShare = false
                 pendingDirectShareDuration = nil
                 classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
-                forced: HomeViewStore().forced
-            )
-            selectedDashboardPersona = DashboardPersonaPreference.selected()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                refreshClassicRecapReady()
+                selectedDashboardPersona = DashboardPersonaPreference.selected()
                 dashboardSelectionCameFromPicker = false
                 dashboard.invalidate()
             }
@@ -809,6 +831,7 @@ struct HomeView: View {
             if !isActive { explicitGroupMap = false }
         }
         .onChange(of: dashboard.summary, initial: true) { _, summary in
+            refreshClassicRecapReady()
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
             if let summary,
@@ -831,6 +854,7 @@ struct HomeView: View {
             if phase == .active {
                 refreshActiveMapGeometry(forceReturnFrame: true)
                 dashboard.refreshOnForeground()
+                refreshClassicRecapReady()
                 trackDashboardEntryIfNeeded()
                 Task { _ = await trustedWatchers.refreshInbox() }
             } else {
@@ -847,15 +871,12 @@ struct HomeView: View {
                 persona: persona
             )
         }
-        .onReceive(NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification).receive(on: RunLoop.main)) { _ in
-            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
-                forced: HomeViewStore().forced
-            )
-        }
+        .modifier(ClassicHomeLifecycleModifier(
+            classicWeekGoal: $classicWeekGoal,
+            classicLayoutOn: $classicLayoutOn,
+            selectedRecentRideId: selectedRecentRideId,
+            onRefreshRecap: refreshClassicRecapReady
+        ))
         .onAppear {
             // §6.1.6 #28: computed from the fix iOS already has. No new request, no new
             // subscription, no new permission — reading `CLLocationManager.location` is free when
@@ -870,11 +891,6 @@ struct HomeView: View {
                     utcOffsetMinutes: SunsetCalculator.utcOffsetMinutes()
                 )
             }
-            classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
-            classicLayoutOn = ClassicHomeLayout.isOn(
-                homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
-                forced: HomeViewStore().forced
-            )
             selectedDashboardPersona = DashboardPersonaPreference.selected()
             // §6.1.2 #10b. Purely local: a SwiftData read and two pure functions, no network and
             // no new permission.

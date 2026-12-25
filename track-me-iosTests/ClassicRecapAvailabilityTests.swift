@@ -92,6 +92,93 @@ final class ClassicRecapAvailabilityTests: XCTestCase {
         ))
     }
 
+    func testSkipsFetchAndEvaluationWhenEitherFlagIsOffAndProjectsOnlyFiveRideFields() throws {
+        var fetchCalls = 0
+        let sampleRide = [
+            ClassicRecapRideInput(
+                startTime: Date(timeIntervalSince1970: 1_794_240_000),
+                endTime: Date(timeIntervalSince1970: 1_794_241_200),
+                distanceMeters: 6_000
+            ),
+        ]
+
+        XCTAssertFalse(ClassicRecapAvailability.isReady(
+            classicLayoutOn: false,
+            rxRecapEnabled: false
+        ) {
+            fetchCalls += 1
+            return sampleRide
+        })
+        XCTAssertFalse(ClassicRecapAvailability.isReady(
+            classicLayoutOn: true,
+            rxRecapEnabled: false
+        ) {
+            fetchCalls += 1
+            return sampleRide
+        })
+        XCTAssertFalse(ClassicRecapAvailability.isReady(
+            classicLayoutOn: false,
+            rxRecapEnabled: true
+        ) {
+            fetchCalls += 1
+            return sampleRide
+        })
+        XCTAssertEqual(fetchCalls, 0, "Neither fetch nor readyPeriod should run when either flag is off")
+
+        let descriptor = ClassicRecapAvailability.rideFetchDescriptor()
+        XCTAssertEqual(descriptor.propertiesToFetch.count, 5)
+        XCTAssertFalse(descriptor.propertiesToFetch.contains(\Ride.routePolyline))
+
+        let container = try ModelContainer(
+            for: Ride.self, GPSPoint.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let mondayNov16 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 12)))
+        let prevMon = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 9, hour: 8)))
+        let prevWed = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 11, hour: 9)))
+
+        let r1 = Ride(startTime: prevMon, title: "Monday")
+        r1.endTime = prevMon.addingTimeInterval(1_200)
+        r1.distanceMeters = 3_200
+        r1.routePolyline = "ignored_heavy_polyline"
+        let r2 = Ride(startTime: prevWed, title: "Wednesday")
+        r2.endTime = prevWed.addingTimeInterval(1_200)
+        r2.distanceMeters = 3_000
+        context.insert(r1)
+        context.insert(r2)
+        try context.save()
+
+        XCTAssertFalse(ClassicRecapAvailability.isReady(
+            classicLayoutOn: false,
+            rxRecapEnabled: true,
+            context: context,
+            now: mondayNov16,
+            timeZone: utc.timeZone
+        ))
+        XCTAssertTrue(ClassicRecapAvailability.isReady(
+            classicLayoutOn: true,
+            rxRecapEnabled: true,
+            context: context,
+            now: mondayNov16,
+            timeZone: utc.timeZone
+        ))
+
+        r1.pendingDelete = true
+        r1.purgePending = true
+        try context.save()
+
+        XCTAssertFalse(ClassicRecapAvailability.isReady(
+            classicLayoutOn: true,
+            rxRecapEnabled: true,
+            context: context,
+            now: mondayNov16,
+            timeZone: utc.timeZone
+        ))
+    }
+
     func testPrioritizesYearOverMonthOverWeekAndRespectsMondayNineAmThreshold() throws {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
