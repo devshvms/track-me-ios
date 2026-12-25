@@ -38971,7 +38971,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein %1$@-Rückblick ist bereit"
+            "value" : "Dein %1$@-Rückblick ist fertig"
           }
         },
         "es" : {
@@ -38983,25 +38983,25 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre récap %1$@ est prêt"
+            "value" : "Votre récap mensuel est prêt : %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपका %1$@ रीकैप तैयार है"
+            "value" : "आपका %1$@ का रीकैप तैयार है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@のリキャップが完成しました"
+            "value" : "%1$@のリキャップ動画ができました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的%1$@回顾已就绪"
+            "value" : "你的%1$@回顾已准备好"
           }
         }
       }
@@ -40418,6 +40418,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已存储到“照片”"
+          }
+        }
+      }
+    },
+    "Your weekly recap is ready" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Wochenrückblick ist fertig"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu resumen semanal está listo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre récap de la semaine est prêt"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपका साप्ताहिक रीकैप तैयार है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今週のリキャップ動画ができました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的每周回顾已准备好"
+          }
+        }
+      }
+    },
+    "Recap: Your %1$@ recap is ready" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Rückblick %1$@ ist fertig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your %1$@ recap is ready"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu resumen de %1$@ está listo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre récap %1$@ est prêt"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपका %1$@ का रीकैप तैयार है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@年のリキャップ動画ができました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的%1$@年回顾已准备好"
           }
         }
       }

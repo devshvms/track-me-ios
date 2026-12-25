@@ -19,13 +19,31 @@ enum RecapReminderScheduler {
         let body: String
     }
 
-    /// Android's wording and arguments: the period's label, then the trip count and distance.
-    static func message(for selection: RecapSelection, unit: UnitSystem, localeCode: String? = nil) -> Message {
-        let label = RecapHistoryEntry.periodLabel(selection.window, localeCode: localeCode)
+    /// One title per period (Product, 25 Dec 21:17): "Your weekly recap is ready", the month's
+    /// stand-alone name in the app's language, or the year's digits (never "2,026"). The body is
+    /// Android's: the trip count and distance.
+    static func message(for selection: RecapSelection, unit: UnitSystem, localeCode: String? = nil,
+                        calendar: Calendar = .current) -> Message {
+        let window = selection.window
+        let title: String
+        switch window.period {
+        case .week:
+            title = RecapStrings.text("recapNotifTitleWeek", localeCode: localeCode) ?? "Your weekly recap is ready"
+        case .month:
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: localeCode ?? LocalizationHelper.selectedLanguageCode)
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = "LLLL"
+            let month = formatter.string(from: window.start)
+            title = RecapStrings.format("recapNotifTitleMonth", localeCode: localeCode, month) ?? "Your \(month) recap is ready"
+        case .year:
+            let year = String(Int(window.key) ?? RecapWindows.launchYear)
+            title = RecapStrings.format("recapNotifTitleYear", localeCode: localeCode, year) ?? "Your \(year) recap is ready"
+        }
         let distance = UnitFormatter.distance(meters: selection.totalMeters, unit: unit)
         return Message(
-            title: RecapStrings.format("recapNotifTitle", localeCode: localeCode, label)
-                ?? "Your \(label) recap is ready",
+            title: title,
             body: RecapStrings.format("recapNotifBody", localeCode: localeCode, selection.totalTrips, distance)
                 ?? "\(selection.totalTrips) trips mapped · \(distance). Tap to preview and share."
         )

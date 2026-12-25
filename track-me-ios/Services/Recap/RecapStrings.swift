@@ -36,7 +36,11 @@ enum RecapStrings {
         "recapSummaryAccessibility": "%1$@ recap: %2$@ across %3$d trips",
         "recapRemindersTitle": "Recap reminders",
         "recapRemindersDescription": "Notify on Monday mornings, the 1st of each month, and year-end when a recap is ready",
-        "recapNotifTitle": "Your %1$@ recap is ready",
+        // One title per period (Product, 25 Dec 21:17, STRINGS_1.9.8_POSTCARDS.md): Month takes the
+        // month's stand-alone name, Year the year's digits. Their English matches, so Year is prefixed.
+        "recapNotifTitleWeek": "Your weekly recap is ready",
+        "recapNotifTitleMonth": "Your %1$@ recap is ready",
+        "recapNotifTitleYear": "Recap: Your %1$@ recap is ready",
         "recapNotifBody": "%1$d trips mapped · %2$@. Tap to preview and share.",
         "recapPlayLabel": "Play",
         "recapPauseLabel": "Recap: Pause",

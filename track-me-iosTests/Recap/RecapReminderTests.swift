@@ -174,9 +174,27 @@ final class RecapReminderTests: XCTestCase {
         }
         let selection = RecapTripSelector.select(window: window, candidates: trips)
         let message = RecapReminderScheduler.message(for: selection, unit: .metric, localeCode: "en")
-        XCTAssertEqual(message.title, "Your Week recap is ready")
+        XCTAssertEqual(message.title, "Your weekly recap is ready")
         XCTAssertTrue(message.body.hasPrefix("3 trips mapped · 12"), message.body)
         XCTAssertTrue(message.body.hasSuffix(". Tap to preview and share."), message.body)
+    }
+
+    @MainActor
+    func testMonthAndYearTitlesNameTheMonthAndTheYearInTheAppsLanguage() throws {
+        func title(_ period: RecapPeriod, _ now: Date, _ language: String) throws -> String {
+            let window = try XCTUnwrap(RecapWindows.latestReady(period, now: now, calendar: utc))
+            let trips = [window.start.addingTimeInterval(86_400), window.start.addingTimeInterval(2 * 86_400)].map {
+                RecapTripCandidate(id: UUID(), startedAt: $0, distanceMeters: 4_000, persona: .walk)
+            }
+            return RecapReminderScheduler.message(for: RecapTripSelector.select(window: window, candidates: trips),
+                                                  unit: .metric, localeCode: language, calendar: utc).title
+        }
+        XCTAssertEqual(try title(.month, at(2027, 1, 1, 9), "en"), "Your December recap is ready")
+        XCTAssertEqual(try title(.month, at(2027, 1, 1, 9), "es"), "Tu resumen de diciembre está listo", "stand-alone, lower case")
+        XCTAssertEqual(try title(.month, at(2027, 1, 1, 9), "de"), "Dein Dezember-Rückblick ist fertig")
+        XCTAssertEqual(try title(.year, at(2026, 12, 31, 9), "en"), "Your 2026 recap is ready")
+        XCTAssertEqual(try title(.year, at(2026, 12, 31, 9), "fr"), "Votre récap 2026 est prêt", "digits, never \"2 026\"")
+        XCTAssertEqual(try title(.year, at(2026, 12, 31, 9), "ja"), "2026年のリキャップ動画ができました")
     }
 
     @MainActor

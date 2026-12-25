@@ -7,8 +7,9 @@ final class RecapStringsTests: XCTestCase {
     private let languages = ["en", "de", "es", "fr", "hi", "ja", "zh-Hans"]
 
     func testEveryAndroidRecapIdHasAKey() {
-        // Android's 31, plus iOS's own recapSavedToPhotos (Android saves to Movies/TrackMe).
-        XCTAssertEqual(RecapStrings.keys.count, 32)
+        // Android's 31, with recapNotifTitle split into Week, Month and Year (Product, 25 Dec 21:17),
+        // plus iOS's own recapSavedToPhotos (Android saves to Movies/TrackMe).
+        XCTAssertEqual(RecapStrings.keys.count, 34)
         XCTAssertEqual(RecapStrings.text("recapSavedToPhotos", localeCode: "de"), "In Fotos gespeichert")
         XCTAssertTrue(RecapStrings.keys.keys.allSatisfy { $0.hasPrefix("recap") })
     }
@@ -41,7 +42,8 @@ final class RecapStringsTests: XCTestCase {
 
     func testTextsAreAndroidsWordForWord() {
         XCTAssertEqual(RecapStrings.text("recapVideoTitle", localeCode: "de"), "Rückblick-Video")
-        XCTAssertEqual(RecapStrings.text("recapNotifTitle", localeCode: "ja"), "%1$@のリキャップが完成しました")
+        XCTAssertEqual(RecapStrings.text("recapNotifTitleYear", localeCode: "ja"), "%1$@年のリキャップ動画ができました")
+        XCTAssertEqual(RecapStrings.text("recapNotifTitleMonth", localeCode: "fr"), "Votre récap mensuel est prêt : %1$@")
         XCTAssertEqual(RecapStrings.text("recapEmptyGentle", localeCode: "en"), "Record at least 2 trips and 5 km in this period to create a recap video.")
         XCTAssertEqual(RecapStrings.text("recapPauseLabel", localeCode: "fr"), "Mettre en pause",
                        "the recap's own Pause, not the ride's")
@@ -53,7 +55,8 @@ final class RecapStringsTests: XCTestCase {
         XCTAssertEqual(RecapStrings.format("recapPeriodYear", localeCode: "en", 2026), "My 2026")
         XCTAssertEqual(RecapStrings.format("recapPeriodYear", localeCode: "de", 2026), "Mein 2026", "a year is never grouped")
         XCTAssertEqual(RecapStrings.format("recapExportingProgress", localeCode: "en", 40), "Creating video · 40%")
-        XCTAssertEqual(RecapStrings.format("recapNotifTitle", localeCode: "en", "December"), "Your December recap is ready")
+        XCTAssertEqual(RecapStrings.format("recapNotifTitleMonth", localeCode: "en", "December"), "Your December recap is ready")
+        XCTAssertEqual(RecapStrings.format("recapNotifTitleYear", localeCode: "de", "2026"), "Dein Rückblick 2026 ist fertig")
     }
 
     /// §13: the add-only Photos permission now names recap videos too, using the app's word for
