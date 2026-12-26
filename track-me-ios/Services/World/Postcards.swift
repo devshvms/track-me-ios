@@ -113,11 +113,12 @@ enum Postcards {
     }
 
     /// The unlock date in the phone's locale format ("25 Dec 2026", "26.12.2026"…).
-    static func dateText(_ date: Date, locale: Locale) -> String {
+    /// Short day and month, no year, as on the board ("Dec 25" in en-US, "25 Dec" in en-GB).
+    static func dateText(_ date: Date, locale: Locale, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("dMMM")
         return formatter.string(from: date)
     }
 }

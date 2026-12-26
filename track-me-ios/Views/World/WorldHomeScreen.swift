@@ -94,7 +94,7 @@ extension WorldTripPostcard {
             formatter.setLocalizedDateFormatFromTemplate(format)
             return formatter.string(from: trip.startedAt)
         }
-        let activity = LocalizationHelper.localized(trip.persona.displayName)
+        let activity = LocalizationHelper.localized(trip.persona.displayName, localeCode: localeCode)
         let distance = UnitFormatter.distance(meters: max(0, trip.distanceMeters), unit: unit, decimals: 1)
         return WorldTripPostcard(
             kicker: String(format: kickerFormat, locale: locale, weekday("EEE")),

@@ -137,6 +137,20 @@ final class PostcardsTests: XCTestCase {
         XCTAssertEqual(LocalizationHelper.localized("postcardsNewTag", localeCode: "hi"), "नया")
     }
 
+    func testCardDateIsShortDayAndMonth() {
+        // Product 13:10: the board's "25 Dec", with no year.
+        let utc = TimeZone(identifier: "UTC")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 12))!
+        XCTAssertEqual(Postcards.dateText(date, locale: Locale(identifier: "en_US"), timeZone: utc), "Dec 25")
+        XCTAssertEqual(Postcards.dateText(date, locale: Locale(identifier: "en_GB"), timeZone: utc), "25 Dec")
+        for code in ["en", "es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let text = Postcards.dateText(date, locale: Locale(identifier: code), timeZone: utc)
+            XCTAssertFalse(text.contains("2026"), "\(code): \(text)")
+        }
+    }
+
     func testPersonaWording() {
         XCTAssertEqual(Postcards.passedKey(for: .walk), "postcardPassedWalk")
         XCTAssertEqual(Postcards.passedKey(for: .run), "postcardPassedRun")
