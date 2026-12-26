@@ -2,8 +2,9 @@ import SwiftUI
 import XCTest
 @testable import track_me_ios
 
-/// TASK-470 / SCOPE_1.9.8 §6: Renders Classic Home canvas card views + floating Start dock in light,
-/// dark, and Hindi AccessibilityLarge modes. Set `TEST_RUNNER_TRACKME_RENDER_DIR` to save PNGs.
+/// TASK-470 / SCOPE_1.9.8 §6 + `#artboard-Main`: Renders Classic Home parity cards + floating Start
+/// dock + 3-tab preview in light, dark, and Hindi AccessibilityLarge modes. Set
+/// `TEST_RUNNER_TRACKME_RENDER_DIR` to save PNGs.
 @MainActor
 final class ClassicHomeRenderTests: XCTestCase {
 
@@ -40,11 +41,11 @@ final class ClassicHomeRenderTests: XCTestCase {
         }
         let recent = HomeRecentActivity(
             localId: UUID(),
-            persona: .cycling,
+            persona: .walk,
             startedAtEpochMillis: Int64(lastTripDate.timeIntervalSince1970 * 1_000),
-            distanceMeters: 21_400,
-            activeDurationMillis: 3_600_000,
-            avgSpeedMps: 21.4 / 3.6,
+            distanceMeters: 3_200,
+            activeDurationMillis: 2_520_000,
+            avgSpeedMps: 3.2 / 0.7 / 3.6,
             hasRoute: true
         )
         let summary = HomeDashboardSummary(
@@ -55,22 +56,23 @@ final class ClassicHomeRenderTests: XCTestCase {
             gamificationActivityCount: 9,
             gamificationActiveDurationMillis: 164 * 60_000,
             levelAchievements: [],
-            displayStreakWeeks: 3,
+            displayStreakWeeks: 4,
             latestActivity: recent,
             weeklyBuckets: bucketHistory,
-            personaCounts: [HomePersonaCount(persona: .cycling, count: 6)],
+            personaCounts: [HomePersonaCount(persona: .walk, count: 6)],
             insight: nil
         )
         let routePoints = [
             HomeDashboardRoutePoint(latitude: 12.971, longitude: 77.594),
-            HomeDashboardRoutePoint(latitude: 12.975, longitude: 77.602),
-            HomeDashboardRoutePoint(latitude: 12.982, longitude: 77.610),
+            HomeDashboardRoutePoint(latitude: 12.973, longitude: 77.596),
+            HomeDashboardRoutePoint(latitude: 12.976, longitude: 77.599),
+            HomeDashboardRoutePoint(latitude: 12.978, longitude: 77.603),
         ]
         let snapshot = GamificationEngine.deriveSnapshot(facts: summary.toGamificationFacts())
 
         let configs: [(name: String, scheme: ColorScheme, localeCode: String, size: DynamicTypeSize, liveRideOn: Bool)] = [
             ("ios_classic_home_light", .light, "en", .large, true),
-            ("ios_classic_home_dark", .dark, "en", .large, false),
+            ("ios_classic_home_dark", .dark, "en", .large, true),
             ("ios_classic_home_hi", .light, "hi", .accessibility1, true),
         ]
 
@@ -101,10 +103,15 @@ final class ClassicHomeRenderTests: XCTestCase {
                 calendar: calendar
             )
 
-            let sceneHeight: CGFloat = cfg.size >= .accessibility1 ? 1560 : 1240
+            let sceneHeight: CGFloat = cfg.size >= .accessibility1 ? 1120 : 874
+            let bgColor = cfg.scheme == .dark ? Color(hex: 0x0E141C) : Color(hex: 0xF5F8FB)
             let scene = ZStack(alignment: .bottom) {
-                Color(uiColor: .systemGroupedBackground)
+                bgColor
                 VStack(spacing: 12) {
+                    HomeViewToggle(selection: .constant(.classic), usesLightStyle: true)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+
                     ClassicThisWeekCard(
                         summary: summary,
                         thisWeek: model.thisWeek,
@@ -125,27 +132,42 @@ final class ClassicHomeRenderTests: XCTestCase {
                         onOpen: {},
                         onOpenHistory: {}
                     )
-                    ClassicRecapCard(onOpenRecap: {})
+                    ClassicRecapCard(
+                        title: cfg.localeCode == "en" ? "Your December recap is ready" : nil,
+                        subtitle: cfg.localeCode == "en" ? "1,243 km · 8 trips · 2 countries" : nil,
+                        onOpenRecap: {}
+                    )
                     if cfg.liveRideOn {
                         ClassicLiveRideCard(liveRideActive: false, onOpenLiveRide: {})
                     }
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 64)
-                .padding(.bottom, 118)
+                .padding(.top, 12)
+                .padding(.bottom, 152)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                VStack(spacing: 0) {
-                    HomeViewToggle(selection: .constant(.classic))
-                        .padding(.top, 8)
-                    Spacer()
+                VStack(spacing: 10) {
                     ClassicStartDock(
-                        selectedPersona: .cycling,
+                        selectedPersona: .walk,
                         onOpenStartSheet: {},
                         onStartImmediately: {}
                     )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, HomeIdleBackdrop.attributionStrip + 6)
+                    .padding(.horizontal, 16)
+
+                    HStack {
+                        tabPreview(icon: "house.fill", label: LocalizationHelper.localized("Home"), selected: true)
+                        tabPreview(icon: "clock", label: LocalizationHelper.localized("History"), selected: false)
+                        tabPreview(icon: "person", label: LocalizationHelper.localized("You"), selected: false)
+                    }
+                    .padding(.top, 10)
+                    .padding(.bottom, 18)
+                    .background(cfg.scheme == .dark ? Color(hex: 0x111827) : Color.white)
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(cfg.scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))
+                            .frame(height: 0.5)
+                    }
                 }
             }
             .frame(width: 402, height: sceneHeight)
@@ -161,5 +183,16 @@ final class ClassicHomeRenderTests: XCTestCase {
                 try png.write(to: outDir.appendingPathComponent("\(cfg.name).png"))
             }
         }
+    }
+
+    private func tabPreview(icon: String, label: String, selected: Bool) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: selected ? .semibold : .regular))
+            Text(label)
+                .font(.caption2.weight(selected ? .semibold : .regular))
+        }
+        .foregroundStyle(selected ? Color(hex: 0x0077B6) : Color.secondary)
+        .frame(maxWidth: .infinity)
     }
 }

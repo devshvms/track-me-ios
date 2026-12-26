@@ -69,7 +69,7 @@ struct HomeDashboardDeck: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 14) {
+            LazyVStack(spacing: classicLayoutOn ? 12 : 14) {
                 if isStandbyActive {
                     StandbyBannerCard(
                         onStop: { onStopStandby?() }
@@ -219,10 +219,10 @@ struct HomeDashboardDeck: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 16 + topBarClearance)
-            // Classic places Start + activity chip below the scrollable cards; the radial launcher +
+            .padding(.top, classicLayoutOn ? 8 + topBarClearance : 16 + topBarClearance)
+            // Classic places floating Play + activity chip below the cards; the radial launcher +
             // mode strip sit over the legacy list bottom.
-            .padding(.bottom, classicLayoutOn ? 140 : 340)
+            .padding(.bottom, classicLayoutOn ? 110 : 340)
         }
         .id(scrollToTopRequest)
         .scrollIndicators(.hidden)
