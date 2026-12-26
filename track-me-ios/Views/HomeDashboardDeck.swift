@@ -73,7 +73,10 @@ struct HomeDashboardDeck: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: classicLayoutOn ? 12 : 14) {
+            // A plain VStack, not LazyVStack: the deck has at most about ten cards, and twice on
+            // a loaded Simulator the lazy stack laid the staggered cards out but never drew them
+            // until a scroll (Product 26 Dec 18:06). An eager stack draws every card it lays out.
+            VStack(spacing: classicLayoutOn ? 12 : 14) {
                 if isStandbyActive {
                     StandbyBannerCard(
                         onStop: { onStopStandby?() }
