@@ -12,6 +12,15 @@ import Foundation
 /// Pace and speed both follow the rider's distance unit (`/km` or `/mi`, `km/h` or `mph`).
 enum RideHudMetrics {
     nonisolated enum Kind: Equatable, Sendable { case pace, speed }
+    nonisolated enum GpsSignal: Equatable, Sendable { case good, fair, poor }
+
+    /// Signal quality bucket for the compact GPS pill dot: green <= 15 m, amber <= 30 m, red > 30 m or unknown.
+    static func gpsSignal(_ accuracyMeters: Double?) -> GpsSignal {
+        guard let accuracyMeters, accuracyMeters.isFinite, accuracyMeters >= 0 else { return .poor }
+        if accuracyMeters <= 15 { return .good }
+        if accuracyMeters <= 30 { return .fair }
+        return .poor
+    }
 
     /// The figure and its average, without their label. `current` and `average` are bare numbers
     /// ("10:00", "24.5") beside `unit`; the accessibility values read whole ("10:00 /km").
@@ -194,11 +203,58 @@ nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
         let systemImage: String
         let style: Style
         let accessibilityLabel: String?
+        let gpsSignal: RideHudMetrics.GpsSignal?
+        let isBlinking: Bool
+        let isSlashed: Bool
+        let isIconOnly: Bool
+
+        init(
+            id: String,
+            text: String,
+            systemImage: String,
+            style: Style,
+            accessibilityLabel: String?,
+            gpsSignal: RideHudMetrics.GpsSignal? = nil,
+            isBlinking: Bool = false,
+            isSlashed: Bool = false,
+            isIconOnly: Bool = false
+        ) {
+            self.id = id
+            self.text = text
+            self.systemImage = systemImage
+            self.style = style
+            self.accessibilityLabel = accessibilityLabel
+            self.gpsSignal = gpsSignal
+            self.isBlinking = isBlinking
+            self.isSlashed = isSlashed
+            self.isIconOnly = isIconOnly
+        }
+    }
+
+    nonisolated struct LiveChipDisplay: Equatable, Sendable {
+        let personaSystemImage: String?
+        let ridersCount: Int?
+        let watchersCount: Int?
+        let fallbackText: String?
+        let accessibilityLabel: String
     }
 
     let statusPills: [Pill]
     let liveChip: Pill?
+    let liveChipDisplay: LiveChipDisplay?
     let powerSavePill: Pill?
+
+    init(
+        statusPills: [Pill],
+        liveChip: Pill?,
+        liveChipDisplay: LiveChipDisplay? = nil,
+        powerSavePill: Pill?
+    ) {
+        self.statusPills = statusPills
+        self.liveChip = liveChip
+        self.liveChipDisplay = liveChipDisplay
+        self.powerSavePill = powerSavePill
+    }
 
     static func resolve(
         trackingState: TrackingState,
@@ -216,7 +272,10 @@ nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
         activeLiveViewers: Int,
         isPowerSaveActive: Bool,
         liveRideChipText: String? = nil,
-        showBackToBroadcastPill: Bool = false
+        showBackToBroadcastPill: Bool = false,
+        liveRidePersona: RidePersona? = nil,
+        liveRideRiders: Int? = nil,
+        liveRideWatchers: Int? = nil
     ) -> ActiveRideMapStatusModel {
         var pills: [Pill] = []
 
@@ -241,48 +300,47 @@ nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
         } else {
             pills.append(Pill(
                 id: "gps_accuracy",
-                text: RideHudMetrics.gpsAccuracyLabel(gpsAccuracyMeters, unit: unit),
-                systemImage: "scope",
+                text: "GPS",
+                systemImage: "",
                 style: .neutral,
-                accessibilityLabel: nil
+                accessibilityLabel: RideHudMetrics.gpsAccuracyLabel(gpsAccuracyMeters, unit: unit),
+                gpsSignal: RideHudMetrics.gpsSignal(gpsAccuracyMeters)
             ))
         }
 
         if isAutoPaused {
             pills.append(Pill(
                 id: "auto_paused",
-                text: LocalizationHelper.localized("Auto Paused"),
+                text: "",
                 systemImage: "pause.fill",
-                style: .caution,
-                accessibilityLabel: nil
+                style: .highlight,
+                accessibilityLabel: LocalizationHelper.localized("Auto Paused"),
+                isBlinking: true,
+                isIconOnly: true
             ))
         } else if trackingState == .paused {
             pills.append(Pill(
                 id: "paused",
-                text: LocalizationHelper.localized("Paused"),
+                text: "",
                 systemImage: "pause.fill",
-                style: .caution,
-                accessibilityLabel: nil
-            ))
-        } else if autoPauseEnabled {
-            pills.append(Pill(
-                id: "auto_pause_armed",
-                text: LocalizationHelper.localized("Auto-pause"),
-                systemImage: "pause.circle",
-                style: .neutral,
-                accessibilityLabel: nil
+                style: .highlight,
+                accessibilityLabel: LocalizationHelper.localized("Paused"),
+                isBlinking: true,
+                isIconOnly: true
             ))
         }
 
-        if autoTripChainingEnabled {
-            pills.append(Pill(
-                id: "hands_free",
-                text: LocalizationHelper.localized("Hands-free"),
-                systemImage: "sparkles",
-                style: isCurrentRideAutoStarted ? .highlight : .neutral,
-                accessibilityLabel: nil
-            ))
-        }
+        pills.append(Pill(
+            id: "hands_free",
+            text: "",
+            systemImage: "scope",
+            style: isCurrentRideAutoStarted ? .highlight : .neutral,
+            accessibilityLabel: autoTripChainingEnabled
+                ? LocalizationHelper.localized("Hands-free")
+                : "\(LocalizationHelper.localized("Hands-free")), \(LocalizationHelper.localized("Off"))",
+            isSlashed: !autoTripChainingEnabled,
+            isIconOnly: true
+        ))
 
         if isOffline && !groupPresenceShown {
             pills.append(Pill(
@@ -294,30 +352,56 @@ nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
             ))
         }
 
+        let trimmedChipText = liveRideChipText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasChipText = trimmedChipText.map { !$0.isEmpty } ?? false
+        let normalizedRiders = (liveRideRiders ?? 0) > 0 ? liveRideRiders : nil
+        let normalizedWatchers: Int? = {
+            if let liveRideWatchers, liveRideWatchers > 0 { return liveRideWatchers }
+            if isLiveSharing && activeLiveViewers > 0 { return activeLiveViewers }
+            return nil
+        }()
+        let hasStructuredCounts = liveRideRiders != nil || liveRideWatchers != nil
+
         let liveChip: Pill?
-        if let liveRideChipText, !liveRideChipText.isEmpty {
+        let liveChipDisplay: LiveChipDisplay?
+        if hasStructuredCounts || hasChipText || isLiveSharing {
+            let accessibilityText: String
+            if let trimmedChipText, !trimmedChipText.isEmpty {
+                accessibilityText = trimmedChipText
+            } else if hasStructuredCounts {
+                let base = LocalizationHelper.localized("Live sharing")
+                var parts: [String] = []
+                if let r = normalizedRiders { parts.append("\(r)") }
+                if let w = normalizedWatchers { parts.append("\(w)") }
+                accessibilityText = parts.isEmpty ? base : "\(base) · \(parts.joined(separator: " · "))"
+            } else {
+                let base = LocalizationHelper.localized("Live sharing")
+                accessibilityText = activeLiveViewers > 0 ? "\(base) · \(activeLiveViewers)" : base
+            }
+
             liveChip = Pill(
-                id: "live_ride",
-                text: liveRideChipText,
+                id: (hasChipText || hasStructuredCounts) ? "live_ride" : "live_sharing",
+                text: accessibilityText,
                 systemImage: "antenna.radiowaves.left.and.right",
                 style: .highlight,
-                accessibilityLabel: nil
+                accessibilityLabel: accessibilityText
             )
-        } else if isLiveSharing {
-            let base = LocalizationHelper.localized("Live sharing")
-            let label = activeLiveViewers > 0 ? "\(base) · \(activeLiveViewers)" : base
-            liveChip = Pill(
-                id: "live_sharing",
-                text: label,
-                systemImage: "antenna.radiowaves.left.and.right",
-                style: .highlight,
-                accessibilityLabel: nil
+            let fallbackText: String? = (normalizedRiders != nil || normalizedWatchers != nil)
+                ? nil
+                : (hasChipText ? trimmedChipText : nil)
+            liveChipDisplay = LiveChipDisplay(
+                personaSystemImage: normalizedRiders != nil ? (liveRidePersona ?? .walk).systemImage : nil,
+                ridersCount: normalizedRiders,
+                watchersCount: normalizedWatchers,
+                fallbackText: fallbackText,
+                accessibilityLabel: accessibilityText
             )
         } else {
             liveChip = nil
+            liveChipDisplay = nil
         }
 
-        let powerSavePill: Pill? = (isLiveSharing || liveRideChipText != nil) && isPowerSaveActive
+        let powerSavePill: Pill? = (isLiveSharing || hasChipText || hasStructuredCounts) && isPowerSaveActive
             ? Pill(
                 id: "power_saving",
                 text: LocalizationHelper.localized("Power Saving"),
@@ -330,6 +414,7 @@ nonisolated struct ActiveRideMapStatusModel: Equatable, Sendable {
         return ActiveRideMapStatusModel(
             statusPills: pills,
             liveChip: liveChip,
+            liveChipDisplay: liveChipDisplay,
             powerSavePill: powerSavePill
         )
     }
