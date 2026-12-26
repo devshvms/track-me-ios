@@ -174,7 +174,12 @@ struct HomeView: View {
     }
 
     private func dismissTryHint() {
-        tryHintDismissed = true
+        // Animated, because the cards move up into the space the bubble kept free.
+        if reduceMotion {
+            tryHintDismissed = true
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) { tryHintDismissed = true }
+        }
         HomeViewStore().markTryHintShown()
     }
 
@@ -1114,7 +1119,9 @@ struct HomeView: View {
             rxLiveRide: liveRideOn,
             liveRideCountsLine: liveRideOn ? LiveRideHomeCopy.homeCardCounts(LiveRideManager.shared.state) : nil,
             liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
-            topBarClearance: showsHomeToggle ? 54 : 0,
+            // The pill (54), plus the "Try the 2027 home" bubble (32 + 6) while it shows, so the
+            // bubble covers no card (Product 26 Dec 16:07).
+            topBarClearance: showsHomeToggle ? (showsTryHint ? 54 + 38 : 54) : 0,
             onSelectWeekGoal: { nextGoal in
                 let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
                 classicWeekGoal = saved
