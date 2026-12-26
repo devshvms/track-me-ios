@@ -238,13 +238,27 @@ struct LiveSessionViewerView: View {
 
                 if watchView != .host, let you = watcher.coordinate {
                     Annotation(LocalizationHelper.localized("You"), coordinate: you) {
+                        // WatchYou / WatchAll: the dot in a grey halo, a white "You" pill beside it.
                         ZStack {
                             Circle().fill(Color.gray.opacity(0.28)).frame(width: 40, height: 40)
                             Circle().fill(Color.white).frame(width: 18, height: 18).shadow(radius: 1)
                             Circle().fill(Color(red: 0.12, green: 0.16, blue: 0.23)).frame(width: 12, height: 12)
                         }
-                        .accessibilityHidden(true)
+                        .overlay(alignment: .leading) {
+                            Text(LocalizationHelper.localized("You"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.12, green: 0.16, blue: 0.23))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white))
+                                .overlay(Capsule().stroke(Color.black.opacity(0.12), lineWidth: 1))
+                                .fixedSize()
+                                .offset(x: 42)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(LocalizationHelper.localized("You"))
                     }
+                    .annotationTitles(.hidden)
                 }
             }
             .mapStyle(.standard)
@@ -938,7 +952,7 @@ struct LiveSessionViewerView: View {
     private var locateButton: some View {
         Button(action: tapLocate) {
             ZStack {
-                Image(systemName: watchView == .both ? "viewfinder" : "scope")
+                Image(systemName: watchView == .both ? "dot.viewfinder" : "scope")
                     .font(.system(size: 22, weight: .semibold))
                 if watchView == .you {
                     Circle().frame(width: 7, height: 7)

@@ -61,6 +61,8 @@ final class LiveMapCameraTests: XCTestCase {
         for p in [host, me] {
             XCTAssertLessThanOrEqual(abs(p.latitude - c.center.latitude), c.span.latitudeDelta / 2)
             XCTAssertLessThanOrEqual(abs(p.longitude - c.center.longitude), c.span.longitudeDelta / 2)
+            // Room for the "You" pill: no point in the outer fifth on either side.
+            XCTAssertLessThanOrEqual(abs(p.longitude - c.center.longitude), c.span.longitudeDelta * 0.3)
         }
         XCTAssertNil(LiveWatchCamera.region(for: .you, host: host, you: nil))
         XCTAssertEqual(try XCTUnwrap(LiveWatchCamera.region(for: .both, host: host, you: nil)).center.latitude,

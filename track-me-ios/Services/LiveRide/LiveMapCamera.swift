@@ -73,6 +73,9 @@ enum LiveWatchCamera {
     }
 
     /// Where the camera goes for a view. Nil leaves it where it is (no fix yet).
+    /// C's extra width for the "You" pill drawn to the right of the dot.
+    static let youLabelRoom = 1.4
+
     static func region(for view: LiveWatchView, host: CLLocationCoordinate2D?,
                        you: CLLocationCoordinate2D?) -> MKCoordinateRegion? {
         switch view {
@@ -80,7 +83,11 @@ enum LiveWatchCamera {
         case .you: return you.map(LiveMapRegion.follow)
         case .both:
             let points = [host, you].compactMap { $0 }
-            return points.count == 2 ? LiveMapRegion.fit(points) : points.first.map(LiveMapRegion.follow)
+            guard points.count == 2 else { return points.first.map(LiveMapRegion.follow) }
+            // Wider than the plain fit, so the "You" pill beside the dot stays on screen (WatchAll).
+            var region = LiveMapRegion.fit(points)
+            region.span.longitudeDelta *= youLabelRoom
+            return region
         }
     }
 }

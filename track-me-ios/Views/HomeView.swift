@@ -309,8 +309,15 @@ struct HomeView: View {
                                 Haptics.selection()
                                 tapRideLocate()
                             } label: {
-                                Image(systemName: groupCameraOn && groupCameraView == .group ? "viewfinder" : "scope")
-                                    .trackMeMapControlStyle()
+                                // B: the board's blue viewfinder with a centre dot (RideGroup).
+                                Group {
+                                    if groupCameraOn && groupCameraView == .group {
+                                        Image(systemName: "dot.viewfinder").foregroundStyle(Color(hex: 0x29B6F6))
+                                    } else {
+                                        Image(systemName: "scope")
+                                    }
+                                }
+                                .trackMeMapControlStyle()
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(groupCameraHasGroup
