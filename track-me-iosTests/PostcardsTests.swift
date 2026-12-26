@@ -117,6 +117,7 @@ final class PostcardsTests: XCTestCase {
         let keys = ids.map(Postcards.nameKey) + [
             "postcardsTitle", "postcardCount", "postcardNew", "postcardShare", "postcardLockedA11y",
             "postcardPassedWalk", "postcardPassedRun", "postcardPassedRide", "postcardPassedDrive",
+            "postcardsAlbumSub", "postcardsSeeAll", "postcardsPrivacy", "postcardsNewTag",
         ]
         for code in ["en", "es", "fr", "de", "hi", "ja", "zh-Hans"] {
             for key in keys {
@@ -126,6 +127,14 @@ final class PostcardsTests: XCTestCase {
         }
         XCTAssertEqual(LocalizationHelper.localized("checkpoint_gate", localeCode: "en"), "Plains Gate")
         XCTAssertEqual(LocalizationHelper.localized("checkpoint_gate", localeCode: "de"), "Tor der Ebene")
+        // Product 12:08: the board's four texts, word for word.
+        XCTAssertEqual(LocalizationHelper.localized("postcardsAlbumSub", localeCode: "en"),
+                       "One for each place you pass in TrackMe World.")
+        XCTAssertEqual(LocalizationHelper.localized("postcardsSeeAll", localeCode: "en"), "See all postcards")
+        XCTAssertEqual(LocalizationHelper.localized("postcardsPrivacy", localeCode: "en"),
+                       "Imaginary places only. The picture never shows where you really went.")
+        XCTAssertEqual(LocalizationHelper.localized("postcardsNewTag", localeCode: "en"), "New")
+        XCTAssertEqual(LocalizationHelper.localized("postcardsNewTag", localeCode: "hi"), "नया")
     }
 
     func testPersonaWording() {

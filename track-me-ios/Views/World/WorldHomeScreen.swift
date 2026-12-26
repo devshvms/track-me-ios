@@ -124,6 +124,11 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
 
     let model: WorldHomeModel
     var actions: WorldHudActions
+    /// TASK-458: unlocked postcards with no picture yet. Once the World is up, it frames each
+    /// one in turn and the picture is kept (as Android's, one try per World).
+    var postcardTargets: [String] = []
+    var hasNewPostcard = false
+    @State private var attemptedPostcards: Set<String> = []
     @ViewBuilder let toggle: () -> Toggle
     @ViewBuilder let activityChip: () -> ActivityChip
     @ViewBuilder let startControl: () -> StartControl
@@ -131,12 +136,16 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
     init(controller: @autoclosure @escaping () -> WorldHostController,
          model: WorldHomeModel,
          actions: WorldHudActions,
+         postcardTargets: [String] = [],
+         hasNewPostcard: Bool = false,
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
         _controller = State(wrappedValue: controller())
         self.model = model
         self.actions = actions
+        self.postcardTargets = postcardTargets
+        self.hasNewPostcard = hasNewPostcard
         self.toggle = toggle
         self.activityChip = activityChip
         self.startControl = startControl
@@ -157,6 +166,7 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
                 weekLines: model.weekLines,
                 topCard: model.topCard,
                 actions: actions,
+                hasNewPostcard: hasNewPostcard,
                 toggle: toggle,
                 activityChip: activityChip,
                 startControl: startControl
@@ -182,6 +192,31 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
         .onChange(of: model.minutes) { _, minutes in
             controller.send(.setProgress(minutes: max(0, minutes), glowFromMinutes: nil))
         }
+        .task(id: PostcardSnapshotKey(ready: worldReady && scenePhase == .active, targets: postcardTargets)) {
+            await takePostcardPictures()
+        }
+    }
+
+    private var worldReady: Bool {
+        if case .ready = controller.state.phase { return hostFallback == nil }
+        return false
+    }
+
+    /// Frames each missing postcard in the live World, one at a time, after the World settles.
+    private func takePostcardPictures() async {
+        guard worldReady, scenePhase == .active else { return }
+        let targets = postcardTargets.filter { !attemptedPostcards.contains($0) }
+        guard !targets.isEmpty else { return }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let store = PostcardStore()
+        for id in targets {
+            guard !Task.isCancelled, worldReady else { return }
+            attemptedPostcards.insert(id)
+            if let url = await controller.snapshot(width: Postcards.snapshotWidth, height: Postcards.snapshotHeight,
+                                                   checkpoint: id, within: 4) {
+                _ = store.savePicture(dataURL: url, for: id)
+            }
+        }
     }
 
     private var hostFallback: String? {
@@ -194,6 +229,11 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
         WorldFallbackPolicy.shownReason(host: hostFallback, phase: controller.state.phase)
     }
 
+}
+
+private struct PostcardSnapshotKey: Equatable {
+    let ready: Bool
+    let targets: [String]
 }
 
 /// The plain sky behind everything until TASK-459's 2.5D art lands: the World page's own

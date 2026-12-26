@@ -85,13 +85,16 @@ final class WorldHudTests: XCTestCase {
     }
 
     func testRenderedHudForVisualReview() throws {
-        for (name, minutes, lang) in [("hud-en-day0", 0.0, "en"), ("hud-de-desert", 2600.0, "de"), ("hud-hi-summit", 9000.0, "hi")] {
+        // The desert one also shows TASK-458's new-postcard dot on the level badge.
+        for (name, minutes, lang, newPostcard) in [("hud-en-day0", 0.0, "en", false), ("hud-de-desert-new-postcard", 2600.0, "de", true),
+                                                   ("hud-hi-summit", 9000.0, "hi", false)] {
             let view = WorldHudView(
                 content: content(minutes, week: (1, 3), lang: lang),
                 lastTrip: WorldTripPostcard(kicker: "Last trip · Sun", title: "Walk · 3.2 km", accessibilityLabel: "Walk, 3.2 km, Sunday"),
                 weekLines: ["24.6 km", "1 h 42 moving"],
                 topCard: WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
                                       actionTitle: "Watch", accessibilityLabel: "Your December recap is ready"),
+                hasNewPostcard: newPostcard,
                 toggle: {
                     HStack(spacing: 4) {
                         Text(verbatim: "2026").padding(.horizontal, 16).frame(minHeight: 44)

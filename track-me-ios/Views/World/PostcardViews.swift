@@ -32,16 +32,22 @@ struct PostcardAlbumSection: View {
     let onSelect: (PostcardState) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(LocalizationHelper.localized("postcardsTitle"))
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text(Self.countText(unlocked: Postcards.unlockedCount(states), total: states.count))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(LocalizationHelper.localized("postcardsTitle"))
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Text(Self.countText(unlocked: Postcards.unlockedCount(states), total: states.count))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Text(LocalizationHelper.localized("postcardsAlbumSub"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
             // 23 tiles: a plain grid (a lazy one draws nothing in renders and saves nothing here).
             VStack(spacing: 10) {
@@ -58,6 +64,8 @@ struct PostcardAlbumSection: View {
                             Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                         }
                     }
+                    // Every tile in a row takes the tallest one's height, as on the board.
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -101,20 +109,24 @@ private struct PostcardTile: View {
             .compactMap { $0 }.joined(separator: ", ")
         return Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    PostcardPalette.sky
-                    if let image = picture ?? fallback {
-                        Image(uiImage: image).resizable().scaledToFill()
+                // A square picture: the shape sets the size, the image only fills it.
+                Rectangle()
+                    .fill(PostcardPalette.sky)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image = picture ?? fallback {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        }
                     }
-                    Text("\(state.number)")
-                        .font(.caption2.weight(.bold).monospacedDigit())
-                        .foregroundStyle(PostcardPalette.ink)
-                        .frame(minWidth: 22, minHeight: 22)
-                        .background(PostcardPalette.cream, in: Circle())
-                        .padding(6)
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        Text("\(state.number)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(PostcardPalette.ink)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(PostcardPalette.cream, in: Circle())
+                            .padding(6)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 Text(name)
                     .font(.caption.weight(.semibold))
@@ -131,13 +143,17 @@ private struct PostcardTile: View {
             )
             .overlay(alignment: .topTrailing) {
                 if !state.seen {
-                    // Android's unseen dot (there's no short "New" string; the spoken label says
+                    // The board's "New" tag, centred on the top edge (the spoken label says
                     // "New postcard").
-                    Circle()
-                        .fill(PostcardPalette.gold)
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().stroke(PostcardPalette.cream, lineWidth: 2))
-                        .offset(x: 3, y: -3)
+                    Text(LocalizationHelper.localized("postcardsNewTag"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(PostcardPalette.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(PostcardPalette.gold, in: Capsule())
+                        .padding(.trailing, 4)
+                        .offset(y: -10)
                         .accessibilityHidden(true)
                 }
             }
@@ -155,7 +171,7 @@ private struct PostcardTile: View {
 
     private var locked: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return VStack(spacing: 6) {
+        let content = VStack(spacing: 6) {
             if state.isNext {
                 ZStack {
                     Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 3)
@@ -182,22 +198,27 @@ private struct PostcardTile: View {
             }
         }
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
-        .aspectRatio(0.86, contentMode: .fit)
-        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(colorScheme == .dark ? 0.6 : 1), in: shape)
-        .overlay(
-            shape.stroke(state.isNext ? PostcardPalette.gold.opacity(0.7) : Color.secondary.opacity(0.35),
-                         style: StrokeStyle(lineWidth: state.isNext ? 1.5 : 1, dash: state.isNext ? [] : [4, 3]))
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.isNext
-            ? Postcards.lockedAccessibilityLabel(state) + ", " + PostcardAlbumSection.minutesToGoText(state.minutesToGo)
-            : Postcards.lockedAccessibilityLabel(state))
+        // The tile's own shape sets its size (close to an unlocked tile's), and a row with an
+        // unlocked tile stretches it to match.
+        return Rectangle()
+            .fill(Color.clear)
+            .aspectRatio(0.84, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay { content }
+            .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(colorScheme == .dark ? 0.6 : 1), in: shape)
+            .overlay(
+                shape.stroke(state.isNext ? PostcardPalette.gold.opacity(0.7) : Color.secondary.opacity(0.35),
+                             style: StrokeStyle(lineWidth: state.isNext ? 1.5 : 1, dash: state.isNext ? [] : [4, 3]))
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(state.isNext
+                ? Postcards.lockedAccessibilityLabel(state) + ", " + PostcardAlbumSection.minutesToGoText(state.minutesToGo)
+                : Postcards.lockedAccessibilityLabel(state))
     }
 }
 
-/// A postcard opened full screen: the framed card, Share and Close. Opening one marks it seen and
-/// sends `postcard_viewed`; sharing sends `postcard_shared` (only `checkpoint_index`).
+/// A postcard opened full screen: the framed card, Share, See all and Close. Opening one marks it
+/// seen and sends `postcard_viewed`; sharing sends `postcard_shared` (only `checkpoint_index`).
 struct PostcardDetailView: View {
     let state: PostcardState
     let total: Int
@@ -208,6 +229,8 @@ struct PostcardDetailView: View {
     var track: (HomeViewTelemetryEvent) -> Void = { TelemetryManager.shared.trackHomeView($0) }
     /// A framed card made ahead (renders and previews, which never run `.task`).
     var preRendered: UIImage? = nil
+    /// "See all postcards": opens the album. From the album itself, closing already shows it.
+    var onSeeAll: (() -> Void)? = nil
     let onClose: () -> Void
 
     @State private var rendered: UIImage?
@@ -285,6 +308,20 @@ struct PostcardDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(framed == nil)
+
+                Button(action: onSeeAll ?? onClose) {
+                    Text(LocalizationHelper.localized("postcardsSeeAll"))
+                        .font(.headline)
+                        .foregroundStyle(PostcardPalette.shareBlue)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+
+                Text(LocalizationHelper.localized("postcardsPrivacy"))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
