@@ -25,6 +25,29 @@ final class LiveRideSharePresentationTests: XCTestCase {
         return (showsSwitch, showsDuration, action, label, enabled)
     }
 
+    func testLetFriendsJoinShowsBeforeAStartThatGoesLive() {
+        // Product, 26 Dec 23:50: as on Android, the setup screen has "Let friends join".
+        let idle = LiveRideState()
+        let goesLive = LiveRideSharePresentation(state: idle, activity: .cycle, isAuthenticated: true,
+                                                 isRecordingActive: false, offersRideWithoutLive: true,
+                                                 shareLiveEnabled: true, localeCode: "en")
+        XCTAssertTrue(goesLive.showsLetJoinAtSetup)
+        XCTAssertEqual(goesLive.letJoinLabel, "Let friends join")
+        XCTAssertEqual(goesLive.letJoinSubtitle, "Off means watching only")
+        let recording = LiveRideSharePresentation(state: idle, activity: .cycle, isAuthenticated: true,
+                                                  isRecordingActive: true, offersRideWithoutLive: false,
+                                                  shareLiveEnabled: false, localeCode: "en")
+        XCTAssertTrue(recording.showsLetJoinAtSetup, "Go live always goes live")
+        let rideOnly = LiveRideSharePresentation(state: idle, activity: .cycle, isAuthenticated: true,
+                                                 isRecordingActive: false, offersRideWithoutLive: true,
+                                                 shareLiveEnabled: false, localeCode: "en")
+        XCTAssertFalse(rideOnly.showsLetJoinAtSetup, "a ride without live has nobody to join")
+        let live = LiveRideSharePresentation(state: active(), activity: .cycle, isAuthenticated: true,
+                                             isRecordingActive: true, offersRideWithoutLive: false,
+                                             shareLiveEnabled: true, localeCode: "en")
+        XCTAssertFalse(live.showsLetJoinAtSetup, "a live ride has it on its board instead")
+    }
+
     func testAnActiveHostSeesCountsTheLinkAndStop() {
         let p = LiveRideSharePresentation(state: active(), activity: .cycle, isAuthenticated: true,
                                           isRecordingActive: true, offersRideWithoutLive: false,

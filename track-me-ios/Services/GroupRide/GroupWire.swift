@@ -170,6 +170,8 @@ enum GroupWire {
         let wrappedToken: String?
         let encryptedMeta: String?
         let joinCode: String?
+        /// TASK-467: the live share a paired Live ride group belongs to; nil for a plain group.
+        var liveSessionId: String? = nil
     }
 
     struct SyncResult: Equatable {
@@ -219,7 +221,8 @@ enum GroupWire {
             expiresAtMillis: try millis(json, "expiresAt"),
             wrappedToken: nonEmpty(json["wrappedToken"] as? String),
             encryptedMeta: nonEmpty(json["meta"] as? String),
-            joinCode: nonEmpty(json["joinCode"] as? String)
+            joinCode: nonEmpty(json["joinCode"] as? String),
+            liveSessionId: nonEmpty(json["liveSessionId"] as? String)
         )
     }
 

@@ -113,9 +113,13 @@ class LiveSharingManager {
         durationMinutes: Int?,
         username: String?,
         watcherUids: [String] = [],
-        notifyWatchersOnEnd: Bool = true
+        notifyWatchersOnEnd: Bool = true,
+        liveRide: [String: Any]? = nil
     ) -> [String: Any] {
         var body: [String: Any] = [:]
+        if let liveRide {
+            body["liveRide"] = liveRide
+        }
         if let dur = durationMinutes {
             body["durationMinutes"] = dur
         }
@@ -136,6 +140,31 @@ class LiveSharingManager {
             body["notifyWatchersOnEnd"] = notifyWatchersOnEnd
         }
         return body
+    }
+
+    /// TASK-467: the `liveRide` object of a paired start, as Android's `PairedStartRequest`. The
+    /// relay creates the Live ride group with the session, so the link and the group always match.
+    /// Every value but `activity` and `joinCode` is opaque here: a hash and three sealed envelopes.
+    static func buildLiveRidePair(activity: String, tokenHash: String, joinCode: String,
+                                  wrappedToken: String, meta: String, roster: String) -> [String: Any] {
+        [
+            "activity": activity,
+            "tokenHash": tokenHash,
+            "joinCode": joinCode,
+            "wrappedToken": wrappedToken,
+            "meta": meta,
+            "roster": roster,
+        ]
+    }
+
+    /// The group a paired start created (`groupId`, `joinCode` next to the session); nil for a plain
+    /// start.
+    static func parsePairedStart(data: Data) -> (groupId: String, joinCode: String?)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let groupId = (json["groupId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !groupId.isEmpty else { return nil }
+        let code = (json["joinCode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (groupId, (code?.isEmpty ?? true) ? nil : code)
     }
 
     static func buildStopRequestBody(
@@ -312,9 +341,11 @@ class LiveSharingManager {
         isLiveSharePrimary: Bool = false,
         sharedWatcherNames: [String] = [],
         notifyWatchersOnEnd: Bool = true,
+        liveRide: [String: Any]? = nil,
         completion: ((Result<String, LiveShareStartError>) -> Void)? = nil
     ) {
         guard !isActive, !isStarting else { completion?(.failure(.alreadyActive)); return }
+        lastPairedStart = nil
         guard Auth.auth().currentUser != nil else {
             ToastManager.shared.show(
                 message: LocalizationHelper.localized("Sign in to share your live location."),
@@ -336,7 +367,8 @@ class LiveSharingManager {
             durationMinutes: durationMinutes,
             username: Auth.auth().currentUser?.displayName,
             watcherUids: watcherUids,
-            notifyWatchersOnEnd: notifyWatchersOnEnd
+            notifyWatchersOnEnd: notifyWatchersOnEnd,
+            liveRide: liveRide
         )
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -415,7 +447,12 @@ class LiveSharingManager {
                 }
 
                 if let parsed = Self.parseStartResponse(data: data, defaultDurationMinutes: durationMinutes) {
+                    let paired = liveRide == nil ? nil : Self.parsePairedStart(data: data)
                     DispatchQueue.main.async {
+                        if let paired {
+                            self.lastPairedStart = PairedLiveShareStart(
+                                sessionId: parsed.sessionId, groupId: paired.groupId, joinCode: paired.joinCode)
+                        }
                         let startedAt = Date()
                         self.sessionId = parsed.sessionId
                         self.shareLink = parsed.shareLink
@@ -473,14 +510,19 @@ class LiveSharingManager {
         watcherUids: [String] = [],
         isLiveSharePrimary: Bool = false,
         sharedWatcherNames: [String] = [],
-        notifyWatchersOnEnd: Bool = true
+        notifyWatchersOnEnd: Bool = true,
+        liveRide: [String: Any]? = nil
     ) async -> Result<String, LiveShareStartError> {
         await withCheckedContinuation { continuation in
             startSession(durationMinutes: durationMinutes, stopOnRideEnd: stopOnRideEnd, watcherUids: watcherUids,
                          isLiveSharePrimary: isLiveSharePrimary, sharedWatcherNames: sharedWatcherNames,
-                         notifyWatchersOnEnd: notifyWatchersOnEnd) { continuation.resume(returning: $0) }
+                         notifyWatchersOnEnd: notifyWatchersOnEnd, liveRide: liveRide) { continuation.resume(returning: $0) }
         }
     }
+
+    /// TASK-467: what the last paired start created, read by `PairedLiveRideBackend` right after
+    /// `startSessionAndWait` returns. Nil after a plain start.
+    private(set) var lastPairedStart: PairedLiveShareStart?
 
     /// What a Live ride reads from the live share (`LiveRideMerge`).
     var liveRideSnapshot: LiveShareSnapshot {
@@ -1038,4 +1080,11 @@ enum LiveShareError {
         }
         return LocalizationHelper.localized("Unable to connect to live share service. Please check your network connection.")
     }
+}
+
+/// TASK-467: the group a paired `POST /api/track/start` created with the session.
+struct PairedLiveShareStart: Equatable {
+    let sessionId: String
+    let groupId: String
+    let joinCode: String?
 }
