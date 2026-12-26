@@ -60,6 +60,18 @@ final class RideHudMetricsTests: XCTestCase {
         XCTAssertEqual(ride.current, String(format: "%.1f", locale: Locale.current, 0.0), "a negative speed from Core Location reads 0")
     }
 
+    func testGpsSignalThresholds() {
+        XCTAssertEqual(RideHudMetrics.gpsSignal(0), .good)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(6.2), .good)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(15.0), .good)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(15.1), .fair)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(30.0), .fair)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(30.1), .poor)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(nil), .poor)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(-1), .poor)
+        XCTAssertEqual(RideHudMetrics.gpsSignal(.nan), .poor)
+    }
+
     func testGpsPillShowsTheAccuracyWhenKnown() {
         XCTAssertEqual(RideHudMetrics.gpsAccuracyLabel(nil, unit: .metric), "GPS")
         XCTAssertEqual(RideHudMetrics.gpsAccuracyLabel(-1, unit: .metric), "GPS", "Core Location's 'invalid'")
@@ -96,12 +108,23 @@ final class RideHudMetricsTests: XCTestCase {
             isLiveSharing: true,
             activeLiveViewers: 3,
             isPowerSaveActive: true,
-            liveRideChipText: "2 walking · 3 watching"
+            liveRideChipText: "2 walking · 3 watching",
+            liveRidePersona: .walk,
+            liveRideRiders: 2,
+            liveRideWatchers: 3
         )
-        XCTAssertEqual(healthy.statusPills.map(\.id), ["gps_accuracy", "auto_pause_armed", "hands_free", "offline_shield"])
-        XCTAssertEqual(healthy.statusPills[0].text, "GPS ±7 m")
-        XCTAssertEqual(healthy.statusPills[2].style, .highlight)
+        XCTAssertEqual(healthy.statusPills.map(\.id), ["gps_accuracy", "hands_free", "offline_shield"])
+        XCTAssertEqual(healthy.statusPills[0].text, "GPS")
+        XCTAssertEqual(healthy.statusPills[0].gpsSignal, .good)
+        XCTAssertEqual(healthy.statusPills[0].accessibilityLabel, "GPS ±7 m")
+        XCTAssertEqual(healthy.statusPills[1].style, .highlight)
+        XCTAssertFalse(healthy.statusPills[1].isSlashed)
+        XCTAssertTrue(healthy.statusPills[1].isIconOnly)
         XCTAssertEqual(healthy.liveChip?.text, "2 walking · 3 watching")
+        XCTAssertEqual(healthy.liveChipDisplay?.personaSystemImage, RidePersona.walk.systemImage)
+        XCTAssertEqual(healthy.liveChipDisplay?.ridersCount, 2)
+        XCTAssertEqual(healthy.liveChipDisplay?.watchersCount, 3)
+        XCTAssertEqual(healthy.liveChipDisplay?.accessibilityLabel, "2 walking · 3 watching")
         XCTAssertEqual(healthy.powerSavePill?.id, "power_saving")
 
         let gpsLostAutoPaused = ActiveRideMapStatusModel.resolve(
@@ -120,10 +143,14 @@ final class RideHudMetricsTests: XCTestCase {
             activeLiveViewers: 0,
             isPowerSaveActive: false
         )
-        XCTAssertEqual(gpsLostAutoPaused.statusPills.map(\.id), ["gps_lost", "auto_paused"])
+        XCTAssertEqual(gpsLostAutoPaused.statusPills.map(\.id), ["gps_lost", "auto_paused", "hands_free"])
         XCTAssertEqual(gpsLostAutoPaused.statusPills[0].style, .error)
-        XCTAssertEqual(gpsLostAutoPaused.statusPills[1].style, .caution)
+        XCTAssertTrue(gpsLostAutoPaused.statusPills[1].isBlinking)
+        XCTAssertTrue(gpsLostAutoPaused.statusPills[1].isIconOnly)
+        XCTAssertTrue(gpsLostAutoPaused.statusPills[2].isSlashed)
+        XCTAssertTrue(gpsLostAutoPaused.statusPills[2].isIconOnly)
         XCTAssertNil(gpsLostAutoPaused.liveChip)
+        XCTAssertNil(gpsLostAutoPaused.liveChipDisplay)
         XCTAssertNil(gpsLostAutoPaused.powerSavePill)
     }
 

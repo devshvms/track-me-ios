@@ -2118,6 +2118,88 @@ internal struct RideStatAccessibilityDescriptor: Equatable {
     let value: String
 }
 
+/// Reusable Live ride Share / Active pill matching `#artboard-Ride` (56 pt height).
+/// Off: solid green capsule with icon + "Share". On: dark navy-blue capsule with concentric `#29B6F6` ripple rings.
+struct LiveRideSharePill: View {
+    let isLive: Bool
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ripplePhase = false
+
+    var body: some View {
+        Button {
+            guard !isDisabled else { return }
+            Haptics.impact(.light)
+            action()
+        } label: {
+            Group {
+                if isLive {
+                    ZStack {
+                        Capsule()
+                            .stroke(
+                                Color(hex: 0x29B6F6).opacity(reduceMotion ? 0.35 : (ripplePhase ? 0.18 : 0.45)),
+                                lineWidth: 2
+                            )
+                        Capsule()
+                            .fill(Color(hex: 0x10283A))
+                            .padding(3)
+                        Capsule()
+                            .stroke(Color(hex: 0x29B6F6).opacity(0.9), lineWidth: 1.5)
+                            .padding(3)
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x29B6F6))
+                    }
+                    .frame(width: 104, height: 56)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.badge.plus")
+                            .font(.system(size: 15, weight: .bold))
+                        Text(LocalizationHelper.localized("Share"))
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 104, minHeight: 56)
+                    .frame(height: 56)
+                    .background(Color(hex: 0x16A34A), in: Capsule())
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1.0)
+        .accessibilityLabel(LocalizationHelper.localized(isLive ? "Live sharing" : "Share"))
+        .accessibilityHint(LocalizationHelper.localized("Live sharing actions"))
+        .onAppear {
+            startRippleIfNeeded()
+        }
+        .onChange(of: isLive) { _, _ in
+            startRippleIfNeeded()
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            startRippleIfNeeded()
+        }
+    }
+
+    private func startRippleIfNeeded() {
+        guard isLive, !reduceMotion else {
+            ripplePhase = false
+            return
+        }
+        ripplePhase = false
+        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+            ripplePhase = true
+        }
+    }
+}
+
 struct ActiveRideHUD: View {
     let trackingState: TrackingState
     let persona: RidePersona
@@ -2151,8 +2233,10 @@ struct ActiveRideHUD: View {
     let onCopyLink: () -> Void
     let onShareAuthRequired: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isTouchLocked: Bool = false
-    @ScaledMetric(relativeTo: .title2) private var largeValueSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .largeTitle) private var heroValueSize: CGFloat = 34
 
     private var isPaused: Bool {
         trackingState == .paused || trackingState == .gpsLost || trackingState == .storageLow
@@ -2180,59 +2264,39 @@ struct ActiveRideHUD: View {
         return "\(resolvedAvgValue) \(speedUnit)"
     }
 
+    private var headerLineText: String {
+        let name = LocalizationHelper.localized(persona.displayName)
+        if let startText = RideHudMetrics.formatStartTimeLabel(rideStartTime) {
+            return "\(name) · \(startText)"
+        }
+        return name
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-            // Row 1: Activity + start time on the left; 48 pt Share + Lock icon buttons on the right (§15).
+        VStack(spacing: 12) {
+            // Row 1: Single-line "Walk · Started 8:15 AM" on the left; Lock icon on the right (`#artboard-Ride`).
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: persona.systemImage)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(BrandColor.primary)
-                        .frame(width: 34, height: 34)
-                        .background(BrandColor.primary.opacity(0.14), in: Circle())
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(LocalizationHelper.localized(persona.displayName))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let startText = RideHudMetrics.formatStartTimeLabel(rideStartTime) {
-                            Text(startText)
-                                .font(.caption2)
-                                .foregroundStyle(BrandColor.cardSecondaryText)
-                                .lineLimit(1)
-                        }
-                    }
+                    Text(headerLineText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let onOpenLiveRideSheet {
-                    Button {
-                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) {
-                            onOpenLiveRideSheet()
-                        }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(liveRideActive ? BrandColor.navy900 : .primary)
-                            .frame(width: 48, height: 48)
-                            .background(
-                                liveRideActive ? AnyShapeStyle(BrandColor.cyanBright) : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
-                                in: Circle()
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isTouchLocked)
-                    .opacity(isTouchLocked ? 0.4 : 1.0)
-                    .accessibilityLabel(LocalizationHelper.localized("Live sharing actions"))
-                } else {
+                if onOpenLiveRideSheet == nil {
                     LiveShareActionDrawer(
                         isActive: isLiveSharing,
                         isStarting: isLiveShareStarting,
                         isAuthenticated: isLiveShareAuthenticated,
                         activeViewers: activeLiveViewers,
-                        compactSize: 48,
+                        compactSize: 44,
                         isDisabled: isTouchLocked,
                         onStart: {
                             if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStartShare() }
@@ -2259,14 +2323,16 @@ struct ActiveRideHUD: View {
                         isTouchLocked = true
                     }
                 } label: {
-                    Image(systemName: isTouchLocked ? "lock.fill" : "lock.open.fill")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(isTouchLocked ? BrandColor.onWarning : .primary)
-                        .frame(width: 48, height: 48)
-                        .background(
-                            isTouchLocked ? BrandColor.warning : Color(uiColor: .secondarySystemGroupedBackground),
-                            in: Circle()
-                        )
+                    Image(systemName: isTouchLocked ? "lock.fill" : "lock")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isTouchLocked ? BrandColor.onWarning : .primary.opacity(0.85))
+                        .frame(width: 44, height: 44)
+                        .background {
+                            if isTouchLocked {
+                                Circle().fill(BrandColor.warning)
+                            }
+                        }
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isTouchLocked)
@@ -2274,21 +2340,17 @@ struct ActiveRideHUD: View {
             }
             .zIndex(20)
 
-            // Row 2: Duration and Distance, large (§15).
-            HStack(alignment: .top, spacing: 12) {
+            // Row 2: Duration and Distance, large figures over subtle labels (`#artboard-Ride`).
+            HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizationHelper.localized("Duration"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(BrandColor.cardSecondaryText)
-                        .lineLimit(1)
                     Text(duration)
-                        .font(.system(size: min(largeValueSize, 32), weight: .heavy, design: .rounded).monospacedDigit())
+                        .font(.system(size: min(heroValueSize, 40), weight: .heavy, design: .rounded).monospacedDigit())
                         .contentTransition(.numericText())
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(LocalizationHelper.formatted("Total %@", elapsedDuration))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(BrandColor.cardSecondaryText)
+                        .minimumScaleFactor(0.7)
+                    Text(LocalizationHelper.localized("Duration"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2297,21 +2359,15 @@ struct ActiveRideHUD: View {
                 .accessibilityValue("\(duration), \(LocalizationHelper.formatted("Total %@", elapsedDuration))")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizationHelper.localized("Distance"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(BrandColor.cardSecondaryText)
+                    Text(distanceValue)
+                        .font(.system(size: min(heroValueSize, 40), weight: .heavy, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
                         .lineLimit(1)
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(distanceValue)
-                            .font(.system(size: min(largeValueSize, 32), weight: .heavy, design: .rounded).monospacedDigit())
-                            .contentTransition(.numericText())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(distanceUnit)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(BrandColor.cardSecondaryText)
-                            .lineLimit(1)
-                    }
+                        .minimumScaleFactor(0.7)
+                    Text(distanceUnit)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
@@ -2319,51 +2375,21 @@ struct ActiveRideHUD: View {
                 .accessibilityValue(distanceAccessibilityValue)
             }
 
-            Divider()
-
-            // Row 3: Pace (Walk/Run) or Speed (Cycle/Bike/Car/Auto), with average. Never both (§15).
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(primaryMetricLabel)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(BrandColor.cardSecondaryText)
-                        .lineLimit(1)
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text(speedValue)
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .contentTransition(.numericText())
-                            .lineLimit(1)
-                        Text(speedUnit)
-                            .font(.caption2)
-                            .foregroundStyle(BrandColor.cardSecondaryText)
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(primaryMetricLabel)
-                .accessibilityValue(speedAccessibilityValue)
-
-                Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(averageMetricLabel)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(BrandColor.cardSecondaryText)
-                        .lineLimit(1)
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text(resolvedAvgValue)
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .contentTransition(.numericText())
-                            .lineLimit(1)
-                        Text(speedUnit)
-                            .font(.caption2)
-                            .foregroundStyle(BrandColor.cardSecondaryText)
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(averageMetricLabel)
-                .accessibilityValue(resolvedAvgA11yValue)
+            // Row 3: Inline Pace/Avg (Walk/Run) or Speed/Avg (Cycle/Bike/Car/Auto). Never both (§15).
+            // At accessibility text sizes, stack label under value so figures never truncate.
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                secondaryMetricItem(
+                    value: speedValue,
+                    label: "\(primaryMetricLabel) \(speedUnit)",
+                    accessibilityLabel: primaryMetricLabel,
+                    accessibilityValue: speedAccessibilityValue
+                )
+                secondaryMetricItem(
+                    value: resolvedAvgValue,
+                    label: "\(averageMetricLabel) \(speedUnit)",
+                    accessibilityLabel: averageMetricLabel,
+                    accessibilityValue: resolvedAvgA11yValue
+                )
             }
 
             if showsStationaryHint {
@@ -2383,19 +2409,32 @@ struct ActiveRideHUD: View {
                     .frame(maxWidth: .infinity)
             }
 
-            // Row 4: Pause and "Slide to finish" side by side, in today's slider style (§15).
+            // Row 4: Seamless split Pause/Stop slider + LiveRideSharePill (`#artboard-Ride`).
             ZStack {
-                UnifiedPauseStopSlider(
-                    isPaused: isPaused,
-                    isDisabled: isTouchLocked,
-                    stopResetToken: stopResetToken,
-                    onPauseToggle: {
-                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onPauseToggle() }
-                    },
-                    onStop: {
-                        if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStop() }
+                HStack(spacing: 10) {
+                    UnifiedPauseStopSlider(
+                        isPaused: isPaused,
+                        isDisabled: isTouchLocked,
+                        stopResetToken: stopResetToken,
+                        onPauseToggle: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onPauseToggle() }
+                        },
+                        onStop: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStop() }
+                        }
+                    )
+
+                    if let onOpenLiveRideSheet {
+                        LiveRideSharePill(
+                            isLive: liveRideActive || isLiveSharing,
+                            isDisabled: isTouchLocked
+                        ) {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) {
+                                onOpenLiveRideSheet()
+                            }
+                        }
                     }
-                )
+                }
                 .opacity(isTouchLocked ? 0.35 : 1.0)
                 .disabled(isTouchLocked)
 
@@ -2407,16 +2446,71 @@ struct ActiveRideHUD: View {
                     })
                 }
             }
-            .frame(height: 54)
+            .frame(height: 56)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            colorScheme == .dark ? Color(hex: 0x161B22) : Color(uiColor: .systemBackground),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(.white.opacity(0.18), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08),
+                    lineWidth: 1
+                )
         }
-        .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 8)
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14),
+            radius: 16,
+            x: 0,
+            y: 8
+        )
+    }
+
+    @ViewBuilder
+    private func secondaryMetricItem(
+        value: String,
+        label: String,
+        accessibilityLabel: String,
+        accessibilityValue: String
+    ) -> some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(value)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.72)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(value)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
     }
 }
 
@@ -2745,41 +2839,40 @@ struct UnifiedPauseStopSlider: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let spacing: CGFloat = 10
-            let available = max(0, proxy.size.width - spacing)
-            let pauseWidth = available * 0.36
-            let stopTrackWidth = available - pauseWidth
+            let totalWidth = max(0, proxy.size.width)
+            let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
+            let pauseWidth = max(56, totalWidth - redWidth)
 
-            HStack(spacing: spacing) {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(hex: 0x29B6F6))
+
                 Button {
                     guard controlsEnabled else { return }
                     Haptics.impact(.medium)
                     onPauseToggle()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                            .font(.subheadline.bold())
-                        Text(LocalizationHelper.localized(isPaused ? "Resume" : "Pause"))
-                            .font(.footnote.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                    .foregroundStyle(BrandColor.onPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(width: pauseWidth, height: 54)
-                    .background(BrandColor.primaryFill, in: Capsule())
-                    .contentShape(Capsule())
+                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x0A1924))
+                        .frame(width: pauseWidth, height: 56)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!controlsEnabled)
                 .accessibilityLabel(LocalizationHelper.localized(isPaused ? "Resume tracking" : "Pause tracking"))
 
-                stopTrack(trackWidth: stopTrackWidth)
-                    .frame(width: stopTrackWidth, height: 54)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    stopTrack(trackWidth: redWidth)
+                        .frame(width: redWidth, height: 56)
+                }
             }
+            .frame(width: totalWidth, height: 56)
+            .clipShape(Capsule())
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 54)
+        .frame(height: 56)
         .onChange(of: isDisabled) { _, disabled in
             if disabled { cancelPendingStop() }
         }
@@ -2793,11 +2886,11 @@ struct UnifiedPauseStopSlider: View {
     }
 
     private func stopTrack(trackWidth: CGFloat) -> some View {
-        let thumbWidth: CGFloat = 68
+        let thumbWidth: CGFloat = 76
         let maxSlide = max(1, trackWidth - thumbWidth)
 
         return ZStack(alignment: .trailing) {
-            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : BrandColor.destructive)
+            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : Color(hex: 0xE53935))
 
             if stopState.isPendingStop {
                 Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
@@ -2807,28 +2900,18 @@ struct UnifiedPauseStopSlider: View {
                     .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                Text(LocalizationHelper.localized("Slide to finish"))
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.65)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 12)
-                    .padding(.trailing, thumbWidth)
-
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: "chevron.left.2")
-                        .font(.caption.bold())
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
                     Image(systemName: "stop.fill")
-                        .font(.body.bold())
-                        .foregroundStyle(BrandColor.destructive)
-                        .frame(width: 40, height: 40)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color(hex: 0xE53935))
+                        .frame(width: 46, height: 46)
                         .background(.white, in: Circle())
                 }
-                .frame(width: thumbWidth, height: 54)
-                .padding(.trailing, 4)
+                .padding(.trailing, 5)
+                .frame(height: 56)
                 .offset(x: dragOffset)
                 .contentShape(Capsule())
                 .gesture(
