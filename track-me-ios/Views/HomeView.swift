@@ -95,6 +95,8 @@ struct HomeView: View {
     @Bindable private var trustedWatchers = TrustedWatchersManager.shared
     @Environment(\.openURL) private var openURL
     @State private var liveShareSharePayload: LiveShareSharePayload?
+    /// TASK-468: the share items for an open Live ride sheet, which presents them itself.
+    @State private var liveRideSharePayload: ShareSheetPayload?
     @State private var pendingAutoShareOnLinkReady: Bool = false
     @State private var isCreatingWatcherInvite: Bool = false
     @State private var showGroupSheet = false
@@ -1090,8 +1092,20 @@ struct HomeView: View {
                         )
                     }
                 }
-            }
+            },
+            sharePayload: $liveRideSharePayload
         )
+    }
+
+    /// The system share sheet: from inside the open Live ride sheet, where a sheet on HomeView
+    /// would be dropped; from HomeView otherwise (the old live share sheet, or after Go live has
+    /// closed the Live ride sheet).
+    private func presentShareItems(_ items: [Any]) {
+        if liveRideOn && showHomeSharing {
+            liveRideSharePayload = ShareSheetPayload(activityItems: items)
+        } else {
+            liveShareSharePayload = LiveShareSharePayload(activityItems: items)
+        }
     }
 
     /// Android's `onStartLiveRide`: start the ride first when none is recording (a location prompt
@@ -1138,7 +1152,7 @@ struct HomeView: View {
         let message = LiveRideStrings.format("liveRideShareMessage", LiveRideStrings.liveNoun(current.activity), link) ?? link
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
-        liveShareSharePayload = LiveShareSharePayload(activityItems: [message])
+        presentShareItems([message])
     }
 
     private func copyLiveRideLink(_ state: LiveRideState? = nil, showToast: Bool = true) {
@@ -1188,7 +1202,7 @@ struct HomeView: View {
             case .success(let link):
                 UIPasteboard.general.string = link
                 let message = LocalizationHelper.formatted("Add me as a trusted contact on TrackMe to see my live rides: %@", link)
-                liveShareSharePayload = LiveShareSharePayload(activityItems: [message])
+                presentShareItems([message])
             case .failure(let error):
                 ToastManager.shared.show(
                     message: error.localizedDescription,

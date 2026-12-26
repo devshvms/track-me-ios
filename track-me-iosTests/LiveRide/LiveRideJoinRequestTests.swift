@@ -8,7 +8,7 @@ final class LiveRideJoinRequestTests: XCTestCase {
     private let token = "AbCdEfGhIjKlMnOpQrStUv"
 
     func testALiveRideLinkWaitsForTheSheetOnlyWhileLiveRideIsOn() throws {
-        let request = LiveRideJoinRequest()
+        let request = LiveRideJoinRequest(report: { _ in })
         let link = try XCTUnwrap(URL(string: "https://trackme.shvms.in/live/sess_1234#\(token)"))
 
         XCTAssertFalse(request.handle(link, liveRideOn: false), "off: today's live-share handler keeps the link")
@@ -23,18 +23,40 @@ final class LiveRideJoinRequestTests: XCTestCase {
     }
 
     func testAGroupLinkBecomesAnInvitationAndAWatcherLinkNever() throws {
-        let request = LiveRideJoinRequest()
+        let request = LiveRideJoinRequest(report: { _ in })
         let group = try XCTUnwrap(URL(string: "https://trackme.shvms.in/g/#\(token)"))
         XCTAssertTrue(request.handle(group, liveRideOn: true), "§14: a legacy group invite opens the join sheet")
 
-        let fresh = LiveRideJoinRequest()
+        let fresh = LiveRideJoinRequest(report: { _ in })
         let watcher = try XCTUnwrap(URL(string: "https://trackme.shvms.in/live/watcher?code=abcdEFGH1234"))
         XCTAssertFalse(fresh.handle(watcher, liveRideOn: true), "trusted watcher links keep their own flow")
         XCTAssertNil(fresh.pending)
     }
 
+    func testAnAcceptedLinkReportsLiveRideOpenedWithWhetherItCanJoin() throws {
+        var events: [LiveRideTelemetryEvent] = []
+        let request = LiveRideJoinRequest(report: { events.append($0) })
+        let invite = try XCTUnwrap(URL(string: "https://trackme.shvms.in/live/sess_1234#\(token)"))
+        let watchOnly = try XCTUnwrap(URL(string: "https://trackme.shvms.in/live/sess_1234"))
+        let watcher = try XCTUnwrap(URL(string: "https://trackme.shvms.in/live/watcher?code=abcdEFGH1234"))
+
+        XCTAssertFalse(request.handle(invite, liveRideOn: false))
+        XCTAssertFalse(request.handle(watcher, liveRideOn: true))
+        XCTAssertEqual(events, [], "off, or a watcher add-link: nothing opened, nothing reported")
+
+        XCTAssertTrue(request.handle(invite, liveRideOn: true))
+        XCTAssertTrue(request.handle(watchOnly, liveRideOn: true))
+        XCTAssertEqual(events, [
+            LiveRideTelemetry.opened(platform: .app, hasInvite: true),
+            LiveRideTelemetry.opened(platform: .app, hasInvite: false),
+        ])
+        XCTAssertEqual(events.first?.name, "live_ride_opened")
+        XCTAssertEqual(events.first?.properties["platform"], "app")
+        XCTAssertEqual(events.last?.properties["has_invite"], false)
+    }
+
     func testAnotherLinkReplacesThePendingOne() throws {
-        let request = LiveRideJoinRequest()
+        let request = LiveRideJoinRequest(report: { _ in })
         request.open(LiveRideDeepLink(sessionId: "a"))
         let first = try XCTUnwrap(request.pending)
         request.open(LiveRideDeepLink(sessionId: "b"))

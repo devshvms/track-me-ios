@@ -15,6 +15,11 @@ final class LiveRideJoinRequest {
     }
 
     private(set) var pending: Pending?
+    @ObservationIgnored private let report: (LiveRideTelemetryEvent) -> Void
+
+    init(report: @escaping (LiveRideTelemetryEvent) -> Void = { TelemetryManager.shared.trackLiveRide($0) }) {
+        self.report = report
+    }
 
     func open(_ invite: LiveRideDeepLink) {
         pending = Pending(invite: invite)
@@ -26,10 +31,12 @@ final class LiveRideJoinRequest {
 
     /// Routes an opened link: true when it was a Live ride invitation and is now pending. With
     /// Live ride off (`LiveRideAvailability`) nothing is taken, so today's handlers keep group and
-    /// live-share links.
+    /// live-share links. An accepted link reports `live_ride_opened` {platform: app, has_invite},
+    /// as Android's `handleLiveRideDeepLink` does once its link parses.
     @discardableResult
     func handle(_ url: URL, liveRideOn: Bool = LiveRideAvailability.isOn()) -> Bool {
         guard let invite = LiveRideRouting.invitation(for: url, liveRideOn: liveRideOn) else { return false }
+        report(LiveRideTelemetry.opened(platform: .app, hasInvite: invite.canJoin))
         open(invite)
         return true
     }

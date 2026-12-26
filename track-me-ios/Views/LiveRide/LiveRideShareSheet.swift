@@ -17,6 +17,9 @@ struct LiveRideShareSheet: View {
     let onInviteWatcher: () -> Void
     let onToggleWatcherAutoNotify: (_ uid: String, _ enabled: Bool) -> Void
     let onRemoveWatcher: (_ uid: String) -> Void
+    /// The system share sheet for Share link and Invite watcher, presented from inside this sheet:
+    /// SwiftUI drops a second sheet on the view that is already presenting this one.
+    var sharePayload: Binding<ShareSheetPayload?> = .constant(nil)
 
     @Environment(\.dismiss) private var dismiss
     @State private var durationMinutes = LiveRideSharePresentation.defaultDurationMinutes
@@ -62,6 +65,9 @@ struct LiveRideShareSheet: View {
         // Opaque, as the old sheets are through their NavigationStack: iOS 26's default glass
         // showed Home's cards through the text at the medium height.
         .presentationBackground(Color(uiColor: .systemBackground))
+        .sheet(item: sharePayload) { payload in
+            ShareSheet(activityItems: payload.activityItems)
+        }
         .confirmationDialog(
             LocalizationHelper.localized("Remove trusted watcher?"),
             isPresented: Binding(get: { watcherToRemove != nil }, set: { if !$0 { watcherToRemove = nil } }),
