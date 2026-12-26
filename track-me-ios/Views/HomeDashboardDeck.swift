@@ -32,6 +32,10 @@ struct HomeDashboardDeck: View {
     var classicWeekGoal: Int = ClassicHomeLayout.defaultWeeklyGoal
     var classicRecapReady: Bool = false
     var rxLiveRide: Bool = false
+    /// TASK-468: the Live ride card's counts while live (`LiveRideHomeCopy.homeCardCounts`).
+    var liveRideCountsLine: String? = nil
+    /// TASK-468: whether a Live ride is live (host or joined); nil keeps the live share's state.
+    var liveRideActive: Bool? = nil
     var topBarClearance: CGFloat = 0
     var onSelectWeekGoal: ((Int) -> Void)? = nil
     var onOpenRecap: (() -> Void)? = nil
@@ -100,10 +104,17 @@ struct HomeDashboardDeck: View {
                 }
 
                 if let watcherInboxInvite {
-                    WatcherInboxBannerCard(
-                        invite: watcherInboxInvite,
-                        onWatch: { onWatchLiveInvite(watcherInboxInvite) }
-                    )
+                    Group {
+                        // TASK-468: Live ride's invitation card in place of the old banner (§14).
+                        if rxLiveRide {
+                            LiveRideInviteCard(invite: watcherInboxInvite) { onWatchLiveInvite(watcherInboxInvite) }
+                        } else {
+                            WatcherInboxBannerCard(
+                                invite: watcherInboxInvite,
+                                onWatch: { onWatchLiveInvite(watcherInboxInvite) }
+                            )
+                        }
+                    }
                     .dashboardCardMotion(
                         orderFromTop: 0,
                         total: 5,
@@ -141,7 +152,7 @@ struct HomeDashboardDeck: View {
                                 .padding(.vertical, 8)
                         }
                     } else {
-                        actionCards
+                        legacyLiveCards
                             .dashboardCardMotion(
                                 // Second in the deck, so it staggers in after the contextual notice
                                 // rather than alongside it.
@@ -281,7 +292,8 @@ struct HomeDashboardDeck: View {
             }
         case .liveRide:
             ClassicLiveRideCard(
-                liveRideActive: liveSharingActive,
+                liveRideActive: liveRideActive ?? liveSharingActive,
+                countsLine: liveRideCountsLine,
                 onOpenLiveRide: onOpenLiveSharing
             )
         case .liveShareAndGroups:
@@ -312,6 +324,21 @@ struct HomeDashboardDeck: View {
             }
         } else {
             EmptyView()
+        }
+    }
+
+    /// TASK-468: Android's dashboard shows the Live ride card in place of Live sharing + Ride
+    /// together with `rx_live_ride` on, in the older layout too.
+    @ViewBuilder
+    private var legacyLiveCards: some View {
+        if rxLiveRide {
+            ClassicLiveRideCard(
+                liveRideActive: liveRideActive ?? liveSharingActive,
+                countsLine: liveRideCountsLine,
+                onOpenLiveRide: onOpenLiveSharing
+            )
+        } else {
+            actionCards
         }
     }
 

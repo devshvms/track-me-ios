@@ -10,6 +10,17 @@ enum LiveShareStopKind: String, Equatable {
     case expired = "expired"
 }
 
+/// Why `startSession` didn't start, for callers that wait on it (TASK-468 Live ride). The
+/// rider already sees a toast for each of these; this only lets the caller stop too.
+enum LiveShareStartError: Error, Equatable {
+    case alreadyActive
+    case signedOut
+    case authExpired
+    case transport
+    case invalidResponse
+    case http(statusCode: Int, retryAfterSeconds: TimeInterval?)
+}
+
 @Observable
 class LiveSharingManager {
     static let shared = LiveSharingManager()
@@ -29,6 +40,9 @@ class LiveSharingManager {
     var sessionId: String?
     var shareLink: String?
     var expiresAt: Date?
+    /// Why the last session stopped; nil while one runs or before the first. TASK-468: a Live
+    /// ride ends with reason `expired` when its live share ran out of time.
+    var lastStopKind: LiveShareStopKind?
     var sessionStartTime: Date?
     var zeroViewersSince: Date?
     var isZeroViewerHibernating: Bool = false
@@ -297,17 +311,19 @@ class LiveSharingManager {
         watcherUids: [String] = [],
         isLiveSharePrimary: Bool = false,
         sharedWatcherNames: [String] = [],
-        notifyWatchersOnEnd: Bool = true
+        notifyWatchersOnEnd: Bool = true,
+        completion: ((Result<String, LiveShareStartError>) -> Void)? = nil
     ) {
-        guard !isActive, !isStarting else { return }
+        guard !isActive, !isStarting else { completion?(.failure(.alreadyActive)); return }
         guard Auth.auth().currentUser != nil else {
             ToastManager.shared.show(
                 message: LocalizationHelper.localized("Sign in to share your live location."),
                 style: .warning
             )
+            completion?(.failure(.signedOut))
             return
         }
-        guard let url = URL(string: APIConfig.LiveShare.startSession) else { return }
+        guard let url = URL(string: APIConfig.LiveShare.startSession) else { completion?(.failure(.invalidResponse)); return }
 
         isStarting = true
         TrackingManager.shared.noteLiveShareWillStart()
@@ -334,6 +350,7 @@ class LiveSharingManager {
                         message: LocalizationHelper.localized("Your sign-in expired. Please sign in again to share your location."),
                         style: .error
                     )
+                    completion?(.failure(.authExpired))
                 }
                 return
             }
@@ -353,6 +370,7 @@ class LiveSharingManager {
                         self.isStarting = false
                         self.isLiveSharePrimary = false
                         self.handleTransportError(error)
+                        completion?(.failure(.transport))
                     }
                     return
                 }
@@ -362,6 +380,7 @@ class LiveSharingManager {
                         self.isStarting = false
                         self.isLiveSharePrimary = false
                         ToastManager.shared.show(message: LocalizationHelper.localized("Invalid response from server"), style: .error)
+                        completion?(.failure(.invalidResponse))
                     }
                     return
                 }
@@ -390,6 +409,7 @@ class LiveSharingManager {
                         } else {
                             self.handleHTTPError(statusCode)
                         }
+                        completion?(.failure(.http(statusCode: statusCode, retryAfterSeconds: retryAfter)))
                     }
                     return
                 }
@@ -408,6 +428,7 @@ class LiveSharingManager {
                         self.notifiedWatchersCount = parsed.notifiedWatchersCount
                         self.sharedWatcherNames = sharedWatcherNames
                         self.remainingSeconds = max(0, Int(parsed.expiresAt.timeIntervalSinceNow))
+                        self.lastStopKind = nil
                         self.isStarting = false
                         self.isActive = true
                         TrackingManager.shared.noteLiveShareStarted(at: self.sessionStartTime ?? Date())
@@ -429,6 +450,7 @@ class LiveSharingManager {
                         }
 
                         self.startTimers()
+                        completion?(.success(parsed.sessionId))
                     }
                 } else {
                     self.errorLogger.log("Failed to parse live-share start-session response")
@@ -436,10 +458,34 @@ class LiveSharingManager {
                         self.isStarting = false
                         self.isLiveSharePrimary = false
                         ToastManager.shared.show(message: LocalizationHelper.localized("Failed to parse sharing session"), style: .error)
+                        completion?(.failure(.invalidResponse))
                     }
                 }
             }.resume()
         }
+    }
+
+    /// `startSession` for callers that need its result before going on (TASK-468: the Live ride
+    /// builds its link from the session). Returns the session id once it's active.
+    func startSessionAndWait(
+        durationMinutes: Int?,
+        stopOnRideEnd: Bool = false,
+        watcherUids: [String] = [],
+        isLiveSharePrimary: Bool = false,
+        sharedWatcherNames: [String] = [],
+        notifyWatchersOnEnd: Bool = true
+    ) async -> Result<String, LiveShareStartError> {
+        await withCheckedContinuation { continuation in
+            startSession(durationMinutes: durationMinutes, stopOnRideEnd: stopOnRideEnd, watcherUids: watcherUids,
+                         isLiveSharePrimary: isLiveSharePrimary, sharedWatcherNames: sharedWatcherNames,
+                         notifyWatchersOnEnd: notifyWatchersOnEnd) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// What a Live ride reads from the live share (`LiveRideMerge`).
+    var liveRideSnapshot: LiveShareSnapshot {
+        LiveShareSnapshot(isActive: isActive, isExpired: !isActive && lastStopKind == .expired,
+                          sessionId: sessionId, activeViewers: activeViewers)
     }
 
     func stopSession(
@@ -480,6 +526,7 @@ class LiveSharingManager {
                     )
                 }
             }
+            if self.isActive || self.sessionId != nil { self.lastStopKind = stopKind }
             self.isActive = false
             self.isStarting = false
             self.isLiveSharePrimary = false
@@ -538,6 +585,7 @@ class LiveSharingManager {
                     watcherCount: watcherCountSnapshot
                 )
             }
+            if self.isActive || self.sessionId != nil { self.lastStopKind = stopKind }
             self.isActive = false
             self.isStarting = false
             self.isLiveSharePrimary = false

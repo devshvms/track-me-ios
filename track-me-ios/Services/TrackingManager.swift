@@ -577,6 +577,27 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         return didStart
     }
 
+    /// TASK-468: what a Live ride join checks before it reserves a seat (`LiveRideJoinCoordinator`).
+    var locationAuthorization: LocationAuth { mappedAuth }
+    var hasFullAccuracyLocation: Bool { locationManager.accuracyAuthorization == .fullAccuracy }
+
+    /// TASK-468: starts the recorder for a joined Live ride. The join asked for location first, so
+    /// this never prompts for it; it reports whether recording started, so a failed start leaves
+    /// the session (Android releases the seat when its recorder service doesn't start).
+    @discardableResult
+    func startTrackingForLiveRide(persona: RidePersona) -> Bool {
+        guard state == .idle, currentRideId == nil else { return false }
+        guard mappedAuth == .whenInUse || mappedAuth == .always else { return false }
+        selectedPersona = persona
+        beginTracking()
+        requestAlwaysUpgradeIfAppropriate()
+        let didStart = state != .idle && currentRideId != nil
+        if !didStart {
+            selectedPersona = .auto
+        }
+        return didStart
+    }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         enforceStandbyExpiryIfNeeded()
         if isOnboardingFinished(),

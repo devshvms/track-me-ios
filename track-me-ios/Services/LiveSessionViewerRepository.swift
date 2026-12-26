@@ -94,6 +94,8 @@ struct LiveSessionSnapshot: Equatable {
     let path: [LiveViewerPoint]
     let isPaused: Bool
     let pauseReason: String?
+    /// TASK-468 (§14): the session's Live ride block (activity and counts), when the backend sends one.
+    let liveRide: LiveRideMetadata?
 
     init(
         sessionId: String,
@@ -108,7 +110,8 @@ struct LiveSessionSnapshot: Equatable {
         lastLocation: LiveViewerLastLocation?,
         path: [LiveViewerPoint],
         isPaused: Bool = false,
-        pauseReason: String? = nil
+        pauseReason: String? = nil,
+        liveRide: LiveRideMetadata? = nil
     ) {
         self.sessionId = sessionId
         self.username = username
@@ -123,6 +126,7 @@ struct LiveSessionSnapshot: Equatable {
         self.path = path
         self.isPaused = isPaused
         self.pauseReason = pauseReason
+        self.liveRide = liveRide
     }
 
     var isActive: Bool {
@@ -1103,6 +1107,23 @@ final class LiveSessionViewerRepository {
         return URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")
     }
 
+    /// TASK-468 (§14): `liveRide {activity, riders, watchers}`, read as Android's repository does.
+    /// The activity is read leniently (unknown is a cycle). A count that's missing, null, negative
+    /// or not a number stays nil, so the UI hides it rather than show a made-up zero.
+    static func parseLiveRide(_ raw: Any?) -> LiveRideMetadata? {
+        guard let object = raw as? [String: Any] else { return nil }
+        func count(_ key: String) -> Int? {
+            guard let number = object[key] as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let value = number.intValue
+            return value >= 0 ? value : nil
+        }
+        return LiveRideMetadata(
+            activity: LiveRideActivity(wire: object["activity"] as? String),
+            counts: LiveRideCounts(riders: count("riders"), watchers: count("watchers"))
+        )
+    }
+
     static func parseSnapshot(sessionId: String, data: Data) -> LiveSessionSnapshot? {
         guard !data.isEmpty,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -1196,7 +1217,8 @@ final class LiveSessionViewerRepository {
             lastLocation: parsedLastLocation,
             path: pathPoints,
             isPaused: snapshotPaused,
-            pauseReason: snapshotPauseReason
+            pauseReason: snapshotPauseReason,
+            liveRide: parseLiveRide(root["liveRide"])
         )
     }
 

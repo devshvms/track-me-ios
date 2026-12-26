@@ -1208,6 +1208,12 @@ class TelemetryManager {
         PostHogSDK.shared.capture(event.name, properties: event.properties)
     }
 
+    /// TASK-468 (SCOPE_1.9.8 §14): Live ride's events, built by `LiveRideTelemetry` (enums only).
+    func trackLiveRide(_ event: LiveRideTelemetryEvent) {
+        guard shouldTrack() else { return }
+        PostHogSDK.shared.capture(event.name, properties: event.properties.mapValues { $0 as Any })
+    }
+
     /// TASK-465 (SCOPE_1.9.8 §13): the recap's events, built by `RecapTelemetry` (enums only).
     func trackRecap(_ event: RecapTelemetryEvent) {
         guard shouldTrack() else { return }

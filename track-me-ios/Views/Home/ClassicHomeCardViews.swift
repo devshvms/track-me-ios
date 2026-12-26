@@ -403,6 +403,9 @@ struct ClassicRecapCard: View {
 
 struct ClassicLiveRideCard: View {
     let liveRideActive: Bool
+    /// TASK-468: the counts while a Live ride is live (`LiveRideHomeCopy.homeCardLine`), as Android's
+    /// `LiveRideHomeCard` shows them; nil keeps the subtitle.
+    var countsLine: String? = nil
     let onOpenLiveRide: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -417,9 +420,10 @@ struct ClassicLiveRideCard: View {
                     Text(LocalizationHelper.localized("Live ride"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text(LocalizationHelper.localized("homeLiveRideBody"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    // TASK-468: the counts while a Live ride is live, as Android's card shows them.
+                    Text(countsLine ?? LocalizationHelper.localized("homeLiveRideBody"))
+                        .font(countsLine == nil ? .caption : .caption.weight(.semibold))
+                        .foregroundStyle(countsLine == nil ? Color.secondary : BrandColor.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
