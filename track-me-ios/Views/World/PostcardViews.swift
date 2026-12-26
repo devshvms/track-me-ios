@@ -237,6 +237,7 @@ struct PostcardDetailView: View {
     @State private var sharePayload: ShareSheetPayload?
     /// Captured once on open: marking it seen must not take the "New postcard" pill away.
     @State private var openedAsNew: Bool?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var framed: UIImage? { rendered ?? preRendered }
     private var isNew: Bool { openedAsNew ?? !state.seen }
@@ -290,7 +291,11 @@ struct PostcardDetailView: View {
                 .rotationEffect(.degrees(-2))
                 .padding(.horizontal, 12)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel([Postcards.name(state.id), Postcards.countText(state, total: total)].joined(separator: ", "))
+                .accessibilityLabel(
+                    [Postcards.name(state.id), Postcards.line(state.id), Postcards.countText(state, total: total)]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: ", ")
+                )
                 .accessibilityAddTraits(.isImage)
                 Spacer(minLength: 0)
 
@@ -339,7 +344,10 @@ struct PostcardDetailView: View {
                 picture: picture,
                 title: Postcards.name(state.id),
                 countText: Postcards.countText(state, total: total),
-                dateText: state.unlockDate.map { Postcards.dateText($0, locale: LocalizationHelper.selectedLocale) }
+                dateText: state.unlockDate.map { Postcards.dateText($0, locale: LocalizationHelper.selectedLocale) },
+                line: Postcards.line(state.id),
+                maxLineCount: dynamicTypeSize.isAccessibilitySize ? 3 : 2,
+                locale: LocalizationHelper.selectedLocale
             )
         }
     }

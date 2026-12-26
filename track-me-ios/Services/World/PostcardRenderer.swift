@@ -8,6 +8,7 @@ enum PostcardRenderer {
     static let cream = UIColor(red: 1.0, green: 0.992, blue: 0.965, alpha: 1)      // #FFFDF6
     static let ink = UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1)      // #111827
     static let meta = UIColor(red: 0.294, green: 0.333, blue: 0.388, alpha: 1)     // #4B5563
+    static let lineColor = UIColor(red: 0.278, green: 0.333, blue: 0.412, alpha: 1) // #475569
     static let brand = UIColor(red: 0.0, green: 0.467, blue: 0.714, alpha: 1)      // #0077B6
     static let pictureBackground = UIColor(red: 0.063, green: 0.161, blue: 0.239, alpha: 1)
 
@@ -16,7 +17,10 @@ enum PostcardRenderer {
         title: String,
         countText: String,
         dateText: String?,
-        size: CGSize = CGSize(width: Postcards.framedWidth, height: Postcards.framedHeight)
+        size: CGSize = CGSize(width: Postcards.framedWidth, height: Postcards.framedHeight),
+        line: String? = nil,
+        maxLineCount: Int = 2,
+        locale: Locale = LocalizationHelper.selectedLocale
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -27,9 +31,58 @@ enum PostcardRenderer {
             cream.setFill()
             context.fill(CGRect(origin: .zero, size: size))
 
+            let trimmedLine = line?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasLine = !trimmedLine.isEmpty
             let pad = (width * 0.045).rounded()
-            let captionHeight = (height * 0.17).rounded()
-            let pictureRect = CGRect(x: pad, y: pad, width: width - pad * 2, height: height - pad - captionHeight)
+            let textWidth = width - pad * 2
+            let titleFont = UIFont.systemFont(ofSize: width * 0.064, weight: .bold)
+            let metaFont = UIFont.systemFont(ofSize: width * 0.032, weight: .regular)
+            let brandFont = UIFont.systemFont(ofSize: width * 0.032, weight: .bold)
+
+            let topGap = height * 0.024
+            let titleHeight = titleFont.lineHeight * 1.08
+            let titleToLineGap = height * 0.008
+            let lineToMetaGap = height * 0.014
+            let metaHeight = metaFont.lineHeight * 1.15
+
+            var lineAttrs: [NSAttributedString.Key: Any]?
+            var lineDrawHeight: CGFloat = 0
+            if hasLine {
+                let lineFontSize = width * 0.036
+                let lineFont = Postcards.isItalicLine(trimmedLine, locale: locale)
+                    ? UIFont.italicSystemFont(ofSize: lineFontSize)
+                    : UIFont.systemFont(ofSize: lineFontSize, weight: .regular)
+                let style = NSMutableParagraphStyle()
+                // Use byWordWrapping so boundingRect and draw wrap across lines instead of
+                // truncating to one line; .truncatesLastVisibleLine handles overflow cleanly.
+                style.lineBreakMode = .byWordWrapping
+                style.lineHeightMultiple = 1.35
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: lineFont,
+                    .foregroundColor: lineColor,
+                    .paragraphStyle: style,
+                ]
+                let allowedLines = max(2, min(3, maxLineCount))
+                let lineHeightCap = lineFont.lineHeight * 1.4 * CGFloat(allowedLines)
+                let measured = (trimmedLine as NSString).boundingRect(
+                    with: CGSize(width: textWidth, height: lineHeightCap),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs,
+                    context: nil
+                )
+                lineDrawHeight = min(ceil(measured.height) + 4, ceil(lineHeightCap))
+                lineAttrs = attrs
+            }
+
+            let captionHeight: CGFloat
+            if hasLine {
+                let needed = topGap + titleHeight + titleToLineGap + lineDrawHeight + lineToMetaGap + metaHeight + pad
+                captionHeight = max((height * 0.25).rounded(), ceil(needed))
+            } else {
+                captionHeight = (height * 0.17).rounded()
+            }
+
+            let pictureRect = CGRect(x: pad, y: pad, width: textWidth, height: height - pad - captionHeight)
             let clip = UIBezierPath(roundedRect: pictureRect, cornerRadius: width * 0.022)
             context.cgContext.saveGState()
             clip.addClip()
@@ -40,15 +93,23 @@ enum PostcardRenderer {
             }
             context.cgContext.restoreGState()
 
-            let titleFont = UIFont.systemFont(ofSize: width * 0.064, weight: .bold)
-            let metaFont = UIFont.systemFont(ofSize: width * 0.032, weight: .regular)
-            let brandFont = UIFont.systemFont(ofSize: width * 0.032, weight: .bold)
-            let titleY = pictureRect.maxY + height * 0.028
-            let textWidth = width - pad * 2
+            let titleY = pictureRect.maxY + (hasLine ? topGap : height * 0.028)
             draw(title, font: titleFont, color: ink, in: CGRect(x: pad, y: titleY, width: textWidth, height: titleFont.lineHeight * 1.1))
 
             let metaLine = [countText, dateText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            let metaY = titleY + titleFont.lineHeight * 1.15
+            let metaY: CGFloat
+            if let lineAttrs {
+                let lineY = titleY + titleHeight + titleToLineGap
+                (trimmedLine as NSString).draw(
+                    with: CGRect(x: pad, y: lineY, width: textWidth, height: lineDrawHeight),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
+                    attributes: lineAttrs,
+                    context: nil
+                )
+                metaY = height - pad - metaHeight
+            } else {
+                metaY = titleY + titleFont.lineHeight * 1.15
+            }
 
             // Brand mark on the right: a flag symbol and "TrackMe World" (a brand name, not translated).
             let brandText = "TrackMe World"
