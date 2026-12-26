@@ -20,6 +20,11 @@ struct LiveRideShareSheet: View {
     /// The system share sheet for Share link and Invite watcher, presented from inside this sheet:
     /// SwiftUI drops a second sheet on the view that is already presenting this one.
     var sharePayload: Binding<ShareSheetPayload?> = .constant(nil)
+    /// The board's switches: "Let friends join" (`LiveRideManager.allowsJoining`) and "Notify trusted
+    /// watchers" (the notice at stop), and the link handed out while joining is on or off.
+    var allowsJoining: Binding<Bool> = .constant(true)
+    var notifyWatchersOnEnd: Binding<Bool> = .constant(true)
+    var linkToShare: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var durationMinutes = LiveRideSharePresentation.defaultDurationMinutes
@@ -35,7 +40,9 @@ struct LiveRideShareSheet: View {
                     isAuthenticated: isAuthenticated,
                     isRecordingActive: isRecordingActive,
                     offersRideWithoutLive: onStartRideWithoutLive != nil,
-                    shareLiveEnabled: shareLiveEnabled
+                    shareLiveEnabled: shareLiveEnabled,
+                    linkToShare: linkToShare,
+                    autoNotifyWatchers: trustedWatchers.filter(\.autoNotify).count
                 ),
                 trustedWatchers: trustedWatchers,
                 durationMinutes: $durationMinutes,
@@ -57,7 +64,10 @@ struct LiveRideShareSheet: View {
                 onCopyLink: onCopyLink,
                 onInviteWatcher: onInviteWatcher,
                 onToggleWatcherAutoNotify: onToggleWatcherAutoNotify,
-                onRequestRemove: { watcherToRemove = $0 }
+                onRequestRemove: { watcherToRemove = $0 },
+                allowsJoining: allowsJoining,
+                notifyWatchersOnEnd: notifyWatchersOnEnd,
+                onClose: { dismiss() }
             )
         }
         .presentationDetents([.medium, .large])
@@ -101,8 +111,162 @@ struct LiveRideShareSheetContent: View {
     let onInviteWatcher: () -> Void
     let onToggleWatcherAutoNotify: (String, Bool) -> Void
     let onRequestRemove: (TrustedWatcher) -> Void
+    /// The board's two switches and its close button (a live session only).
+    var allowsJoining: Binding<Bool> = .constant(true)
+    var notifyWatchersOnEnd: Binding<Bool> = .constant(true)
+    var onClose: () -> Void = {}
+
+    @State private var showsWatcherList = false
 
     var body: some View {
+        if let board = state.board {
+            activeBoard(board)
+        } else {
+            setupLayout
+        }
+    }
+
+    // MARK: - A live session, as the LiveShare board
+
+    private func activeBoard(_ board: LiveRideSharePresentation.ActiveBoard) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(board.title)
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color(UIColor.secondarySystemBackground)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(board.closeLabel)
+            }
+            Text(board.body)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let linkText = board.linkText {
+                HStack(spacing: 8) {
+                    Text(linkText)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: onCopyLink) {
+                        Text(board.copyLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(UIColor.tertiarySystemFill)))
+                    }
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 6)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(UIColor.secondarySystemBackground)))
+            }
+            Button(action: onShareLink) {
+                Label(board.shareLinkLabel, systemImage: "person.wave.2")
+                    .font(.headline)
+                    .foregroundStyle(BrandColor.onPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(BrandColor.primaryFill))
+            }
+            .disabled(board.linkText == nil)
+            switches(board)
+            if showsWatcherList {
+                watchersSection
+            }
+            footer(board)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func switches(_ board: LiveRideSharePresentation.ActiveBoard) -> some View {
+        VStack(spacing: 0) {
+            if board.showsLetJoin {
+                switchRow(board.letJoinLabel, subtitle: board.letJoinSubtitle, isOn: allowsJoining)
+                Divider()
+            }
+            if board.showsNotify {
+                switchRow(board.notifyLabel, subtitle: board.notifySubtitle, isOn: notifyWatchersOnEnd)
+                Divider()
+            }
+            Button { withAnimation(.easeInOut(duration: 0.2)) { showsWatcherList.toggle() } } label: {
+                HStack {
+                    Text(board.manageWatchersLabel).font(.body.weight(.semibold)).foregroundStyle(BrandColor.primary)
+                    Spacer()
+                    Image(systemName: showsWatcherList ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(showsWatcherList ? .isSelected : [])
+        }
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(UIColor.secondarySystemBackground)))
+    }
+
+    private func switchRow(_ title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.semibold))
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(BrandColor.primaryFill)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    /// The counts as icons with numbers (Product, 26 Dec 07:08), and Stop sharing.
+    private func footer(_ board: LiveRideSharePresentation.ActiveBoard) -> some View {
+        HStack(spacing: 14) {
+            if board.ridersCount != nil || board.watchersCount != nil {
+                Circle().fill(BrandColor.success).frame(width: 8, height: 8).accessibilityHidden(true)
+            }
+            if let riders = board.ridersCount {
+                count(systemImage: board.ridersSystemImage, value: riders, label: board.ridersAccessibilityLabel)
+            }
+            if let watchers = board.watchersCount {
+                count(systemImage: "eye", value: watchers, label: board.watchersAccessibilityLabel)
+            }
+            Spacer(minLength: 8)
+            Button(role: .destructive, action: onStopOrLeave) {
+                Text(board.stopLabel)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(BrandColor.destructiveText)
+                    .multilineTextAlignment(.trailing)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func count(systemImage: String, value: Int, label: String?) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text("\(value)").font(.body.weight(.semibold)).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? "\(value)")
+    }
+
+    // MARK: - Before a ride is live
+
+    private var setupLayout: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             Text(state.subtitle)
@@ -118,8 +282,9 @@ struct LiveRideShareSheetContent: View {
                 }
             }
             switch state.mode {
-            case let .active(headline, link, stopLabel):
-                activeSection(headline: headline, link: link, stopLabel: stopLabel)
+            case .active:
+                // A live session has a board (`activeBoard`), so it never reaches this layout.
+                EmptyView()
             case let .setup(showsSwitch, showsDuration, action, label, isEnabled):
                 setupSection(showsSwitch: showsSwitch, showsDuration: showsDuration, action: action,
                              label: label, isEnabled: isEnabled)
@@ -148,53 +313,6 @@ struct LiveRideShareSheetContent: View {
                     .foregroundStyle(BrandColor.primary)
             }
         }
-    }
-
-    private func activeSection(headline: String, link: String?, stopLabel: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            card(fill: BrandColor.primary.opacity(0.12)) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(headline)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let link {
-                        Text(link)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { shareButton(link); copyButton(link) }
-                        VStack(spacing: 10) { shareButton(link); copyButton(link) }
-                    }
-                }
-            }
-            Button(role: .destructive, action: onStopOrLeave) {
-                Label(stopLabel, systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 32)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(BrandColor.destructive)
-            .controlSize(.large)
-        }
-    }
-
-    private func shareButton(_ link: String?) -> some View {
-        Button(action: onShareLink) {
-            Label(state.shareLinkLabel, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 28)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(BrandColor.primaryFill)
-        .disabled(link == nil)
-    }
-
-    private func copyButton(_ link: String?) -> some View {
-        Button(action: onCopyLink) {
-            Label(state.copyLinkLabel, systemImage: "doc.on.doc").frame(maxWidth: .infinity, minHeight: 28)
-        }
-        .buttonStyle(.bordered)
-        .tint(BrandColor.primary)
-        .disabled(link == nil)
     }
 
     @ViewBuilder

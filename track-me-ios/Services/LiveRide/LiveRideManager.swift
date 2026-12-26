@@ -55,6 +55,17 @@ nonisolated struct LiveRideJoined: Equatable, Sendable {
 final class LiveRideManager {
     private(set) var state = LiveRideState()
 
+    /// TASK-468 "Let friends join" (Product, 26 Dec 07:08): client-only, on for each new ride. Off
+    /// hands out the link without its join token, so people who open it from then on can only watch.
+    /// Anyone who already joined stays; no contract change.
+    var allowsJoining = true
+
+    /// The link to hand out now: the join link, or its watch-only form while joining is off.
+    var linkToShare: String? {
+        guard let link = state.shareLink?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty else { return nil }
+        return allowsJoining ? link : (LiveRideLink.watchOnlyURL(from: link) ?? link)
+    }
+
     @ObservationIgnored private var local = LiveRideState()
     @ObservationIgnored private let backend: LiveRideBackend
     @ObservationIgnored private let relays: () -> (LiveShareSnapshot, GroupSessionState, GroupEndNotice?)
@@ -91,6 +102,7 @@ final class LiveRideManager {
     /// link it got rather than whatever `state` last said.
     @discardableResult
     func startAsHost(_ request: LiveRideHostRequest, source: LiveRideStartSource) async -> Result<LiveRideState, Error> {
+        allowsJoining = true
         setLocal(LiveRideState(status: .starting, role: .host, activity: request.activity))
         do {
             let started = try await backend.startHostSession(request)

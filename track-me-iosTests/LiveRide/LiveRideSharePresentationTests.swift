@@ -36,6 +36,63 @@ final class LiveRideSharePresentationTests: XCTestCase {
         XCTAssertNil(p.authNotice)
     }
 
+    func testALiveHostSeesTheShareBoard() throws {
+        let link = "https://trackme.shvms.in/live/s1#AbCdEfGhIjKlMnOpQrStUv"
+        let p = LiveRideSharePresentation(state: active(link: link), activity: .cycle, isAuthenticated: true,
+                                          isRecordingActive: true, offersRideWithoutLive: false,
+                                          shareLiveEnabled: true, autoNotifyWatchers: 2, localeCode: "en")
+        let board = try XCTUnwrap(p.board)
+        XCTAssertEqual(board.title, "Share this ride")
+        XCTAssertEqual(board.body, "Anyone with the link can watch you on a map. Friends with TrackMe can also join and walk with you.")
+        XCTAssertEqual(board.linkText, "trackme.shvms.in/live/s1", "no scheme and no token on screen")
+        XCTAssertEqual(board.copyLabel, "Copy")
+        XCTAssertEqual(board.shareLinkLabel, "Share link")
+        XCTAssertTrue(board.showsLetJoin)
+        XCTAssertEqual(board.letJoinSubtitle, "Off means watching only")
+        XCTAssertTrue(board.showsNotify)
+        XCTAssertEqual(board.notifySubtitle, "2 people get the link now and a notice when you stop")
+        XCTAssertEqual(board.ridersCount, 2)
+        XCTAssertEqual(board.ridersAccessibilityLabel, "2 walking")
+        XCTAssertEqual(board.ridersSystemImage, "figure.walk")
+        XCTAssertEqual(board.watchersAccessibilityLabel, "3 watching")
+        XCTAssertEqual(board.stopLabel, "Stop sharing")
+    }
+
+    func testTheBoardShowsTheLinkBeingHandedOutAndHidesSwitchesThatDontApply() throws {
+        let p = LiveRideSharePresentation(
+            state: active(link: "https://trackme.shvms.in/g/#AbCdEfGhIjKlMnOpQrStUv"), activity: .walk,
+            isAuthenticated: true, isRecordingActive: true, offersRideWithoutLive: false, shareLiveEnabled: true,
+            localeCode: "en"
+        )
+        let board = try XCTUnwrap(p.board)
+        XCTAssertFalse(board.showsLetJoin, "a legacy invite has no session to watch")
+        XCTAssertFalse(board.showsNotify, "no trusted watcher set to be notified")
+
+        let watchOnly = LiveRideSharePresentation(
+            state: active(link: "https://trackme.shvms.in/live/s1#AbCdEfGhIjKlMnOpQrStUv"), activity: .walk,
+            isAuthenticated: true, isRecordingActive: true, offersRideWithoutLive: false, shareLiveEnabled: true,
+            linkToShare: "https://trackme.shvms.in/live/s1", localeCode: "en"
+        )
+        XCTAssertEqual(watchOnly.board?.linkText, "trackme.shvms.in/live/s1")
+        XCTAssertEqual(watchOnly.board?.showsLetJoin, true, "the switch stays to turn joining back on")
+
+        let rider = LiveRideSharePresentation(
+            state: active(role: .joinedRider, link: "https://trackme.shvms.in/live/s1#AbCdEfGhIjKlMnOpQrStUv"),
+            activity: .walk, isAuthenticated: true, isRecordingActive: true, offersRideWithoutLive: false,
+            shareLiveEnabled: true, autoNotifyWatchers: 2, localeCode: "en"
+        )
+        XCTAssertEqual(rider.board?.showsLetJoin, false, "only the host decides who can join")
+        XCTAssertEqual(rider.board?.showsNotify, false)
+        XCTAssertEqual(rider.board?.stopLabel, "Leave live ride")
+    }
+
+    func testNothingLiveHasNoBoard() {
+        let p = LiveRideSharePresentation(state: LiveRideState(), activity: .walk, isAuthenticated: true,
+                                          isRecordingActive: false, offersRideWithoutLive: true,
+                                          shareLiveEnabled: true, localeCode: "en")
+        XCTAssertNil(p.board)
+    }
+
     func testAJoinedRiderLeavesAndUnknownCountsFallBackToTheNoun() {
         let p = LiveRideSharePresentation(state: active(role: .joinedRider, link: "  ", riders: nil, watchers: nil),
                                           activity: .walk, isAuthenticated: true, isRecordingActive: true,

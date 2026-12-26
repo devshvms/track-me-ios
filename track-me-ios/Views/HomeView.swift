@@ -1096,7 +1096,17 @@ struct HomeView: View {
                     }
                 }
             },
-            sharePayload: $liveRideSharePayload
+            sharePayload: $liveRideSharePayload,
+            allowsJoining: Binding(
+                get: { LiveRideManager.shared.allowsJoining },
+                set: { LiveRideManager.shared.allowsJoining = $0 }
+            ),
+            // Off cancels the notice at stop; the stop request sends this flag (Product, 26 Dec 08:09).
+            notifyWatchersOnEnd: Binding(
+                get: { liveSharingManager.notifyWatchersOnEnd },
+                set: { liveSharingManager.notifyWatchersOnEnd = $0 }
+            ),
+            linkToShare: LiveRideManager.shared.linkToShare
         )
     }
 
@@ -1151,7 +1161,8 @@ struct HomeView: View {
 
     private func shareLiveRideLink(_ state: LiveRideState? = nil) {
         let current = state ?? LiveRideManager.shared.state
-        guard let link = current.shareLink, !link.isEmpty else { return }
+        // From the sheet, the link "Let friends join" decides; right after a start, the new join link.
+        guard let link = state == nil ? LiveRideManager.shared.linkToShare : current.shareLink, !link.isEmpty else { return }
         let message = LiveRideStrings.format("liveRideShareMessage", LiveRideStrings.liveNoun(current.activity), link) ?? link
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
@@ -1160,12 +1171,12 @@ struct HomeView: View {
 
     private func copyLiveRideLink(_ state: LiveRideState? = nil, showToast: Bool = true) {
         let current = state ?? LiveRideManager.shared.state
-        guard let link = current.shareLink, !link.isEmpty else { return }
+        guard let link = state == nil ? LiveRideManager.shared.linkToShare : current.shareLink, !link.isEmpty else { return }
         UIPasteboard.general.string = link
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .copy, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
         if showToast {
-            ToastManager.shared.show(message: LocalizationHelper.localized("Link copied to clipboard"), style: .success)
+            ToastManager.shared.show(message: LiveRideSheetStrings.text("liveShareCopied"), style: .success)
         }
     }
 

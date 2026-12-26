@@ -21,6 +21,40 @@ struct LiveRideSharePresentation: Equatable {
         case setup(showsShareLiveSwitch: Bool, showsDuration: Bool, action: StartAction, label: String, isEnabled: Bool)
     }
 
+    /// TASK-468: a live session laid out as the LiveShare board (Product, 26 Dec 07:08 and 08:09).
+    struct ActiveBoard: Equatable {
+        /// "Share this ride" and "Anyone with the link can watch you… join and walk with you."
+        let title: String
+        let body: String
+        /// The link as shown, host and path only ("trackme.shvms.in/live/8f3k2q"). Nil without a link.
+        let linkText: String?
+        let copyLabel: String
+        let shareLinkLabel: String
+        /// "Let friends join / Off means watching only": the host's, and only for a link with a
+        /// session to watch.
+        let showsLetJoin: Bool
+        let letJoinLabel: String
+        let letJoinSubtitle: String
+        /// "Notify trusted watchers / 2 people get the link now…": the host's, when any trusted
+        /// watcher is set to be notified.
+        let showsNotify: Bool
+        let notifyLabel: String
+        let notifySubtitle: String
+        /// The row that opens the trusted-watcher list. "Trusted Watchers" until Product's strings
+        /// file has the board's "Manage trusted watchers".
+        let manageWatchersLabel: String
+        /// The footer: the activity's icon with the riders, the eye with the watchers, as icons
+        /// with numbers; plural spoken labels. Unknown counts aren't shown.
+        let ridersCount: Int?
+        let ridersAccessibilityLabel: String?
+        let ridersSystemImage: String
+        let watchersCount: Int?
+        let watchersAccessibilityLabel: String?
+        /// "Stop sharing" for the host, "Leave live ride" for a rider who joined.
+        let stopLabel: String
+        let closeLabel: String
+    }
+
     struct DurationChip: Equatable {
         let minutes: Int
         let label: String
@@ -35,6 +69,8 @@ struct LiveRideSharePresentation: Equatable {
     let subtitle: String
     let authNotice: String?
     let mode: Mode
+    /// The board's layout of a live session; nil until something is live.
+    let board: ActiveBoard?
     let isStarting: Bool
     let durationTitle: String
     let durationNote: String
@@ -55,6 +91,8 @@ struct LiveRideSharePresentation: Equatable {
         isRecordingActive: Bool,
         offersRideWithoutLive: Bool,
         shareLiveEnabled: Bool,
+        linkToShare: String? = nil,
+        autoNotifyWatchers: Int = 0,
         localeCode: String? = nil
     ) {
         func text(_ id: String) -> String { LiveRideStrings.text(id, localeCode: localeCode) ?? "" }
@@ -69,6 +107,36 @@ struct LiveRideSharePresentation: Equatable {
         authNotice = isAuthenticated ? nil : app("Sign in to share your live location.")
 
         if isActive {
+            let isHost = state.role != .joinedRider
+            let shared = (linkToShare ?? state.shareLink)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sharedLink = (shared?.isEmpty ?? true) ? nil : shared
+            board = ActiveBoard(
+                title: LiveRideSheetStrings.text("liveShareTitle", localeCode: localeCode),
+                body: LiveRideSheetStrings.shareBody(effectiveActivity, localeCode: localeCode),
+                linkText: sharedLink.map(LiveRideLink.displayText(for:)),
+                copyLabel: LiveRideSheetStrings.text("liveShareCopy", localeCode: localeCode),
+                shareLinkLabel: LiveRideSheetStrings.text("liveShareLink", localeCode: localeCode),
+                showsLetJoin: isHost && (state.shareLink.flatMap(LiveRideLink.watchOnlyURL(from:)) != nil),
+                letJoinLabel: LiveRideSheetStrings.text("liveShareLetJoin", localeCode: localeCode),
+                letJoinSubtitle: LiveRideSheetStrings.text("liveShareLetJoinSub", localeCode: localeCode),
+                showsNotify: isHost && autoNotifyWatchers > 0,
+                notifyLabel: LiveRideSheetStrings.text("liveShareNotify", localeCode: localeCode),
+                notifySubtitle: LiveRideSheetStrings.notifySubtitle(trustedWatchers: autoNotifyWatchers, localeCode: localeCode),
+                manageWatchersLabel: app("Trusted Watchers"),
+                ridersCount: state.ridersCount.map { max($0, 0) },
+                ridersAccessibilityLabel: state.ridersCount.map {
+                    LiveRideSheetStrings.ridersLabel(effectiveActivity, count: $0, localeCode: localeCode)
+                },
+                ridersSystemImage: LiveRideJoinPresentation.symbol(for: effectiveActivity),
+                watchersCount: state.watchersCount.map { max($0, 0) },
+                watchersAccessibilityLabel: state.watchersCount.map {
+                    LiveRideSheetStrings.watchersLabel(count: $0, localeCode: localeCode)
+                },
+                stopLabel: isHost
+                    ? LiveRideSheetStrings.text("liveShareStop", localeCode: localeCode)
+                    : text("liveRideLeaveSession"),
+                closeLabel: app("Close")
+            )
             let counts = LiveRideStrings.formatCounts(
                 effectiveActivity, riders: state.ridersCount, watchers: state.watchersCount, localeCode: localeCode
             )
@@ -79,6 +147,7 @@ struct LiveRideSharePresentation: Equatable {
                 stopLabel: text(state.role == .joinedRider ? "liveRideLeaveSession" : "liveRideStopSharing")
             )
         } else {
+            board = nil
             let canSkipLive = !isRecordingActive && offersRideWithoutLive
             let skipsLive = canSkipLive && !shareLiveEnabled
             let action: StartAction = skipsLive ? .rideWithoutLive : (isRecordingActive ? .goLive : .startAndShare)

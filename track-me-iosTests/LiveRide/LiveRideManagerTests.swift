@@ -87,6 +87,26 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertEqual(events.first?.properties["source"], "start_sheet")
     }
 
+    func testLetFriendsJoinOffHandsOutTheWatchOnlyLinkAndANewRideTurnsItBackOn() async throws {
+        let manager = makeManager()
+        _ = try await manager.startAsHost(LiveRideHostRequest(activity: .walk, durationMinutes: 60), source: .startSheet).get()
+        XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv")
+        manager.allowsJoining = false
+        XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1", "no join token: watch only")
+        _ = try await manager.startAsHost(LiveRideHostRequest(activity: .run, durationMinutes: 30), source: .startSheet).get()
+        XCTAssertTrue(manager.allowsJoining, "on by default for each new ride")
+    }
+
+    func testTheWatchOnlyLinkDropsTheTokenAndALegacyInviteHasNone() {
+        XCTAssertEqual(LiveRideLink.watchOnlyURL(from: "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv"),
+                       "https://trackme.shvms.in/live/sess_1")
+        XCTAssertEqual(LiveRideLink.watchOnlyURL(from: "https://trackme.shvms.in/live/sess_1"), "https://trackme.shvms.in/live/sess_1")
+        XCTAssertNil(LiveRideLink.watchOnlyURL(from: "https://trackme.shvms.in/g/#AbCdEfGhIjKlMnOpQrStUv"))
+        XCTAssertNil(LiveRideLink.watchOnlyURL(from: "https://trackme.shvms.in/live/"))
+        XCTAssertEqual(LiveRideLink.displayText(for: "https://trackme.shvms.in/live/8f3k2q#AbCdEfGhIjKlMnOpQrStUv"),
+                       "trackme.shvms.in/live/8f3k2q", "no scheme, no token on screen")
+    }
+
     func testStateShowsStartingWhileTheBackendWorks() async {
         let manager = makeManager()
         var during: LiveRideState?

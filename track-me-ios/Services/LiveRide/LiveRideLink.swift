@@ -63,6 +63,26 @@ enum LiveRideLink {
         return "\(base)/live/\(sessionId)"
     }
 
+    /// TASK-468 "Let friends join" off (Product, 26 Dec 07:08): the same `/live/<sessionId>` link
+    /// without its join token, so whoever opens it can only watch. Nil for a link with no session
+    /// to watch (a legacy `/g/#<token>` invite).
+    static func watchOnlyURL(from link: String) -> String? {
+        guard var parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.path.hasPrefix("/live/"), parts.path.count > "/live/".count else { return nil }
+        parts.fragment = nil
+        parts.query = nil
+        return parts.string
+    }
+
+    /// The link as the share board shows it: host and path, no scheme and no token
+    /// ("trackme.shvms.in/live/8f3k2q").
+    static func displayText(for link: String) -> String {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: trimmed), let host = parts.host else { return trimmed }
+        let path = parts.path == "/" ? "" : parts.path
+        return host + path
+    }
+
     /// An old-style group invite (`/g/#<token>`), as `GroupRideManager.inviteShareURL` shares it
     /// today. Used for a restored group with no live share; `parse` reads it back.
     static func legacyGroupInviteURL(token: String, baseURL: String = APIConfig.baseURL) -> String {
