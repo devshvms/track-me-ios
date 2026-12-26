@@ -154,6 +154,21 @@ final class RideHudMetricsTests: XCTestCase {
         XCTAssertNil(gpsLostAutoPaused.powerSavePill)
     }
 
+    func testStopSliderMinimumDragDistanceAt375ptWithLivePill() {
+        // 375 pt screen - 24 pt outer - 32 pt card padding - 104 pt Live pill - 10 pt gap = 205 pt slider.
+        let compactWidth: CGFloat = 375 - 24 - 32 - 104 - 10
+        let compactLayout = RideStopSliderPolicy.layout(availableWidth: compactWidth)
+        let compactDrag = RideStopSliderPolicy.stopDragDistance(availableWidth: compactWidth)
+        XCTAssertGreaterThanOrEqual(compactDrag, 44, "Stop drag must be >= 44 pt at 375 pt width with Live pill shown")
+        XCTAssertFalse(RideStopSliderPolicy.shouldStop(translation: -(compactDrag - 1), maxSlide: compactLayout.maxSlide))
+        XCTAssertTrue(RideStopSliderPolicy.shouldStop(translation: -compactDrag, maxSlide: compactLayout.maxSlide))
+
+        // 402 pt screen (iPhone 17 Pro): 232 pt slider -> ~56.5 pt required drag.
+        let regularWidth: CGFloat = 402 - 24 - 32 - 104 - 10
+        let regularDrag = RideStopSliderPolicy.stopDragDistance(availableWidth: regularWidth)
+        XCTAssertGreaterThanOrEqual(regularDrag, 55, "Stop drag must be >= 55 pt at 402 pt width with Live pill shown")
+    }
+
     func testControlPolicyDisablesActionsWhileLockedOrStopping() {
         XCTAssertTrue(RideHudControlPolicy.isInteractive(isTouchLocked: false, isStopping: false))
         XCTAssertFalse(RideHudControlPolicy.isInteractive(isTouchLocked: true, isStopping: false))

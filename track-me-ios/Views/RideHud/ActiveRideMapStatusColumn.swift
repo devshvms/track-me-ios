@@ -74,11 +74,16 @@ struct ActiveRideMapStatusColumn: View {
         .onChange(of: reduceMotion) { _, _ in
             startPulseIfNeeded()
         }
+        .onChange(of: hasPulseAnimation) { _, _ in
+            startPulseIfNeeded()
+        }
     }
 
     private func startPulseIfNeeded() {
         guard !reduceMotion, hasPulseAnimation else {
-            pulseOn = true
+            withAnimation(nil) {
+                pulseOn = true
+            }
             return
         }
         pulseOn = true

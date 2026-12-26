@@ -295,7 +295,7 @@ struct HomeView: View {
                                 Haptics.selection()
                                 rearmCameraFollow()
                             } label: {
-                                Image(systemName: "location.fill")
+                                Image(systemName: "scope")
                                     .trackMeMapControlStyle()
                             }
                             .buttonStyle(.plain)
@@ -1921,15 +1921,26 @@ private struct RideMovementMetric {
 }
 
 private struct TrackMeMapControlModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
         content
             .font(.title2)
-            .foregroundStyle(.primary)
-            .tint(.primary)
+            .foregroundStyle(colorScheme == .dark ? Color.white : Color(hex: 0x0F172A))
+            .tint(colorScheme == .dark ? Color.white : Color(hex: 0x0F172A))
             .frame(width: 48, height: 48)
-            .background(.regularMaterial, in: Circle())
+            .background(
+                colorScheme == .dark ? Color(hex: 0x141C24).opacity(0.92) : Color.white.opacity(0.94),
+                in: Circle()
+            )
+            .overlay(
+                Circle().stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                    lineWidth: 1
+                )
+            )
             .contentShape(Circle())
-            .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16), radius: 4, y: 2)
     }
 }
 
@@ -2814,6 +2825,20 @@ private struct CenteredFlowLayout: Layout {
 
 internal enum RideStopSliderPolicy {
     static let completionFraction: CGFloat = 0.75
+    static let thumbFrameWidth: CGFloat = 50
+    static let stopCircleDiameter: CGFloat = 46
+
+    static func layout(availableWidth: CGFloat) -> (redWidth: CGFloat, pauseWidth: CGFloat, maxSlide: CGFloat) {
+        let totalWidth = max(0, availableWidth)
+        let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
+        let pauseWidth = max(56, totalWidth - redWidth)
+        let maxSlide = max(1, redWidth - thumbFrameWidth)
+        return (redWidth, pauseWidth, maxSlide)
+    }
+
+    static func stopDragDistance(availableWidth: CGFloat) -> CGFloat {
+        layout(availableWidth: availableWidth).maxSlide * completionFraction
+    }
 
     static func shouldStop(translation: CGFloat, maxSlide: CGFloat) -> Bool {
         guard maxSlide > 0 else { return false }
@@ -2839,9 +2864,10 @@ struct UnifiedPauseStopSlider: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let sizing = RideStopSliderPolicy.layout(availableWidth: proxy.size.width)
             let totalWidth = max(0, proxy.size.width)
-            let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
-            let pauseWidth = max(56, totalWidth - redWidth)
+            let redWidth = sizing.redWidth
+            let pauseWidth = sizing.pauseWidth
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -2886,7 +2912,8 @@ struct UnifiedPauseStopSlider: View {
     }
 
     private func stopTrack(trackWidth: CGFloat) -> some View {
-        let thumbWidth: CGFloat = 76
+        let thumbWidth = RideStopSliderPolicy.thumbFrameWidth
+        let circleSize = RideStopSliderPolicy.stopCircleDiameter
         let maxSlide = max(1, trackWidth - thumbWidth)
 
         return ZStack(alignment: .trailing) {
@@ -2900,47 +2927,49 @@ struct UnifiedPauseStopSlider: View {
                     .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.left.2")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color(hex: 0xE53935))
-                        .frame(width: 46, height: 46)
-                        .background(.white, in: Circle())
-                }
-                .padding(.trailing, 5)
-                .frame(height: 56)
-                .offset(x: dragOffset)
-                .contentShape(Capsule())
-                .gesture(
-                    DragGesture(minimumDistance: 4)
-                        .onChanged { value in
-                            guard controlsEnabled else { return }
-                            dragOffset = min(0, max(-maxSlide, value.translation.width))
-                            if RideStopSliderPolicy.shouldStop(
-                                translation: dragOffset,
-                                maxSlide: maxSlide
-                            ) {
-                                requestStop(maxSlide: maxSlide)
+                // Directional chevron hint sits behind the thumb so the thumb's frame matches
+                // only the 46 pt stop circle, preserving full slide travel (~56 pt at 402 pt, ~45 pt at 375 pt).
+                Image(systemName: "chevron.left.2")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white.opacity(dragOffset < -8 ? 0 : 1))
+                    .padding(.trailing, thumbWidth + 9)
+                    .allowsHitTesting(false)
+
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0xE53935))
+                    .frame(width: circleSize, height: circleSize)
+                    .background(.white, in: Circle())
+                    .frame(width: thumbWidth, height: 56)
+                    .offset(x: dragOffset)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { value in
+                                guard controlsEnabled else { return }
+                                dragOffset = min(0, max(-maxSlide, value.translation.width))
+                                if RideStopSliderPolicy.shouldStop(
+                                    translation: dragOffset,
+                                    maxSlide: maxSlide
+                                ) {
+                                    requestStop(maxSlide: maxSlide)
+                                }
                             }
-                        }
-                        .onEnded { _ in
-                            guard controlsEnabled else { return }
-                            withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
-                        }
-                )
-                .onTapGesture {
-                    guard controlsEnabled else { return }
-                    Haptics.selection()
-                    withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(180))
+                            .onEnded { _ in
+                                guard controlsEnabled else { return }
+                                withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
+                            }
+                    )
+                    .onTapGesture {
                         guard controlsEnabled else { return }
-                        withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
+                        Haptics.selection()
+                        withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard controlsEnabled else { return }
+                            withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
+                        }
                     }
-                }
             }
         }
         .clipShape(Capsule())

@@ -73,16 +73,28 @@ final class ActiveRideHudRenderTests: XCTestCase {
                                 .foregroundStyle(cfg.scheme == .dark ? Color.white : Color(hex: 0x0F172A))
                                 .frame(width: 48, height: 48)
                                 .background(
-                                    cfg.scheme == .dark ? Color(hex: 0x141C24).opacity(0.90) : Color.white.opacity(0.94),
+                                    cfg.scheme == .dark ? Color(hex: 0x141C24).opacity(0.92) : Color.white.opacity(0.94),
                                     in: Circle()
                                 )
-                            Image(systemName: "location.fill")
+                                .overlay(
+                                    Circle().stroke(
+                                        cfg.scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                                        lineWidth: 1
+                                    )
+                                )
+                            Image(systemName: "scope")
                                 .font(.title3)
                                 .foregroundStyle(cfg.scheme == .dark ? Color.white : Color(hex: 0x0F172A))
                                 .frame(width: 48, height: 48)
                                 .background(
-                                    cfg.scheme == .dark ? Color(hex: 0x141C24).opacity(0.90) : Color.white.opacity(0.94),
+                                    cfg.scheme == .dark ? Color(hex: 0x141C24).opacity(0.92) : Color.white.opacity(0.94),
                                     in: Circle()
+                                )
+                                .overlay(
+                                    Circle().stroke(
+                                        cfg.scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                                        lineWidth: 1
+                                    )
                                 )
                         }
                     }
