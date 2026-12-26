@@ -90,6 +90,28 @@ enum Postcards {
         return value == key ? id : value
     }
 
+    static func lineKey(_ id: String) -> String { "postcardLine_\(id)" }
+
+    /// Short line under the place name on the open card and shared image (shvm 26 Dec 21:36).
+    static func line(_ id: String) -> String {
+        let key = lineKey(id)
+        let value = LocalizationHelper.localized(key)
+        return value == key ? "" : value
+    }
+
+    /// Italic for en/es/fr/de; upright for hi/ja/zh (script-checked so in-app picker overrides work).
+    static func isItalicLine(_ line: String, locale: Locale = LocalizationHelper.selectedLocale) -> Bool {
+        if line.unicodeScalars.contains(where: { scalar in
+            (0x0900...0x097F).contains(scalar.value)
+                || (0x3040...0x9FFF).contains(scalar.value)
+                || (0xFF00...0xFFEF).contains(scalar.value)
+        }) {
+            return false
+        }
+        let code = locale.language.languageCode?.identifier.lowercased() ?? ""
+        return !["hi", "ja", "zh"].contains(code)
+    }
+
     static func countText(_ state: PostcardState, total: Int) -> String {
         LocalizationHelper.formatted("postcardCount", state.number, total)
     }

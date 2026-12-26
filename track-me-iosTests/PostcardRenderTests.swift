@@ -62,7 +62,9 @@ final class PostcardRenderTests: XCTestCase {
             let framed = PostcardRenderer.render(
                 picture: fallback, title: Postcards.name(gate.id),
                 countText: Postcards.countText(gate, total: states.count),
-                dateText: gate.unlockDate.map { Postcards.dateText($0, locale: Locale(identifier: code)) })
+                dateText: gate.unlockDate.map { Postcards.dateText($0, locale: Locale(identifier: code)) },
+                line: Postcards.line(gate.id),
+                locale: Locale(identifier: code))
             XCTAssertEqual(framed.size, CGSize(width: 1080, height: 1350))
             if let outDir, let png = framed.pngData() {
                 try png.write(to: outDir.appendingPathComponent("ios_postcard_framed_\(code).png"))
@@ -72,6 +74,27 @@ final class PostcardRenderTests: XCTestCase {
                 .frame(width: 402, height: 874)
                 .environment(\.locale, Locale(identifier: code))
             try write(open, "ios_postcard_open_\(name)", outDir)
+        }
+    }
+
+    func testAll24PostcardLinesLocalizedAndScriptItalics() throws {
+        let catalog = try WorldCatalog.bundled()
+        let ids = catalog.checkpoints.map(\.id) + ["launch"]
+        XCTAssertEqual(ids.count, 24)
+        let previousLang = UserDefaults.standard.string(forKey: "appLanguage")
+        defer {
+            if let previousLang { UserDefaults.standard.set(previousLang, forKey: "appLanguage") }
+            else { UserDefaults.standard.removeObject(forKey: "appLanguage") }
+        }
+        for code in ["en", "es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            UserDefaults.standard.set(code, forKey: "appLanguage")
+            let expectedItalic = ["en", "es", "fr", "de"].contains(code)
+            for id in ids {
+                let line = Postcards.line(id)
+                XCTAssertFalse(line.isEmpty, "Missing postcardLine_\(id) for \(code)")
+                XCTAssertEqual(Postcards.isItalicLine(line, locale: Locale(identifier: code)), expectedItalic, "\(code):\(id)")
+                XCTAssertEqual(Postcards.isItalicLine(line, locale: Locale(identifier: "en")), expectedItalic, "script \(code):\(id)")
+            }
         }
     }
 
