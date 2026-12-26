@@ -156,7 +156,7 @@ final class ClassicHomeRenderTests: XCTestCase {
                     .padding(.horizontal, 16)
 
                     HStack {
-                        tabPreview(icon: "house.fill", label: LocalizationHelper.localized("Home"), selected: true)
+                        tabPreview(icon: "house", label: LocalizationHelper.localized("Home"), selected: true)
                         tabPreview(icon: "clock", label: LocalizationHelper.localized("History"), selected: false)
                         tabPreview(icon: "person", label: LocalizationHelper.localized("You"), selected: false)
                     }

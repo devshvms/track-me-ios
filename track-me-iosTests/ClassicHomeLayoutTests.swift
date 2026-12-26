@@ -15,7 +15,7 @@ final class ClassicHomeLayoutTests: XCTestCase {
         XCTAssertTrue(ClassicHomeLayout.isOn(homeWorldFlagOn: true, forced: nil))
         XCTAssertTrue(ClassicHomeLayout.isOn(homeWorldFlagOn: false, forced: .classic), "QA's debug force")
         XCTAssertEqual(ClassicHomeLayout.settingsTabTitleKey(layoutOn: true), "You")
-        XCTAssertEqual(ClassicHomeLayout.settingsTabIcon(layoutOn: true), "person.fill")
+        XCTAssertEqual(ClassicHomeLayout.settingsTabIcon(layoutOn: true), "person")
     }
 
     func testCommunityGoesWithLiveRideInEitherLayout() {

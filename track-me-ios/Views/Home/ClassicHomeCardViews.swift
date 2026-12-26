@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// TASK-470 (SCOPE_1.9.8 §6 + `#artboard-Main`): Classic Home card views & floating Start dock,
-/// mirroring Android #97 and `qa/1.9.8/canvas/Main.jpg`.
+/// TASK-470 (SCOPE_1.9.8 §6 + `#artboard-Main` + Product 10:10): Classic Home card views &
+/// floating Start dock, mirroring Android #97 and `qa/1.9.8/canvas/Main.jpg`.
 
 private struct ClassicSurfaceCard<Content: View>: View {
     var cornerRadius: CGFloat = 18
@@ -28,21 +28,23 @@ private struct ClassicSurfaceCard<Content: View>: View {
     }
 }
 
-/// Uses `LocalizationHelper.localized("Watch")` once `iOS #64` lands; until then falls back to the
-/// exact 7-language `STRINGS_1.9.8_LIVE_RIDE.md` (`liveJoinWatch`) translation without touching
-/// `Localizable.xcstrings`.
-private func classicRecapWatchLabel() -> String {
-    let localized = LocalizationHelper.localized("Watch")
-    if localized != "Watch" { return localized }
-    switch LocalizationHelper.selectedLanguageCode {
-    case "es": return "Mirar"
-    case "fr": return "Suivre"
-    case "de": return "Zuschauen"
-    case "hi": return "देखें"
-    case "ja": return "見る"
-    case "zh-Hans", "zh": return "观看"
-    default: return "Watch"
+/// Formatted `This week` streak + nudge line (`STRINGS_1.9.8_CLASSIC_HOME.md`).
+private func classicWeekFooterText(streakWeeks: Int, tripsCount: Int, goalCount: Int) -> String? {
+    let left = max(0, goalCount - tripsCount)
+    let nudge: String = {
+        if left == 0 {
+            return LocalizationHelper.localized("homeWeekGoalDone")
+        } else if left == 1 {
+            return LocalizationHelper.localized("homeWeekNudgeOne")
+        } else {
+            return LocalizationHelper.formatted("homeWeekNudgeOther", left)
+        }
+    }()
+    if streakWeeks > 1 {
+        let streak = LocalizationHelper.formatted("%@-week streak", String(streakWeeks))
+        return "\(streak) · \(nudge)"
     }
+    return tripsCount > 0 ? nudge : nil
 }
 
 struct ClassicThisWeekCard: View {
@@ -78,7 +80,7 @@ struct ClassicThisWeekCard: View {
                 // Header row: "This week" left, date range right.
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(LocalizationHelper.localized("This week"))
-                        .font(.headline.bold())
+                        .font(.headline.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 4)
                     Text(thisWeek.dateRange)
@@ -95,7 +97,7 @@ struct ClassicThisWeekCard: View {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 8) {
                             weekMetric(value: thisWeek.trips, label: tripsLabel)
-                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Duration").lowercased())
+                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Moving time"))
                             weekMetric(value: thisWeek.distance, label: thisWeek.distanceUnit)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,7 +105,7 @@ struct ClassicThisWeekCard: View {
                         HStack(alignment: .top, spacing: 8) {
                             weekMetric(value: thisWeek.trips, label: tripsLabel)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Duration").lowercased())
+                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Moving time"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             weekMetric(value: thisWeek.distance, label: thisWeek.distanceUnit)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,13 +113,15 @@ struct ClassicThisWeekCard: View {
                     }
                 }
 
-                if summary.displayStreakWeeks > 1 {
-                    Text(LocalizationHelper.formatted(
-                        "%@-week streak",
-                        String(summary.displayStreakWeeks)
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let footer = classicWeekFooterText(
+                    streakWeeks: summary.displayStreakWeeks,
+                    tripsCount: thisWeek.tripsCount,
+                    goalCount: thisWeek.goalCount
+                ) {
+                    Text(footer)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if summary.lifetimeActivityCount == 0 {
                     Text(LocalizationHelper.localized(
                         hasSampleRide
@@ -135,14 +139,14 @@ struct ClassicThisWeekCard: View {
     private func weekMetric(value: String, label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(.headline.bold().monospacedDigit())
+                .font(.headline.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.70)
         }
     }
 
@@ -192,7 +196,7 @@ struct ClassicLevelCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(level.next.map { "\(level.current) → \($0)" } ?? level.current)
-                            .font(.subheadline.bold())
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -210,10 +214,10 @@ struct ClassicLevelCard: View {
                                 .fill(Color.primary.opacity(0.10))
                             Capsule()
                                 .fill(Color(hex: 0x0077B6))
-                                .frame(width: max(clamped > 0 ? 6 : 0, proxy.size.width * CGFloat(clamped)))
+                                .frame(width: max(clamped > 0 ? 8 : 0, proxy.size.width * CGFloat(clamped)))
                         }
                     }
-                    .frame(height: 6)
+                    .frame(height: 8)
                     .accessibilityHidden(true)
                 }
             }
@@ -371,8 +375,8 @@ struct ClassicRecapCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(classicRecapWatchLabel())
-                    .font(.caption.bold())
+                Text(LocalizationHelper.localized("classicRecapWatch"))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color(hex: 0x0A1924))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -411,9 +415,9 @@ struct ClassicLiveRideCard: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizationHelper.localized("Live ride"))
-                        .font(.subheadline.bold())
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text(LocalizationHelper.localized("Share one link so people can watch or ride along."))
+                    Text(LocalizationHelper.localized("homeLiveRideBody"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -422,10 +426,10 @@ struct ClassicLiveRideCard: View {
 
                 Button(action: onOpenLiveRide) {
                     HStack(spacing: 6) {
-                        Image(systemName: liveRideActive ? "antenna.radiowaves.left.and.right" : "person.badge.plus")
-                            .font(.system(size: 14, weight: .bold))
+                        Image(systemName: liveRideActive ? "antenna.radiowaves.left.and.right" : "person.wave.2")
+                            .font(.system(size: 14, weight: .semibold))
                         Text(LocalizationHelper.localized(liveRideActive ? "Manage live ride" : "Share"))
-                            .font(.caption.bold())
+                            .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(
@@ -439,7 +443,7 @@ struct ClassicLiveRideCard: View {
                     .background(
                         liveRideActive
                             ? Color(hex: 0x10283A)
-                            : (colorScheme == .dark ? Color(hex: 0x0D281D) : Color(hex: 0xECFDF5)),
+                            : (colorScheme == .dark ? Color(hex: 0x0D281D) : Color(hex: 0xDCFCE7)),
                         in: Capsule()
                     )
                     .overlay(

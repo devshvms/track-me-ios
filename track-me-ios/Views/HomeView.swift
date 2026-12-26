@@ -403,7 +403,9 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, trackingManager.state == .idle ? 12 : 4)
+            .padding(.bottom, trackingManager.state == .idle
+                ? (classicLayoutOn && !showsWorld && presentationMode != .idleDashboard ? HomeIdleBackdrop.attributionStrip + 6 : 12)
+                : 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
