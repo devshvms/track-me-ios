@@ -1,11 +1,15 @@
 import Foundation
 
-/// TASK-468 (SCOPE_1.9.8 §14): what the join sheet shows for a Live ride link, decided as Android's
-/// `LiveRideJoinSheetContent` decides it. Pure, so tests cover every state without a network or a view.
+/// TASK-468 (SCOPE_1.9.8 §14): what the join sheet shows for a Live ride link, laid out as the
+/// LiveJoin board (`#artboard-LiveJoin`, Product's 07:08 calls). Pure, so tests cover every state
+/// without a network or a view.
 ///
-/// - The title is "<host>'s live walk" (or ride, run, drive), from the session's activity.
-/// - Under it: "2 walking · 3 watching" when counts are known, else "Watch only" for a link without
-///   an invite.
+/// - The sheet reads the live session first, the same read a watcher makes: the host on a map with
+///   a "Live" pill, "Neha's live ride" (the no-name title when the session has no name), and
+///   "Cycling · 18m · 6.2 km".
+/// - Two tiles: the activity's icon with the riders, the eye with the watchers. Their spoken labels
+///   are plurals ("2 riding", "3 watching"). A count that isn't known isn't shown.
+/// - A link without an invite says "Shared to watch only".
 /// - **Join** (worded by activity) shows only for a link with an invite and a session still live.
 ///   Signed out, it reads "Sign in to join".
 /// - **Watch** shows while the session is live: secondary beside Join, primary on a watch-only link.
@@ -26,16 +30,29 @@ struct LiveRideJoinPresentation: Equatable {
 
     let activity: LiveRideActivity
     let title: String
-    /// "2 walking · 3 watching", or nil when no count is known.
-    let countsLine: String?
-    /// "Watch only", shown when there's no count line and the link carries no invite.
+    /// The first word of the session's name, for the map marker. Nil when the session has none.
+    let hostFirstName: String?
+    /// "Cycling · 18m · 6.2 km", once the session is read and while it's live.
+    let subtitle: String?
+    /// The map's "Live" pill, while the session is live.
+    let liveBadge: String?
+    /// The host's route and where they are now, for the map. Empty and nil until the session is read.
+    let route: [LiveViewerPoint]
+    let hostPoint: LiveViewerPoint?
+    /// The riders tile: the activity's icon, the count, and its spoken label. Nil when unknown.
+    let ridersCount: Int?
+    let ridersAccessibilityLabel: String?
+    let ridersSystemImage: String
+    /// The watchers tile's spoken label ("3 watching"). The count is `watchersCount`.
+    let watchersAccessibilityLabel: String?
+    /// "Shared to watch only", for a link that carries no invite.
     let watchOnlyBadge: String?
     /// "Loading live location…" while the session is fetched.
     let loadingLine: String?
     /// Shown when the session has ended or can't be found.
     let endedNotice: String?
     let errorMessage: String?
-    /// "Joining starts your own recording…", shown whenever the link can join.
+    /// "Joining starts your own recording. Everyone who joins sees each other…", whenever the link can join.
     let joinConsent: String?
     let join: JoinButton
     let watch: WatchButton
@@ -56,35 +73,51 @@ struct LiveRideJoinPresentation: Equatable {
         isAuthenticated: Bool,
         isJoining: Bool,
         errorMessage: String?,
+        distanceUnit: UnitSystem = .metric,
+        now: Date = Date(),
         localeCode: String? = nil
     ) {
         let activity = snapshot?.liveRide?.activity ?? .cycle
         let counts = snapshot?.liveRide?.counts
-        let noun = LiveRideStrings.liveNoun(activity, localeCode: localeCode)
-        let host = snapshot?.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLive = snapshot != nil && !sessionEndedOrMissing
 
         self.activity = activity
-        if let host, !host.isEmpty {
-            title = LiveRideStrings.format("liveRideHostLiveHeader", localeCode: localeCode, host, noun) ?? noun
+        hostFirstName = Self.firstName(snapshot?.username)
+        title = LiveRideSheetStrings.joinTitle(activity, hostFirstName: hostFirstName, localeCode: localeCode)
+        if isLive, let snapshot {
+            subtitle = [
+                LocalizationHelper.localized(activity.persona.displayName, localeCode: localeCode),
+                snapshot.formatDuration(now: now),
+                UnitFormatter.distance(meters: snapshot.totalDistanceMeters, unit: distanceUnit, decimals: 1),
+            ].compactMap { $0 }.joined(separator: " · ")
         } else {
-            title = noun
+            subtitle = nil
         }
-        countsLine = LiveRideStrings.formatCounts(
-            activity, riders: counts?.riders, watchers: counts?.watchers, localeCode: localeCode
-        )
-        watchOnlyBadge = countsLine == nil && !invite.canJoin
-            ? LiveRideStrings.text("liveRideWatchOnlyBadge", localeCode: localeCode) : nil
+        liveBadge = isLive ? LiveRideSheetStrings.text("liveJoinLive", localeCode: localeCode) : nil
+        route = snapshot?.path ?? []
+        hostPoint = snapshot?.lastLocation.map { LiveViewerPoint(lat: $0.lat, lng: $0.lng) } ?? snapshot?.path.last
+        ridersCount = counts?.riders.map { max($0, 0) }
+        ridersAccessibilityLabel = counts?.riders.map {
+            LiveRideSheetStrings.ridersLabel(activity, count: $0, localeCode: localeCode)
+        }
+        ridersSystemImage = Self.symbol(for: activity)
+        watchersAccessibilityLabel = counts?.watchers.map {
+            LiveRideSheetStrings.watchersLabel(count: $0, localeCode: localeCode)
+        }
+        watchOnlyBadge = !invite.canJoin && !sessionEndedOrMissing
+            ? LiveRideSheetStrings.text("liveJoinWatchOnly", localeCode: localeCode) : nil
         loadingLine = isFetchingPreview
             ? LocalizationHelper.localized("Loading live location…", localeCode: localeCode) : nil
         endedNotice = sessionEndedOrMissing
-            ? LocalizationHelper.localized("This live sharing session has ended or expired.", localeCode: localeCode) : nil
+            ? LiveRideSheetStrings.text("liveJoinEnded", localeCode: localeCode) : nil
         let trimmedError = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.errorMessage = (trimmedError?.isEmpty ?? true) ? nil : trimmedError
-        joinConsent = invite.canJoin ? LiveRideStrings.text("liveRideJoinConsent", localeCode: localeCode) : nil
+        joinConsent = invite.canJoin && !sessionEndedOrMissing
+            ? LiveRideSheetStrings.text("liveJoinNote", localeCode: localeCode) : nil
 
         if invite.canJoin && !sessionEndedOrMissing {
             join = isAuthenticated
-                ? .join(label: LiveRideStrings.joinAction(activity, localeCode: localeCode))
+                ? .join(label: LiveRideSheetStrings.joinAction(activity, localeCode: localeCode))
                 : .signInToJoin(label: LiveRideStrings.text("liveRideSignInToJoin", localeCode: localeCode) ?? "")
         } else {
             join = .hidden
@@ -95,10 +128,28 @@ struct LiveRideJoinPresentation: Equatable {
         } else {
             watch = .hidden
         }
-        watchLabel = LiveRideStrings.text("liveRideWatchAction", localeCode: localeCode) ?? ""
+        watchLabel = LiveRideSheetStrings.text("liveJoinWatch", localeCode: localeCode)
         cancelLabel = LocalizationHelper.localized("Cancel", localeCode: localeCode)
         self.isJoining = isJoining
-        watchersCount = counts?.watchers
+        watchersCount = counts?.watchers.map { max($0, 0) }
+    }
+
+    /// Android's `activityIcon`: walk, run, a bicycle for cycle and bike, a car.
+    static func symbol(for activity: LiveRideActivity) -> String {
+        switch activity {
+        case .walk: return "figure.walk"
+        case .run: return "figure.run"
+        case .cycle, .bike: return "bicycle"
+        case .car: return "car.fill"
+        }
+    }
+
+    /// The first word of the session's name: "Neha" for "Neha Rao". Nil when there's no name.
+    static func firstName(_ username: String?) -> String? {
+        let first = username?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace }).first
+        return first.map(String.init)
     }
 
     /// Watch is disabled during a join only when it sits beside Join (Android's `enabled = !isJoining`
