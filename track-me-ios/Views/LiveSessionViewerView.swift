@@ -280,32 +280,9 @@ struct LiveSessionViewerView: View {
             }
             .onDisappear { watcher.stop() }
             .overlay(alignment: .bottomTrailing) {
-                if currentCoordinate != nil || coordinates.count >= 2 {
-                    VStack(alignment: .trailing, spacing: 8) {
-                        if coordinates.count >= 2 {
-                            Button {
-                                isFollowingRider = false
-                                fitRouteCamera(coordinates: coordinates)
-                            } label: {
-                                Label(
-                                    LocalizationHelper.localized("Fit route"),
-                                    systemImage: "arrow.up.left.and.arrow.down.right"
-                                )
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(.regularMaterial, in: Capsule())
-                                .shadow(radius: 3)
-                            }
-                            .accessibilityLabel(LocalizationHelper.localized("Fit route"))
-                            .accessibilityHint(LocalizationHelper.localized("Fits the entire route trail on the map"))
-                        }
-                        if currentCoordinate != nil {
-                            locateButton
-                        }
-                    }
-                    .padding(14)
+                // Product 16:07, as on the board: the GPS button is the only map control here.
+                if currentCoordinate != nil {
+                    locateButton.padding(14)
                 }
             }
             .overlay(alignment: .bottomLeading) {
@@ -1004,42 +981,6 @@ struct LiveSessionViewerView: View {
         let region = MKCoordinateRegion(
             center: coordinate,
             span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)
-        )
-        if reduceMotion {
-            cameraPosition = .region(region)
-        } else {
-            withAnimation(.easeInOut(duration: 0.45)) {
-                cameraPosition = .region(region)
-            }
-        }
-    }
-
-    private func fitRouteCamera(coordinates: [CLLocationCoordinate2D]) {
-        guard !coordinates.isEmpty else { return }
-        lastUserInteractionDate = Date()
-        var minLat = coordinates[0].latitude
-        var maxLat = coordinates[0].latitude
-        var minLng = coordinates[0].longitude
-        var maxLng = coordinates[0].longitude
-
-        for coord in coordinates {
-            minLat = min(minLat, coord.latitude)
-            maxLat = max(maxLat, coord.latitude)
-            minLng = min(minLng, coord.longitude)
-            maxLng = max(maxLng, coord.longitude)
-        }
-
-        let center = CLLocationCoordinate2D(
-            latitude: (minLat + maxLat) / 2.0,
-            longitude: (minLng + maxLng) / 2.0
-        )
-        lastCameraCenter = center
-        let latDelta = max(0.004, (maxLat - minLat) * 1.35)
-        let lngDelta = max(0.004, (maxLng - minLng) * 1.35)
-
-        let region = MKCoordinateRegion(
-            center: center,
-            span: MKCoordinateSpan(latitudeDelta: latDelta, longitudeDelta: lngDelta)
         )
         if reduceMotion {
             cameraPosition = .region(region)
