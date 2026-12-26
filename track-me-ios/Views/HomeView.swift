@@ -227,6 +227,76 @@ struct HomeView: View {
         }
     }
 
+    /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
+    private func startFromDock() {
+        legacyStartHintSeen = true
+        let method = dashboardSelectionCameFromPicker ? "persona_picker" : "primary"
+        TelemetryManager.shared.trackActivityStartCTATapped(persona: selectedDashboardPersona, method: method)
+        dashboardSelectionCameFromPicker = false
+        trackingManager.startTracking(persona: selectedDashboardPersona)
+    }
+
+    /// 2027 Home's bottom row as on `Gamified.jpg` (shvm 26 Dec 15:23, item 4): the activity chip,
+    /// right-aligned in the left column, opens the activity sheet; play (84) sits in the exact
+    /// centre. `WorldHudView.bottomRow` lays out the three columns and the 14 pt gap.
+    private var worldActivityChip: some View {
+        Button { showDashboardPersonaPicker = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: selectedDashboardPersona.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(WorldHudStyle.glass, in: Capsule())
+            .overlay(Capsule().stroke(WorldHudStyle.hairline, lineWidth: 1))
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+    }
+
+    private var worldStartButton: some View {
+        Button(action: startFromDock) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(WorldHudStyle.ink)
+                .offset(x: 3)
+                .frame(width: 84, height: 84)
+                .background(WorldHudStyle.cyan, in: Circle())
+                .background(Circle().fill(WorldHudStyle.cyan.opacity(0.25)).frame(width: 108, height: 108))
+                .shadow(color: WorldHudStyle.cyan.opacity(0.35), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized("Start"))
+        .overlay(alignment: .top) { worldStartHints.fixedSize().offset(y: -46) }
+    }
+
+    /// The sunset and nearby-level hints, kept from the old stack, in a glass pill above play.
+    @ViewBuilder
+    private var worldStartHints: some View {
+        let lines = [
+            minutesUntilSunset.map { LocalizationHelper.formatted("Sunset in %@ min", String($0)) },
+            startProximity.map { LocalizationHelper.formatted("This one takes you past %@.", $0.levelName) },
+        ].compactMap { $0 }
+        if !lines.isEmpty {
+            VStack(spacing: 2) {
+                ForEach(lines, id: \.self) { Text(verbatim: $0) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(WorldHudStyle.glass, in: Capsule())
+        }
+    }
+
     @ViewBuilder
     private var worldLayer: some View {
         if let model = worldModel,
@@ -237,8 +307,8 @@ struct HomeView: View {
                 actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
                                               openHistory: onNavigateHistory, openSettings: onNavigateSettings),
                 toggle: { homeViewToggle },
-                activityChip: { EmptyView() },
-                startControl: { idleControlsView }
+                activityChip: { worldActivityChip },
+                startControl: { worldStartButton }
             )
             .transition(.opacity)
         }
@@ -1659,18 +1729,7 @@ struct HomeView: View {
                 ClassicStartDock(
                     selectedPersona: selectedDashboardPersona,
                     onOpenStartSheet: { showDashboardPersonaPicker = true },
-                    onStartImmediately: {
-                        legacyStartHintSeen = true
-                        let method = dashboardSelectionCameFromPicker
-                            ? "persona_picker"
-                            : "primary"
-                        TelemetryManager.shared.trackActivityStartCTATapped(
-                            persona: selectedDashboardPersona,
-                            method: method
-                        )
-                        dashboardSelectionCameFromPicker = false
-                        trackingManager.startTracking(persona: selectedDashboardPersona)
-                    }
+                    onStartImmediately: startFromDock
                 )
             }
         } else {
