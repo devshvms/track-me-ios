@@ -29,8 +29,12 @@ struct SettingsView: View {
     @State private var isDraggingLiveShareSlider = false
     @State private var showLiveShareInfo = false
 
-    init(popToRootRequest: Int = 0) {
+    /// Set when 2027 Home opens Settings full screen (no tab bar): a back arrow closes it.
+    var onBack: (() -> Void)?
+
+    init(popToRootRequest: Int = 0, onBack: (() -> Void)? = nil) {
         self.popToRootRequest = popToRootRequest
+        self.onBack = onBack
         let stored = UserDefaults.standard.object(forKey: LiveShareFrequencySliderPolicy.prefKey) as? Int
             ?? LiveShareFrequencySliderPolicy.defaultSeconds
         _liveShareSliderIndex = State(
@@ -602,6 +606,21 @@ struct SettingsView: View {
             .navigationTitle("")
         .task { refreshLevel() }
             .navigationBarHidden(true)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let onBack {
+                    HStack {
+                        Button(action: onBack) {
+                            Image(systemName: "chevron.backward")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel(LocalizationHelper.localized("Back"))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .background(Color(UIColor.systemGroupedBackground))
+                }
+            }
             .alert("Live Location Sharing", isPresented: $showLiveShareInfo) {
                 Button("Got it", role: .cancel) { }
             } message: {
