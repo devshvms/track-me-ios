@@ -156,9 +156,9 @@ final class ClassicHomeRenderTests: XCTestCase {
                     .padding(.horizontal, 16)
 
                     HStack {
-                        tabPreview(icon: "house", label: LocalizationHelper.localized("Home"), selected: true)
-                        tabPreview(icon: "clock", label: LocalizationHelper.localized("History"), selected: false)
-                        tabPreview(icon: "person", label: LocalizationHelper.localized("You"), selected: false)
+                        tabPreview(icon: "house", label: LocalizationHelper.localized("Home"), selected: true, scheme: cfg.scheme)
+                        tabPreview(icon: "clock", label: LocalizationHelper.localized("History"), selected: false, scheme: cfg.scheme)
+                        tabPreview(icon: "person", label: LocalizationHelper.localized("You"), selected: false, scheme: cfg.scheme)
                     }
                     .padding(.top, 10)
                     .padding(.bottom, 18)
@@ -185,14 +185,30 @@ final class ClassicHomeRenderTests: XCTestCase {
         }
     }
 
-    private func tabPreview(icon: String, label: String, selected: Bool) -> some View {
-        VStack(spacing: 4) {
+    func testTabBarAppearanceLeavesDefaultUntouchedWhenClassicLayoutOff() {
+        let off = ContentView.tabBarAppearance(classicLayoutOn: false)
+        XCTAssertNil(off.scrollEdge)
+        XCTAssertNil(off.standard.backgroundColor)
+        XCTAssertNil(off.standard.stackedLayoutAppearance.selected.iconColor)
+        XCTAssertNil(off.standard.stackedLayoutAppearance.normal.iconColor)
+
+        let on = ContentView.tabBarAppearance(classicLayoutOn: true)
+        XCTAssertNotNil(on.scrollEdge)
+        XCTAssertNotNil(on.standard.backgroundColor)
+        XCTAssertNotNil(on.standard.stackedLayoutAppearance.selected.iconColor)
+        XCTAssertNotNil(on.standard.stackedLayoutAppearance.normal.iconColor)
+    }
+
+    private func tabPreview(icon: String, label: String, selected: Bool, scheme: ColorScheme) -> some View {
+        let selectedColor = scheme == .dark ? Color(hex: 0x29B6F6) : Color(hex: 0x0077B6)
+        let normalColor = scheme == .dark ? Color(hex: 0x94A3B8) : Color(hex: 0x475569)
+        return VStack(spacing: 4) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: selected ? .semibold : .regular))
             Text(label)
                 .font(.caption2.weight(selected ? .semibold : .regular))
         }
-        .foregroundStyle(selected ? Color(hex: 0x0077B6) : Color.secondary)
+        .foregroundStyle(selected ? selectedColor : normalColor)
         .frame(maxWidth: .infinity)
     }
 }
