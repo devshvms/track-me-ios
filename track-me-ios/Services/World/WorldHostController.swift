@@ -147,22 +147,23 @@ final class WorldHostController: NSObject {
         return (Int((points.width * scale).rounded()), Int((points.height * scale).rounded()))
     }
 
-    /// Asks the world for a snapshot (postcards). Returns a data URL, or nil on any failure.
-    func snapshot(width: Int, height: Int) async -> String? {
-        let command = WorldCommand.snapshot(width: width, height: height)
+    /// Asks the world for a snapshot. With `checkpoint`, the world frames that place for a
+    /// postcard and then restores its camera. Returns a data URL, or nil on any failure.
+    func snapshot(width: Int, height: Int, checkpoint: String? = nil) async -> String? {
+        let command = WorldCommand.snapshot(width: width, height: height, checkpoint: checkpoint)
         guard pageLoaded, !state.isShowingFallback, let webView, let script = try? command.javaScript() else { return nil }
         let result = try? await webView.callAsyncJavaScript("return await \(script)", contentWorld: .page)
         return result as? String
     }
 
     /// `snapshot`, giving up after `seconds` so a world that never answers can't hold the pause.
-    func snapshot(width: Int, height: Int, within seconds: TimeInterval) async -> String? {
+    func snapshot(width: Int, height: Int, checkpoint: String? = nil, within seconds: TimeInterval) async -> String? {
         let once = OnceFlag()
         return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
             func finish(_ value: String?) {
                 if once.claim() { continuation.resume(returning: value) }
             }
-            Task { @MainActor in finish(await self.snapshot(width: width, height: height)) }
+            Task { @MainActor in finish(await self.snapshot(width: width, height: height, checkpoint: checkpoint)) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 finish(nil)

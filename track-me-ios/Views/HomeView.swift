@@ -702,7 +702,9 @@ struct HomeView: View {
                 let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
                 GamificationCollectionScreen(
                     snapshot: snapshot,
-                    achievements: summary.levelAchievements
+                    achievements: summary.levelAchievements,
+                    worldMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    latestPersona: summary.latestActivity?.persona
                 )
             }
         }
@@ -814,6 +816,15 @@ struct HomeView: View {
             refreshClassicRecapReady()
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
+            // TASK-458 (§16): date the postcards a trip just unlocked. Only a resolved summary
+            // counts, so a launch's empty first pass never looks like progress.
+            if let summary, FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+               let checkpoints = Self.worldCatalog?.checkpoints {
+                PostcardStore().noteProgress(
+                    minutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    checkpoints: checkpoints
+                )
+            }
             if let summary,
                QuickActivityModePolicy.shouldAutoExpand(
                    isSummaryResolved: true,
