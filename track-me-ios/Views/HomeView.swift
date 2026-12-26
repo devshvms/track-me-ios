@@ -496,6 +496,9 @@ struct HomeView: View {
             )
             }
         }
+        // TASK-468 (Gemini's nit): a share item left from a closed Live ride sheet must not open
+        // the system share sheet the next time it shows.
+        .modifier(ClearsOnDismiss(isPresented: showHomeSharing, item: $liveRideSharePayload))
         .sheet(isPresented: $showGroupSheet) {
             CommunityView()
         }
@@ -2095,6 +2098,19 @@ private struct TrackMeMapControlModifier: ViewModifier {
             .background(.regularMaterial, in: Circle())
             .contentShape(Circle())
             .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+    }
+}
+
+/// Clears `item` when `isPresented` turns false. A typed modifier, not an inline `onChange`, so
+/// HomeView's long modifier chain stays within the type checker's limit.
+private struct ClearsOnDismiss<Item>: ViewModifier {
+    let isPresented: Bool
+    @Binding var item: Item?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isPresented) { _, isOpen in
+            if !isOpen { item = nil }
+        }
     }
 }
 
