@@ -25,7 +25,7 @@ final class WorldHostControllerTests: XCTestCase {
           }
         };
         """)
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient)
         var hudEvents: [WorldEvent] = []
         controller.onWorldEvent = { hudEvents.append($0) }
         controller.send(.camera(.bird))   // before the page loads: queued behind init
@@ -46,7 +46,7 @@ final class WorldHostControllerTests: XCTestCase {
 
     func testPageWithoutTheModuleFallsBackWhenInitThrows() throws {
         let page = try writePage("/* no TrackMeWorld here */")
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient)
         _ = controller.makeWebView()
         waitUntil { controller.state.isShowingFallback }
         XCTAssertEqual(controller.state.phase, .fallback(.bridgeCallFailed))
@@ -56,7 +56,7 @@ final class WorldHostControllerTests: XCTestCase {
     func testWorldThatNeverSaysReadyFallsBackAtTheDeadline() throws {
         let page = try writePage("window.TrackMeWorld = { init() {} };")
         let controller = WorldHostController(initOptions: Self.options, pageURL: page,
-                                             deadlines: WorldHostDeadlines(ready: 0.5, restore: 3))
+                                             deadlines: WorldHostDeadlines(load: Self.patient.load, ready: 0.5, restore: 3))
         _ = controller.makeWebView()
         waitUntil { controller.state.isShowingFallback }
         XCTAssertEqual(controller.state.phase, .fallback(.readyTimeout))
@@ -64,16 +64,18 @@ final class WorldHostControllerTests: XCTestCase {
     }
 
     func testReadyDeadlineCountsFromPageLoadNotFromCreatingTheWebView() throws {
-        // A cold start: the page takes 1 s to load (web content process launch, parsing), then
+        // A cold start: the page takes 3 s to load (web content process launch, parsing), then
         // the world answers `init` at once. That is slow, not broken, so it must reach `ready`.
+        // The 2 s ready deadline is shorter than the load, so counting it from creating the web
+        // view would fail; from page load it leaves room for the init round trip on a busy Mac.
         let page = try writePage("""
-        const loadStart = Date.now(); while (Date.now() - loadStart < 1000) {}
+        const loadStart = Date.now(); while (Date.now() - loadStart < 3000) {}
         window.TrackMeWorld = {
-          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 1100, tier: 'low'})); }
+          init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 3100, tier: 'low'})); }
         };
         """)
         let controller = WorldHostController(initOptions: Self.options, pageURL: page,
-                                             deadlines: WorldHostDeadlines(load: 5, ready: 0.5, restore: 3))
+                                             deadlines: WorldHostDeadlines(load: Self.patient.load, ready: 2, restore: 3))
         _ = controller.makeWebView()
         waitUntil { controller.state.phase != .loading }
         XCTAssertEqual(controller.state.phase, .ready(tier: .low))
@@ -86,7 +88,7 @@ final class WorldHostControllerTests: XCTestCase {
         window.TrackMeWorld = { init() {} };
         """)
         let controller = WorldHostController(initOptions: Self.options, pageURL: page,
-                                             deadlines: WorldHostDeadlines(load: 0.5, ready: 5, restore: 3))
+                                             deadlines: WorldHostDeadlines(load: 0.5, ready: Self.patient.ready, restore: 3))
         _ = controller.makeWebView()
         waitUntil { controller.state.isShowingFallback }
         XCTAssertEqual(controller.state.phase, .fallback(.loadFailed))
@@ -99,7 +101,7 @@ final class WorldHostControllerTests: XCTestCase {
         window.TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: typeof window.webkit.messageHandlers.trackmeWorld}));
         window.TrackMeWorld = { init() {} };
         """)
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient)
         var hudEvents: [WorldEvent] = []
         controller.onWorldEvent = { hudEvents.append($0) }
         _ = controller.makeWebView()
@@ -126,7 +128,7 @@ final class WorldHostControllerTests: XCTestCase {
         };
         """)
         let cache = frameCache()
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: cache)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient, frameCache: cache)
         XCTAssertNil(controller.cachedFrame)
         var hudEvents: [WorldEvent] = []
         controller.onWorldEvent = { hudEvents.append($0) }
@@ -137,7 +139,7 @@ final class WorldHostControllerTests: XCTestCase {
         XCTAssertEqual(hudEvents, [.checkpointTap(id: "paused")])
         XCTAssertNotNil(cache.load(lang: "en"))
         // The next Home paints that frame at once, before the world is ready.
-        let next = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: cache)
+        let next = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient, frameCache: cache)
         XCTAssertNotNil(next.cachedFrame)
         XCTAssertFalse(next.showsLiveWorld)
         controller.tearDown()
@@ -153,7 +155,7 @@ final class WorldHostControllerTests: XCTestCase {
         """)
         let cache = frameCache()
         let controller = WorldHostController(initOptions: Self.options, pageURL: page,
-                                             deadlines: WorldHostDeadlines(ready: 5, restore: 3, pauseSnapshot: 0.3),
+                                             deadlines: WorldHostDeadlines(load: Self.patient.load, ready: Self.patient.ready, restore: 3, pauseSnapshot: 0.3),
                                              frameCache: cache)
         var hudEvents: [WorldEvent] = []
         controller.onWorldEvent = { hudEvents.append($0) }
@@ -168,7 +170,7 @@ final class WorldHostControllerTests: XCTestCase {
 
     func testNoLiveWorldBeforeReady() throws {
         let page = try writePage("window.TrackMeWorld = { init() {} };")
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page, frameCache: frameCache())
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient, frameCache: frameCache())
         _ = controller.makeWebView()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertFalse(controller.showsLiveWorld, "init sent but no ready: the cached frame or 2.5D image stays")
@@ -179,7 +181,7 @@ final class WorldHostControllerTests: XCTestCase {
         let page = try writePage("""
         window.TrackMeWorld = { init() { window.TrackMeHost.postMessage(JSON.stringify({type: 'error', code: 'no_webgl'})); } };
         """)
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient)
         _ = controller.makeWebView()
         waitUntil { controller.state.isShowingFallback }
         XCTAssertEqual(controller.state.phase, .fallback(.worldError(code: "no_webgl")))
@@ -203,7 +205,12 @@ final class WorldHostControllerTests: XCTestCase {
         return page
     }
 
-    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) {
+    /// The first WKWebView launches a web content process, which took over 10 s on a loaded
+    /// Mac: tests that aren't about a deadline wait this long, so a slow machine can't fail them.
+    private static let patient = WorldHostDeadlines(load: 45, ready: 45, restore: 3)
+
+    /// Waits past every `patient` deadline; returns as soon as the condition holds.
+    private func waitUntil(timeout: TimeInterval = 60, _ condition: () -> Bool) {
         let end = Date().addingTimeInterval(timeout)
         while !condition(), Date() < end {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
