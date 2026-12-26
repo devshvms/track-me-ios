@@ -339,6 +339,20 @@ struct LiveRideShareSheetContent: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if state.showsLetJoinAtSetup {
+            card {
+                Toggle(isOn: allowsJoining) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.letJoinLabel).font(.subheadline.weight(.medium))
+                        Text(state.letJoinSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(BrandColor.primaryFill)
+            }
+        }
         Button { onStart(action) } label: {
             if state.isStarting {
                 ProgressView().tint(BrandColor.onPrimary).frame(maxWidth: .infinity, minHeight: 32)

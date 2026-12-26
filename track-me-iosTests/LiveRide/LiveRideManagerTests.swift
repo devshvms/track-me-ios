@@ -87,14 +87,23 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertEqual(events.first?.properties["source"], "start_sheet")
     }
 
-    func testLetFriendsJoinOffHandsOutTheWatchOnlyLinkAndANewRideTurnsItBackOn() async throws {
+    func testLetFriendsJoinOffHandsOutTheWatchOnlyLinkAndTheNextRideStartsWithItOn() async throws {
         let manager = makeManager()
         _ = try await manager.startAsHost(LiveRideHostRequest(activity: .walk, durationMinutes: 60), source: .startSheet).get()
         XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv")
         manager.allowsJoining = false
         XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1", "no join token: watch only")
-        _ = try await manager.startAsHost(LiveRideHostRequest(activity: .run, durationMinutes: 30), source: .startSheet).get()
+        await manager.stopOrLeave()
         XCTAssertTrue(manager.allowsJoining, "on by default for each new ride")
+    }
+
+    func testLetFriendsJoinTurnedOffBeforeTheStartCarriesIntoTheRide() async throws {
+        // As on Android: the setup screen's switch decides the first link handed out.
+        let manager = makeManager()
+        manager.allowsJoining = false
+        _ = try await manager.startAsHost(LiveRideHostRequest(activity: .walk, durationMinutes: 60), source: .startSheet).get()
+        XCTAssertFalse(manager.allowsJoining)
+        XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1")
     }
 
     func testTheWatchOnlyLinkDropsTheTokenAndALegacyInviteHasNone() {

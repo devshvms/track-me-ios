@@ -76,6 +76,10 @@ struct LiveRideSharePresentation: Equatable {
     let durationNote: String
     let durationChips: [DurationChip]
     let shareLiveLabel: String
+    /// "Let friends join" before the start, as on Android: shown whenever the start goes live.
+    let showsLetJoinAtSetup: Bool
+    let letJoinLabel: String
+    let letJoinSubtitle: String
     let shareLinkLabel: String
     let copyLinkLabel: String
     let watchersTitle: String
@@ -107,6 +111,7 @@ struct LiveRideSharePresentation: Equatable {
         authNotice = isAuthenticated ? nil : app("Sign in to share your live location.")
 
         if isActive {
+            showsLetJoinAtSetup = false
             let isHost = state.role != .joinedRider
             let shared = (linkToShare ?? state.shareLink)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let sharedLink = (shared?.isEmpty ?? true) ? nil : shared
@@ -148,6 +153,7 @@ struct LiveRideSharePresentation: Equatable {
             )
         } else {
             board = nil
+            showsLetJoinAtSetup = isRecordingActive || shareLiveEnabled || !offersRideWithoutLive
             let canSkipLive = !isRecordingActive && offersRideWithoutLive
             let skipsLive = canSkipLive && !shareLiveEnabled
             let action: StartAction = skipsLive ? .rideWithoutLive : (isRecordingActive ? .goLive : .startAndShare)
@@ -178,6 +184,8 @@ struct LiveRideSharePresentation: Equatable {
             )
         }
         shareLiveLabel = text("liveRideShareLiveSwitch")
+        letJoinLabel = LiveRideSheetStrings.text("liveShareLetJoin", localeCode: localeCode)
+        letJoinSubtitle = LiveRideSheetStrings.text("liveShareLetJoinSub", localeCode: localeCode)
         shareLinkLabel = app("Share link")
         copyLinkLabel = app("Copy link")
         watchersTitle = app("Trusted Watchers")

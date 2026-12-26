@@ -380,7 +380,75 @@ final class GroupRideManager {
         startSyncLoop()
     }
 
-    func joinByCode(_ rawCode: String, viaCode: Bool = true) async throws {
+    /// TASK-467, as Android's `GroupSessionManager.adoptPairedGroupSession`: takes on the group the
+    /// relay created with the host's live share (`POST /api/track/start` with `liveRide`), so there is
+    /// no `/api/group/create` and no `/api/group/state`. The group is live from the start, so riders
+    /// can join at once; ending the live share ends it on the relay.
+    ///
+    /// One difference from Android: Android holds its group sync back until a `/location` reply says
+    /// a second rider is in (`liveRide.syncRiders`); iOS syncs from the start, as its coupled Live
+    /// ride did, so a joining rider shows without waiting for that reply.
+    func adoptPairedGroup(
+        groupId: String,
+        token: String,
+        joinCode: String,
+        groupName: String,
+        expiresAtMillis: Int64,
+        maxMembers: Int = 5
+    ) throws {
+        let user = try currentUser()
+        let key = try GroupCrypto.deriveGroupKey(token: token)
+        try store.save(
+            record: GroupSessionStore.Record(
+                groupId: groupId,
+                joinCode: joinCode,
+                isLeader: true,
+                expiresAtMillis: expiresAtMillis,
+                maxMembers: maxMembers,
+                rev: 1,
+                hasStarted: true
+            ),
+            token: token
+        )
+        groupKey = key
+        let joinedAtElapsed = StatusAge.elapsedMillis()
+        let displayName = user.displayName
+        state = GroupSessionState(
+            status: .live,
+            groupId: groupId,
+            joinCode: joinCode,
+            inviteToken: token,
+            groupName: groupName,
+            isLeader: true,
+            hasStarted: true,
+            expiresAtMillis: expiresAtMillis,
+            maxMembers: maxMembers,
+            rev: 1,
+            syncIntervalSec: GroupBackoff.defaultSyncIntervalSec,
+            roster: [
+                GroupWire.RosterEntry(
+                    uid: user.uid,
+                    displayName: displayName,
+                    initials: GroupWire.initials(for: displayName),
+                    photoUrl: user.photoURL?.absoluteString
+                )
+            ],
+            joinedAtMillis: Int64(Date().timeIntervalSince1970 * 1000),
+            joinedAtElapsedMillis: joinedAtElapsed,
+            lastSuccessfulSyncElapsedMillis: joinedAtElapsed
+        )
+        refreshLocationSource()
+        startSyncLoop()
+    }
+
+    /// TASK-467: the host stopped a paired Live ride. Stopping the live share deleted the group on
+    /// the relay, so only the local session goes; a `/api/group/state` call would race it or 404.
+    func clearPairedSessionLocally() {
+        guard state.isActive else { return }
+        teardown(notice: nil)
+    }
+
+    func joinByCode(_ rawCode: String, viaCode: Bool = true, expectedLiveSessionId: String? = nil) async throws {
         if viaCode {
             TelemetryManager.shared.trackGroupInviteOpened(viaCode: true)
         }
@@ -390,8 +458,10 @@ final class GroupRideManager {
             }
             let resolved = try GroupWire.parseResolve(try await get(path: "/api/group/resolve?c=\(code)", authenticated: false))
             guard let wrapped = resolved.wrappedToken else { throw GroupJoinClientError.expired }
+            let liveSessionId = try Self.liveSessionIdToJoin(resolved: resolved, expected: expectedLiveSessionId)
             let token = try GroupCrypto.unwrapTokenWithCode(joinCode: code, wrapped: wrapped)
-            try await joinWithToken(token, joinCode: code, groupId: resolved.groupId, viaCode: viaCode)
+            try await joinWithToken(token, joinCode: code, groupId: resolved.groupId, viaCode: viaCode,
+                                    liveSessionId: liveSessionId)
         } catch {
             TelemetryManager.shared.trackGroupJoinFailed(
                 reason: Self.classifyJoinFailure(error),
@@ -401,11 +471,13 @@ final class GroupRideManager {
         }
     }
 
-    func joinByToken(_ token: String) async throws {
+    func joinByToken(_ token: String, expectedLiveSessionId: String? = nil) async throws {
         do {
             let hash = try GroupCrypto.groupTokenHash(token)
             let resolved = try GroupWire.parseResolve(try await get(path: "/api/group/resolve?t=\(hash)", authenticated: false))
-            try await joinWithToken(token, joinCode: resolved.joinCode ?? "", groupId: resolved.groupId, viaCode: false)
+            let liveSessionId = try Self.liveSessionIdToJoin(resolved: resolved, expected: expectedLiveSessionId)
+            try await joinWithToken(token, joinCode: resolved.joinCode ?? "", groupId: resolved.groupId, viaCode: false,
+                                    liveSessionId: liveSessionId)
         } catch {
             TelemetryManager.shared.trackGroupJoinFailed(
                 reason: Self.classifyJoinFailure(error),
@@ -676,7 +748,35 @@ final class GroupRideManager {
         }
     }
 
-    private func joinWithToken(_ token: String, joinCode: String, groupId: String, viaCode: Bool) async throws {
+    /// TASK-467, as Android's `GroupSessionManager.joinByToken`: a Live ride link names its session,
+    /// and its group must belong to that session, so a token from one link never joins another
+    /// ride. Returns the session id the join must send (the relay refuses a paired join without
+    /// it, and a plain join with one); nil for a plain group.
+    static func liveSessionIdToJoin(resolved: GroupWire.ResolveResult, expected: String?) throws -> String? {
+        let expected = expected?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let expected, !expected.isEmpty, resolved.liveSessionId != expected {
+            throw GroupJoinClientError.expired
+        }
+        return resolved.liveSessionId
+    }
+
+    /// The `POST /api/group/join` body. `liveSessionId` only for a paired group (TASK-467).
+    static func buildJoinBody(groupId: String, tokenHash: String, roster: String, viaCode: Bool,
+                              liveSessionId: String?) -> [String: Any] {
+        var body: [String: Any] = [
+            "groupId": groupId,
+            "tokenHash": tokenHash,
+            "roster": roster,
+            "viaCode": viaCode
+        ]
+        if let liveSessionId, !liveSessionId.isEmpty {
+            body["liveSessionId"] = liveSessionId
+        }
+        return body
+    }
+
+    private func joinWithToken(_ token: String, joinCode: String, groupId: String, viaCode: Bool,
+                               liveSessionId: String? = nil) async throws {
         let user = try currentUser()
         let key = try GroupCrypto.deriveGroupKey(token: token)
         let roster = try GroupWire.encodeRoster(
@@ -684,12 +784,13 @@ final class GroupRideManager {
             initials: GroupWire.initials(for: user.displayName),
             photoUrl: user.photoURL?.absoluteString
         )
-        let body: [String: Any] = [
-            "groupId": groupId,
-            "tokenHash": try GroupCrypto.groupTokenHash(token),
-            "roster": try GroupCrypto.seal(key: key, plaintext: roster, purpose: .roster(uid: user.uid)),
-            "viaCode": viaCode
-        ]
+        let body = Self.buildJoinBody(
+            groupId: groupId,
+            tokenHash: try GroupCrypto.groupTokenHash(token),
+            roster: try GroupCrypto.seal(key: key, plaintext: roster, purpose: .roster(uid: user.uid)),
+            viaCode: viaCode,
+            liveSessionId: liveSessionId
+        )
         let joined = try GroupWire.parseJoin(try await post(path: "/api/group/join", body: body), key: key)
         let joinedAtElapsed = StatusAge.elapsedMillis()
         try store.save(

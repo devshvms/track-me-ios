@@ -50,14 +50,16 @@ nonisolated struct LiveRideJoined: Equatable, Sendable {
 /// Android's `LiveRideManager` (#88).
 ///
 /// `startObservingRelays()` re-reads the relays whenever they change; `relaysChanged()` does it
-/// once. `LiveRideManager.coupled()` is the app's manager over its own relays.
+/// once. `LiveRideManager.paired()` is the app's manager over its own relays.
 @Observable
 final class LiveRideManager {
     private(set) var state = LiveRideState()
 
     /// TASK-468 "Let friends join" (Product, 26 Dec 07:08): client-only, on for each new ride. Off
     /// hands out the link without its join token, so people who open it from then on can only watch.
-    /// Anyone who already joined stays; no contract change.
+    /// Anyone who already joined stays; no contract change. As on Android, the sheet shows it before
+    /// the start too (Product, 26 Dec 23:50): that choice carries into the ride, and it turns back
+    /// on when the ride ends.
     var allowsJoining = true
 
     /// The link to hand out now: the join link, or its watch-only form while joining is off.
@@ -92,6 +94,7 @@ final class LiveRideManager {
         if LiveRideMerge.relaysEnded(local: local, merged: merged, tracksLocalRelays: backend.tracksLocalRelays) {
             let ended = local
             local = LiveRideState()
+            allowsJoining = true
             let reason = LiveRideMerge.leaveReason(local: ended, liveShare: share, endNotice: notice, now: nowMillis())
             report(LiveRideTelemetry.left(reason: reason, counts: LiveRideCounts(riders: ended.ridersCount, watchers: ended.watchersCount)))
         }
@@ -102,7 +105,6 @@ final class LiveRideManager {
     /// link it got rather than whatever `state` last said.
     @discardableResult
     func startAsHost(_ request: LiveRideHostRequest, source: LiveRideStartSource) async -> Result<LiveRideState, Error> {
-        allowsJoining = true
         setLocal(LiveRideState(status: .starting, role: .host, activity: request.activity))
         do {
             let started = try await backend.startHostSession(request)
@@ -145,6 +147,7 @@ final class LiveRideManager {
         let current = state
         guard current.isActive || current.role != .none else { return }
         setLocal(LiveRideState())
+        allowsJoining = true
         switch current.role {
         case .host: await backend.stopHostSession(reason: "Live ride stopped (\(reason.rawValue))", stopKind: stopKind)
         case .joinedRider: await backend.leaveJoinedSession()
@@ -167,12 +170,13 @@ final class LiveRideManager {
     }
 
     /// The app's one Live ride, built on first use (a join or a share), over the app's relays.
-    static let shared = LiveRideManager.coupled()
+    static let shared = LiveRideManager.paired()
 
-    /// The app's Live ride over its own live share and group relays.
-    static func coupled(liveShare: LiveSharingManager = .shared, groups: GroupRideManager = .shared) -> LiveRideManager {
+    /// The app's Live ride over its own live share and group relays, paired on the relay
+    /// (TASK-467), as Android's.
+    static func paired(liveShare: LiveSharingManager = .shared, groups: GroupRideManager = .shared) -> LiveRideManager {
         let manager = LiveRideManager(
-            backend: CoupledLiveRideBackend(liveShare: liveShare, groups: groups),
+            backend: PairedLiveRideBackend(liveShare: liveShare, groups: groups),
             relays: { (liveShare.liveRideSnapshot, groups.state, groups.endNotice) })
         manager.startObservingRelays()
         return manager
