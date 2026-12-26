@@ -49,6 +49,11 @@ struct LiveSessionViewerView: View {
     @State private var consecutivePingFailures = 0
     @State private var lastPingSentDate: Date? = nil
     @State private var isPingInFlight = false
+    /// TASK-474 (§14.1): the GPS button's view (A the host, B you, C both) and the watcher's own
+    /// location, which only moves this camera and is never sent or stored.
+    @State private var watchView: LiveWatchView = .host
+    @State private var watcher = WatcherLocation()
+    @State private var showLocationOff = false
     private var networkMonitor = NetworkMonitor.shared
 
     private var useMiles: Bool {
@@ -230,6 +235,17 @@ struct LiveSessionViewerView: View {
                         }
                     }
                 }
+
+                if watchView != .host, let you = watcher.coordinate {
+                    Annotation(LocalizationHelper.localized("You"), coordinate: you) {
+                        ZStack {
+                            Circle().fill(Color.gray.opacity(0.28)).frame(width: 40, height: 40)
+                            Circle().fill(Color.white).frame(width: 18, height: 18).shadow(radius: 1)
+                            Circle().fill(Color(red: 0.12, green: 0.16, blue: 0.23)).frame(width: 12, height: 12)
+                        }
+                        .accessibilityHidden(true)
+                    }
+                }
             }
             .mapStyle(.standard)
             .onMapCameraChange(frequency: .onEnd) { context in
@@ -241,44 +257,17 @@ struct LiveSessionViewerView: View {
                     lastUserInteractionDate = Date()
                 }
             )
+            .onChange(of: watcher.fixCount) { _, _ in
+                // B and C keep following the watcher as they move.
+                if isFollowingRider, watchView != .host { moveCamera(to: watchView) }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, watchView != .host { watcher.start() } else if phase != .active { watcher.stop() }
+            }
+            .onDisappear { watcher.stop() }
             .overlay(alignment: .bottomTrailing) {
                 if currentCoordinate != nil || coordinates.count >= 2 {
                     VStack(alignment: .trailing, spacing: 8) {
-                        if !isFollowingRider, let target = currentCoordinate {
-                            let offCenterDist: Double? = {
-                                if let lastCameraCenter {
-                                    return LiveSessionViewerRepository.computeOffCenterDistanceMeters(center: lastCameraCenter, rider: target)
-                                }
-                                return nil
-                            }()
-                            let recenterLabel = LiveSessionViewerRepository.formatRecenterButtonLabel(
-                                distanceMeters: offCenterDist,
-                                useMiles: useMiles
-                            )
-                            let recenterA11y = LiveSessionViewerRepository.formatRecenterAccessibilityLabel(
-                                distanceMeters: offCenterDist,
-                                useMiles: useMiles
-                            )
-
-                            Button {
-                                isFollowingRider = true
-                                lastUserInteractionDate = Date()
-                                focusCamera(on: target)
-                            } label: {
-                                Label(
-                                    recenterLabel,
-                                    systemImage: "location.fill"
-                                )
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(liveCyan)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(.regularMaterial, in: Capsule())
-                                .shadow(radius: 3)
-                            }
-                            .accessibilityLabel(recenterA11y)
-                            .accessibilityHint(LocalizationHelper.localized("Re-center map on rider's current location"))
-                        }
                         if coordinates.count >= 2 {
                             Button {
                                 isFollowingRider = false
@@ -298,9 +287,33 @@ struct LiveSessionViewerView: View {
                             .accessibilityLabel(LocalizationHelper.localized("Fit route"))
                             .accessibilityHint(LocalizationHelper.localized("Fits the entire route trail on the map"))
                         }
+                        if currentCoordinate != nil {
+                            locateButton
+                        }
                     }
                     .padding(14)
                 }
+            }
+            .overlay(alignment: .bottomLeading) {
+                // Location off: A only, with the board's line. B and C: the privacy line.
+                if showLocationOff || watchView != .host {
+                    Text(LocalizationHelper.localized(showLocationOff ? "liveWatchLocationOff" : "liveWatchLocationNote"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.leading, 14)
+                        .padding(.trailing, 84)
+                        .padding(.bottom, 28)
+                        .transition(.opacity)
+                        .accessibilityAddTraits(.isStaticText)
+                }
+            }
+            .task(id: showLocationOff) {
+                guard showLocationOff else { return }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                showLocationOff = false
             }
 
             if isLoading && snapshot == nil {
@@ -914,6 +927,64 @@ struct LiveSessionViewerView: View {
         }
     }
 
+    // MARK: TASK-474 GPS button (A the host → B you → C both → A)
+
+    private var hostName: String? {
+        guard let name = snapshot?.username.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name != "TrackMe Rider" else { return nil }
+        return name
+    }
+
+    private var locateButton: some View {
+        Button(action: tapLocate) {
+            ZStack {
+                Image(systemName: watchView == .both ? "viewfinder" : "scope")
+                    .font(.system(size: 22, weight: .semibold))
+                if watchView == .you {
+                    Circle().frame(width: 7, height: 7)
+                }
+            }
+            .foregroundStyle(watchView == .host ? Color.primary : liveCyan)
+            .frame(width: 52, height: 52)
+            .background(Circle().fill(.regularMaterial))
+            .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LiveWatchCamera.accessibilityLabel(current: watchView, access: watcher.access,
+                                                               hostName: hostName))
+    }
+
+    private func tapLocate() {
+        isFollowingRider = true
+        lastUserInteractionDate = Date()
+        if LiveWatchCamera.needsPermissionPrompt(from: watchView, access: watcher.access) {
+            Task { advanceWatchView(access: await watcher.requestAccess()) }
+        } else {
+            advanceWatchView(access: watcher.access)
+        }
+    }
+
+    private func advanceWatchView(access: LiveWatchLocationAccess) {
+        let next = LiveWatchCamera.next(after: watchView, access: access)
+        showLocationOff = access == .denied
+        watchView = next
+        TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.watchLocate(view: next, access: access))
+        if next == .host { watcher.stop() } else { watcher.start() }
+        moveCamera(to: next)
+    }
+
+    /// Moves to a view's region; with no fix yet (B before the first one) the camera waits.
+    private func moveCamera(to view: LiveWatchView) {
+        guard let region = LiveWatchCamera.region(for: view, host: snapshot?.lastLocation?.coordinate,
+                                                  you: watcher.coordinate) else { return }
+        lastCameraCenter = region.center
+        if reduceMotion {
+            cameraPosition = .region(region)
+        } else {
+            withAnimation(.easeInOut(duration: 0.45)) { cameraPosition = .region(region) }
+        }
+    }
+
     private func focusCamera(on coordinate: CLLocationCoordinate2D) {
         lastCameraCenter = coordinate
         let region = MKCoordinateRegion(
@@ -1032,20 +1103,8 @@ struct LiveSessionViewerView: View {
                     }
                 }
 
-                // CIE-040: Auto-resume follow mode after inactivity timeout (default 20s) if trip is active
-                if LiveSessionViewerRepository.shouldResumeFollowMode(
-                    isFollowing: isFollowingRider,
-                    isEnded: !fetched.isActive,
-                    lastInteractionDate: lastUserInteractionDate,
-                    now: nowDate,
-                    timeoutSeconds: 20.0
-                ) {
-                    isFollowingRider = true
-                    if let coordinate = fetched.lastLocation?.coordinate {
-                        lastFocusedCoordinate = coordinate
-                        focusCamera(on: coordinate)
-                    }
-                }
+                // TASK-474 (§14.1): dragging the map stops following until the next GPS tap, so
+                // CIE-040's 20 s auto-resume no longer runs here.
 
                 let isBackground = scenePhase != .active
                 let throttle = LiveSessionViewerRepository.evaluateSpectatorThrottleState(
@@ -1060,6 +1119,7 @@ struct LiveSessionViewerView: View {
                 )
 
                 if let coordinate = fetched.lastLocation?.coordinate,
+                   watchView == .host || !hasCenteredInitially,
                    isFollowingRider || !hasCenteredInitially {
                     let shouldAnimate = (!hasCenteredInitially || LiveSessionViewerRepository.shouldAnimateCamera(
                         from: lastFocusedCoordinate,
@@ -1070,6 +1130,8 @@ struct LiveSessionViewerView: View {
                         focusCamera(on: coordinate)
                         hasCenteredInitially = true
                     }
+                } else if watchView == .both, isFollowingRider {
+                    moveCamera(to: .both)
                 }
                 let speedStatus = LiveSessionViewerRepository.evaluateSpeedOrStopped(
                     speedKmh: lastLoc?.speedKmh,

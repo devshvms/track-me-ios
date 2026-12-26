@@ -98,6 +98,14 @@ final class LiveMapCameraTests: XCTestCase {
         XCTAssertEqual(LiveRideGroupCamera.accessibilityLabel(current: .group, localeCode: "en"), "Show your location")
     }
 
+    func testWatchLocateTelemetryCarriesOnlyTheViewAndPermission() {
+        let event = LiveRideTelemetry.watchLocate(view: .you, access: .allowed)
+        XCTAssertEqual(event.name, "live_watch_locate")
+        XCTAssertEqual(event.properties, ["view": "b", "permission": "granted"])
+        XCTAssertEqual(LiveRideTelemetry.watchLocate(view: .host, access: .denied).properties,
+                       ["view": "a", "permission": "denied"])
+    }
+
     func testStringsInEveryLanguage() {
         let keys = ["liveWatchLocationOff", "liveWatchLocationNote", "liveWatchLocateYou", "liveWatchLocateEveryone",
                     "liveWatchLocateHost", "liveWatchLocateHostNoName", "liveRideShowGroup"]

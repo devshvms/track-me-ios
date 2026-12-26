@@ -36,6 +36,13 @@ nonisolated enum LiveRideTelemetry {
                                properties: buckets(counts).merging(["platform": platform, "reason": reason.rawValue]) { $1 })
     }
 
+    /// TASK-474 (§14.1): a tap on the watch view's GPS button. The view shown (a/b/c) and the
+    /// permission result only; never a location.
+    static func watchLocate(view: LiveWatchView, access: LiveWatchLocationAccess) -> LiveRideTelemetryEvent {
+        LiveRideTelemetryEvent(name: "live_watch_locate",
+                               properties: ["view": view.rawValue, "permission": access.telemetryValue])
+    }
+
     private static func buckets(_ counts: LiveRideCounts) -> [String: AnyHashable] {
         ["riders_bucket": LiveRideLimits.countBucket(counts.riders),
          "watchers_bucket": LiveRideLimits.countBucket(counts.watchers)]
