@@ -122,6 +122,7 @@ struct HomeView: View {
     @Bindable var revealCoordinator = RevealCoordinator.shared
     // B4: system in-app review request (self-gated by ReviewPromptPolicy).
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var rideStartLaunch = RideStartLaunchState()
     @State private var isRadialInteractionActive = false
@@ -220,7 +221,7 @@ struct HomeView: View {
     @ViewBuilder
     private var homeViewToggle: some View {
         if showsHomeToggle, let homeView {
-            HomeViewToggle(selection: homeView)
+            HomeViewToggle(selection: homeView, usesLightStyle: !showsWorld)
         }
     }
 
@@ -250,13 +251,20 @@ struct HomeView: View {
                 // TASK-456: Gamified Home, the World with its HUD; Start inside it is today's.
                 worldLayer
             } else {
-            mapLayer
+            if classicLayoutOn && presentationMode == .idleDashboard {
+                // `#artboard-Main` (shvm 26 Dec 06:28): Classic Home uses a plain adaptive
+                // background with no map and no logo/attribution strip above the tabs.
+                (colorScheme == .dark ? Color(hex: 0x0E141C) : Color(hex: 0xF5F8FB))
+                    .ignoresSafeArea()
+            } else {
+                mapLayer
 
-            // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
-            // own opacity and blur, so Apple's attribution at the bottom is never faded.
-            HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
+                // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
+                // own opacity and blur, so Apple's attribution at the bottom is never faded.
+                HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
 
-            HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
+                HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
+            }
 
             dashboardLayer
             }
@@ -396,7 +404,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, trackingManager.state == .idle
-                ? (classicLayoutOn && !showsWorld ? HomeIdleBackdrop.attributionStrip + 6 : 12)
+                ? (classicLayoutOn && !showsWorld && presentationMode != .idleDashboard ? HomeIdleBackdrop.attributionStrip + 6 : 12)
                 : 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
@@ -919,9 +927,9 @@ struct HomeView: View {
 
     private var dashboardLayer: some View {
         dashboardDeck
-            // TASK-446: the deck ends above the attribution strip, so no card covers Apple's
-            // Maps logo or Legal link, scrolled or not.
-            .padding(.bottom, HomeIdleBackdrop.attributionStrip)
+            // TASK-446: the legacy deck ends above the attribution strip, so no card covers Apple's
+            // Maps logo or Legal link. Classic Home has no map or strip (`#artboard-Main`).
+            .padding(.bottom, classicLayoutOn && !showsWorld ? 0 : HomeIdleBackdrop.attributionStrip)
     }
 
     private var dashboardDeck: some View {

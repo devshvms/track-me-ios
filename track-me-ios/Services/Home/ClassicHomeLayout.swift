@@ -38,7 +38,7 @@ nonisolated enum ClassicHomeLayout {
     }
 
     static func settingsTabIcon(layoutOn: Bool) -> String {
-        layoutOn ? "person.fill" : "gearshape.fill"
+        layoutOn ? "person" : "gearshape.fill"
     }
 
     /// Where a tab that's gone sends the person instead: Home.
