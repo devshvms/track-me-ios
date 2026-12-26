@@ -227,6 +227,8 @@ struct HomeView: View {
         }
     }
 
+    @State private var worldScreen: WorldFullScreen?
+
     /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
     private func startFromDock() {
         legacyStartHintSeen = true
@@ -304,8 +306,11 @@ struct HomeView: View {
             WorldHomeScreen(
                 controller: WorldHostController(initOptions: options),
                 model: model,
+                // shvm 26 Dec 15:23 (item 1): 2027 has no tab bar anywhere, so History and
+                // Settings open full screen with a back arrow instead of switching tabs.
                 actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
-                                              openHistory: onNavigateHistory, openSettings: onNavigateSettings),
+                                              openHistory: { worldScreen = .history },
+                                              openSettings: { worldScreen = .settings }),
                 toggle: { homeViewToggle },
                 activityChip: { worldActivityChip },
                 startControl: { worldStartButton }
@@ -783,6 +788,12 @@ struct HomeView: View {
                     LocalizationHelper.localized("Activity unavailable"),
                     systemImage: "clock.badge.exclamationmark"
                 )
+            }
+        }
+        .fullScreenCover(item: $worldScreen) { screen in
+            switch screen {
+            case .history: HistoryView(onBack: { worldScreen = nil })
+            case .settings: SettingsView(onBack: { worldScreen = nil })
             }
         }
         .navigationDestination(isPresented: $showGamificationCollection) {
@@ -4068,4 +4079,10 @@ struct RadialStartTrackingControl: View {
     private func distance(_ lhs: CGPoint, _ rhs: CGPoint) -> CGFloat {
         hypot(lhs.x - rhs.x, lhs.y - rhs.y)
     }
+}
+
+/// What 2027 Home opens full screen in place of a tab (shvm 26 Dec 15:23).
+private enum WorldFullScreen: String, Identifiable {
+    case history, settings
+    var id: String { rawValue }
 }
