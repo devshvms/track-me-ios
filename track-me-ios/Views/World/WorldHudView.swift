@@ -67,6 +67,9 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
     var weekLines: [String]
     var topCard: WorldTopCard?
     var actions: WorldHudActions
+    /// TASK-458: an unopened postcard puts a gold dot on the level badge (the board's), and the
+    /// badge then opens it.
+    var hasNewPostcard: Bool
     let toggle: () -> Toggle
     let activityChip: () -> ActivityChip
     let startControl: () -> StartControl
@@ -76,6 +79,7 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
          weekLines: [String] = [],
          topCard: WorldTopCard? = nil,
          actions: WorldHudActions = WorldHudActions(),
+         hasNewPostcard: Bool = false,
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
@@ -84,6 +88,7 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
         self.weekLines = weekLines
         self.topCard = topCard
         self.actions = actions
+        self.hasNewPostcard = hasNewPostcard
         self.toggle = toggle
         self.activityChip = activityChip
         self.startControl = startControl
@@ -128,9 +133,22 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
                         Text(verbatim: "\(content.levelIndex + 1)").font(.system(size: 15, weight: .bold))
                     }
                     .frame(width: 44, height: 44)
+                    .overlay(alignment: .topTrailing) {
+                        if hasNewPostcard {
+                            // Outlined, so it still reads where the gold ring reaches it.
+                            Circle()
+                                .fill(WorldHudStyle.gold)
+                                .frame(width: 10, height: 10)
+                                .overlay(Circle().stroke(Color.black.opacity(0.85), lineWidth: 2))
+                                .padding(2)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(content.levelName), \(content.levelSubtitle)")
+                .accessibilityLabel(hasNewPostcard
+                    ? "\(content.levelName), \(content.levelSubtitle), \(LocalizationHelper.localized("postcardNew"))"
+                    : "\(content.levelName), \(content.levelSubtitle)")
                 Spacer(minLength: 0)
                 Button(action: actions.openSettings) {
                     Image(systemName: "gearshape")

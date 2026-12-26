@@ -112,6 +112,12 @@ struct HomeView: View {
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// TASK-458: the World's postcards, kept current with the summary and the store.
+    @State private var worldPostcards: [PostcardState] = []
+    @State private var worldPostcardTargets: [String] = []
+    @State private var openWorldPostcard: PostcardState?
+    @State private var worldPostcardFallback: UIImage?
+    @State private var openAlbumAfterPostcard = false
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
     @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
@@ -178,7 +184,12 @@ struct HomeView: View {
     }
 
     private func dismissTryHint() {
-        tryHintDismissed = true
+        // Animated, because the cards move up into the space the bubble kept free.
+        if reduceMotion {
+            tryHintDismissed = true
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) { tryHintDismissed = true }
+        }
         HomeViewStore().markTryHintShown()
     }
 
@@ -231,6 +242,78 @@ struct HomeView: View {
         }
     }
 
+    @State private var worldScreen: WorldFullScreen?
+
+    /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
+    private func startFromDock() {
+        legacyStartHintSeen = true
+        let method = dashboardSelectionCameFromPicker ? "persona_picker" : "primary"
+        TelemetryManager.shared.trackActivityStartCTATapped(persona: selectedDashboardPersona, method: method)
+        dashboardSelectionCameFromPicker = false
+        trackingManager.startTracking(persona: selectedDashboardPersona)
+    }
+
+    /// 2027 Home's bottom row as on `Gamified.jpg` (shvm 26 Dec 15:23, item 4): the activity chip,
+    /// right-aligned in the left column, opens the activity sheet; play (84) sits in the exact
+    /// centre. `WorldHudView.bottomRow` lays out the three columns and the 14 pt gap.
+    private var worldActivityChip: some View {
+        Button { showDashboardPersonaPicker = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: selectedDashboardPersona.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(WorldHudStyle.glass, in: Capsule())
+            .overlay(Capsule().stroke(WorldHudStyle.hairline, lineWidth: 1))
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+    }
+
+    private var worldStartButton: some View {
+        Button(action: startFromDock) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(WorldHudStyle.ink)
+                .offset(x: 3)
+                .frame(width: 84, height: 84)
+                .background(WorldHudStyle.cyan, in: Circle())
+                .background(Circle().fill(WorldHudStyle.cyan.opacity(0.25)).frame(width: 108, height: 108))
+                .shadow(color: WorldHudStyle.cyan.opacity(0.35), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized("Start"))
+        .overlay(alignment: .top) { worldStartHints.fixedSize().offset(y: -46) }
+    }
+
+    /// The sunset and nearby-level hints, kept from the old stack, in a glass pill above play.
+    @ViewBuilder
+    private var worldStartHints: some View {
+        let lines = [
+            minutesUntilSunset.map { LocalizationHelper.formatted("Sunset in %@ min", String($0)) },
+            startProximity.map { LocalizationHelper.formatted("This one takes you past %@.", $0.levelName) },
+        ].compactMap { $0 }
+        if !lines.isEmpty {
+            VStack(spacing: 2) {
+                ForEach(lines, id: \.self) { Text(verbatim: $0) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(WorldHudStyle.glass, in: Capsule())
+        }
+    }
+
     @ViewBuilder
     private var worldLayer: some View {
         if let model = worldModel,
@@ -238,15 +321,56 @@ struct HomeView: View {
             WorldHomeScreen(
                 controller: WorldHostController(initOptions: options),
                 model: model,
-                actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
-                                              openHistory: onNavigateHistory, openSettings: onNavigateSettings),
+                // shvm 26 Dec 15:23 (item 1): 2027 has no tab bar anywhere, so History and
+                // Settings open full screen with a back arrow instead of switching tabs.
+                actions: WorldHudActions.home(openProgress: openLevelBadge,
+                                              openHistory: { worldScreen = .history },
+                                              openSettings: { worldScreen = .settings }),
+                postcardTargets: worldPostcardTargets,
+                hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
                 toggle: { homeViewToggle },
-                activityChip: { EmptyView() },
-                startControl: { idleControlsView }
+                activityChip: { worldActivityChip },
+                startControl: { worldStartButton }
             )
             .transition(.opacity)
+            .onAppear(perform: refreshWorldPostcards)
+            .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
+                refreshWorldPostcards()
+            }
         }
     }
+
+    /// The level badge opens the newest unopened postcard, else the progress collection (Android's).
+    private func openLevelBadge() {
+        guard let newest = Postcards.unseenUnlocked(worldPostcards).last else {
+            showGamificationCollection = true
+            return
+        }
+        Task {
+            if worldPostcardFallback == nil { worldPostcardFallback = await PostcardFallbackPicture.load() }
+            openWorldPostcard = newest
+        }
+    }
+
+    private func refreshWorldPostcards() {
+        guard FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+              let summary = dashboard.summary,
+              let checkpoints = Self.worldCatalog?.checkpoints else {
+            worldPostcards = []
+            worldPostcardTargets = []
+            return
+        }
+        let store = PostcardStore()
+        let states = Postcards.derive(
+            checkpoints: checkpoints,
+            progressMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+            seenIds: store.seenIds(),
+            unlockDates: store.unlockDates()
+        )
+        worldPostcards = states
+        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.map(\.id)
+    }
+
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
     @State private var bottomChromeHeight: CGFloat = 0
 
@@ -728,15 +852,43 @@ struct HomeView: View {
                 )
             }
         }
+        .fullScreenCover(item: $worldScreen) { screen in
+            switch screen {
+            case .history: HistoryView(onBack: { worldScreen = nil })
+            case .settings: SettingsView(onBack: { worldScreen = nil })
+            }
+        }
         .navigationDestination(isPresented: $showGamificationCollection) {
             if let summary = dashboard.summary {
                 let facts = summary.toGamificationFacts()
                 let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
                 GamificationCollectionScreen(
                     snapshot: snapshot,
-                    achievements: summary.levelAchievements
+                    achievements: summary.levelAchievements,
+                    worldMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    latestPersona: summary.latestActivity?.persona
                 )
             }
+        }
+        .fullScreenCover(item: $openWorldPostcard, onDismiss: {
+            // "See all postcards": the album opens once the card has gone.
+            if openAlbumAfterPostcard {
+                openAlbumAfterPostcard = false
+                showGamificationCollection = true
+            }
+        }) { postcard in
+            PostcardDetailView(
+                state: postcard,
+                total: worldPostcards.count,
+                store: PostcardStore(),
+                fallback: worldPostcardFallback,
+                persona: dashboard.summary?.latestActivity?.persona,
+                onSeeAll: {
+                    openAlbumAfterPostcard = true
+                    openWorldPostcard = nil
+                },
+                onClose: { openWorldPostcard = nil }
+            )
         }
         // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
         // One modifier for both: an inner .hidden loses to this one's .visible.
@@ -856,6 +1008,16 @@ struct HomeView: View {
             refreshClassicRecapReady()
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
+            // TASK-458 (§16): date the postcards a trip just unlocked. Only a resolved summary
+            // counts, so a launch's empty first pass never looks like progress.
+            if let summary, FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+               let checkpoints = Self.worldCatalog?.checkpoints {
+                PostcardStore().noteProgress(
+                    minutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    checkpoints: checkpoints
+                )
+            }
+            refreshWorldPostcards()
             if let summary,
                QuickActivityModePolicy.shouldAutoExpand(
                    isSummaryResolved: true,
@@ -1056,7 +1218,9 @@ struct HomeView: View {
             rxLiveRide: liveRideOn,
             liveRideCountsLine: liveRideOn ? LiveRideHomeCopy.homeCardCounts(LiveRideManager.shared.state) : nil,
             liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
-            topBarClearance: showsHomeToggle ? 54 : 0,
+            // The pill (54), plus the "Try the 2027 home" bubble (32 + 6) while it shows, so the
+            // bubble covers no card (Product 26 Dec 16:07).
+            topBarClearance: showsHomeToggle ? (showsTryHint ? 54 + 38 : 54) : 0,
             onSelectWeekGoal: { nextGoal in
                 let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
                 classicWeekGoal = saved
@@ -1738,18 +1902,7 @@ struct HomeView: View {
                 ClassicStartDock(
                     selectedPersona: selectedDashboardPersona,
                     onOpenStartSheet: { showDashboardPersonaPicker = true },
-                    onStartImmediately: {
-                        legacyStartHintSeen = true
-                        let method = dashboardSelectionCameFromPicker
-                            ? "persona_picker"
-                            : "primary"
-                        TelemetryManager.shared.trackActivityStartCTATapped(
-                            persona: selectedDashboardPersona,
-                            method: method
-                        )
-                        dashboardSelectionCameFromPicker = false
-                        trackingManager.startTracking(persona: selectedDashboardPersona)
-                    }
+                    onStartImmediately: startFromDock
                 )
             }
         } else {
@@ -4095,4 +4248,10 @@ struct RadialStartTrackingControl: View {
 private struct GroupCameraKey: Equatable {
     let running: Bool
     let taps: Int
+}
+
+/// What 2027 Home opens full screen in place of a tab (shvm 26 Dec 15:23).
+private enum WorldFullScreen: String, Identifiable {
+    case history, settings
+    var id: String { rawValue }
 }

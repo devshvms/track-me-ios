@@ -76,6 +76,8 @@ struct HistoryView: View {
     var scrollToTopRequest: Int = 0
     /// TASK-226: bumped when the rider double-taps this tab. Pops back to the list.
     var popToRootRequest: Int = 0
+    /// Set when 2027 Home opens History full screen (no tab bar): a back arrow closes it.
+    var onBack: (() -> Void)? = nil
     @State private var navigationPath: [UUID] = []
     @State private var searchExpanded = false
     @FocusState private var searchFieldFocused: Bool
@@ -290,6 +292,12 @@ struct HistoryView: View {
             }
             .navigationTitle(LocalizationHelper.localized("History"))
             .toolbar {
+                if let onBack {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button(action: onBack) { Image(systemName: "chevron.backward") }
+                            .accessibilityLabel(LocalizationHelper.localized("Back"))
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showFileImporter = true } label: { Image(systemName: "square.and.arrow.down") }
                 }
