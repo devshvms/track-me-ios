@@ -94,14 +94,14 @@ struct ContentView: View {
                 scrollToTopRequest: tabScrollToTopRequest,
                 popToRootRequest: tabPopToRootRequest[.home] ?? 0
             )
-            .tabItem { Label("Home", systemImage: "house.fill") }
+            .tabItem { Label("Home", systemImage: classicLayoutOn ? "house" : "house.fill") }
             .tag(AppTab.home)
 
             HistoryView(
                 scrollToTopRequest: tabScrollToTopRequest,
                 popToRootRequest: tabPopToRootRequest[.history] ?? 0
             )
-            .tabItem { Label("History", systemImage: "clock.fill") }
+            .tabItem { Label("History", systemImage: classicLayoutOn ? "clock" : "clock.fill") }
             .tag(AppTab.history)
 
             if mainTabOrder.contains(.community) {
@@ -124,6 +124,8 @@ struct ContentView: View {
                 .badge(bulletin.unread().isEmpty ? nil : "")
                 .tag(AppTab.settings)
         }
+        .onAppear { applyTabBarAppearance() }
+        .onChange(of: classicLayoutOn) { _, _ in applyTabBarAppearance() }
         .onAppear { reportHomeView() }
         .onAppear { updateHomeVisit() }
         .onDisappear { updateHomeVisit(onScreen: false) }
@@ -151,6 +153,49 @@ struct ContentView: View {
 
     /// Re-reads `rx_home_world`: the view shown, the layout and the toggle. Writes nothing; only a
     /// person's own switch is remembered (`HomeViewChoice.personSwitched`).
+    static func tabBarAppearance(classicLayoutOn: Bool) -> (standard: UITabBarAppearance, scrollEdge: UITabBarAppearance?) {
+        let appearance = UITabBarAppearance()
+        guard classicLayoutOn else {
+            appearance.configureWithDefaultBackground()
+            return (standard: appearance, scrollEdge: nil)
+        }
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 17 / 255, green: 24 / 255, blue: 39 / 255, alpha: 1)
+                : .white
+        }
+        appearance.shadowColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.08)
+                : UIColor.black.withAlphaComponent(0.10)
+        }
+        let selected = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 41 / 255, green: 182 / 255, blue: 246 / 255, alpha: 1)
+                : UIColor(red: 0, green: 119 / 255, blue: 182 / 255, alpha: 1)
+        }
+        // Dark slate grey for WCAG AA contrast on white (#475569 = 7.58:1) and dark (#94A3B8 = 6.26:1).
+        let normal = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 148 / 255, green: 163 / 255, blue: 184 / 255, alpha: 1)
+                : UIColor(red: 71 / 255, green: 85 / 255, blue: 105 / 255, alpha: 1)
+        }
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            layout.selected.iconColor = selected
+            layout.selected.titleTextAttributes = [.foregroundColor: selected]
+            layout.normal.iconColor = normal
+            layout.normal.titleTextAttributes = [.foregroundColor: normal]
+        }
+        return (standard: appearance, scrollEdge: appearance)
+    }
+
+    private func applyTabBarAppearance() {
+        let resolved = Self.tabBarAppearance(classicLayoutOn: classicLayoutOn)
+        UITabBar.appearance().standardAppearance = resolved.standard
+        UITabBar.appearance().scrollEdgeAppearance = resolved.scrollEdge
+    }
+
     private func applyHomeWorldFlag() {
         homeView = HomeViewChoice.effective()
         classicLayoutOn = ClassicHomeLayout.isOn(
