@@ -15,7 +15,7 @@ enum LiveRideSheetStrings {
     static let ids: [String] = [
         "liveShareTitle", "liveShareBodyWalk", "liveShareBodyRun", "liveShareBodyRide", "liveShareBodyDrive",
         "liveShareCopy", "liveShareCopied", "liveShareLink", "liveShareLetJoin", "liveShareLetJoinSub",
-        "liveShareNotify", "liveShareStop",
+        "liveShareNotify", "liveShareManageWatchers", "liveShareStop",
         "liveJoinLive", "liveJoinTitleWalk", "liveJoinTitleRun", "liveJoinTitleRide", "liveJoinTitleDrive",
         "liveJoinTitleNoNameWalk", "liveJoinTitleNoNameRun", "liveJoinTitleNoNameRide", "liveJoinTitleNoNameDrive",
         "liveJoinWatch", "liveJoinWalk", "liveJoinRun", "liveJoinRide", "liveJoinDrive",
@@ -91,5 +91,18 @@ enum LiveRideSheetStrings {
     /// "2 people get the link now and a notice when you stop".
     static func notifySubtitle(trustedWatchers: Int, localeCode: String? = nil) -> String {
         plural("liveShareNotifySub", count: trustedWatchers, localeCode: localeCode)
+    }
+
+    /// The board's "18 min" (Product, 26 Dec 09:07): whole minutes under an hour, then "1 hr 5 min",
+    /// from the app's own localized "%@ min" and "%@ hr". Latin digits; under a minute reads "0 min".
+    static func elapsed(minutes: Int, localeCode: String? = nil) -> String {
+        let total = max(minutes, 0)
+        let hours = total / 60, rest = total % 60
+        func format(_ key: String, _ value: Int) -> String {
+            String(format: LocalizationHelper.localized(key, localeCode: localeCode), String(value))
+        }
+        if hours == 0 { return format("%@ min", rest) }
+        if rest == 0 { return format("%@ hr", hours) }
+        return format("%@ hr", hours) + " " + format("%@ min", rest)
     }
 }

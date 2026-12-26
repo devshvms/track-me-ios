@@ -10,6 +10,8 @@ final class LiveRideJoinSheetRenderTests: XCTestCase {
     private func snapshot(_ activity: LiveRideActivity, riders: Int?, watchers: Int?) -> LiveSessionSnapshot {
         LiveSessionSnapshot(
             sessionId: "sess_1", username: "Asha", status: "active",
+            // Started 18 minutes ago, so the subtitle reads "Walk · 18 min · 0.0 km" as on the board.
+            startedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-18 * 60 - 20)),
             stopReason: nil, endReason: nil, endedAt: nil, destination: nil, deadlineAt: nil,
             lastLocation: nil, path: [],
             liveRide: LiveRideMetadata(activity: activity, counts: LiveRideCounts(riders: riders, watchers: watchers))

@@ -7635,6 +7635,53 @@
         }
       }
     },
+    "liveShareManageWatchers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vertrauenswürdige Kontakte verwalten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage trusted watchers"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestionar observadores de confianza"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gérer les contacts de confiance"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "विश्वसनीय दर्शकों को मैनेज करें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信頼できるウォッチャーを管理"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理信任的查看者"
+          }
+        }
+      }
+    },
     "liveShareNotify" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7688,43 +7735,43 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d Person bekommt den Link jetzt und eine Nachricht, wenn du aufhörst"
+            "value" : "%1$d Person bekommt eine Nachricht, wenn du aufhörst"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d person gets the link now and a notice when you stop"
+            "value" : "%1$d person gets a notice when you stop"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d persona recibe el enlace ahora y un aviso cuando termines"
+            "value" : "%1$d persona recibe un aviso cuando termines"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d personne reçoit le lien maintenant et une notification quand vous arrêtez"
+            "value" : "%1$d personne reçoit une notification quand vous arrêtez"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d व्यक्ति को अभी लिंक और आपके रुकने पर सूचना मिलेगी"
+            "value" : "%1$d व्यक्ति को आपके रुकने पर सूचना मिलेगी"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d人に今すぐリンクが届き、終了時にも通知されます"
+            "value" : "終了時に%1$d人へ通知されます"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d 人现在会收到链接，你停止时也会收到通知"
+            "value" : "你停止时会通知 %1$d 人"
           }
         }
       }
@@ -7735,43 +7782,43 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d Personen bekommen den Link jetzt und eine Nachricht, wenn du aufhörst"
+            "value" : "%1$d Personen bekommen eine Nachricht, wenn du aufhörst"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d people get the link now and a notice when you stop"
+            "value" : "%1$d people get a notice when you stop"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d personas reciben el enlace ahora y un aviso cuando termines"
+            "value" : "%1$d personas reciben un aviso cuando termines"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d personnes reçoivent le lien maintenant et une notification quand vous arrêtez"
+            "value" : "%1$d personnes reçoivent une notification quand vous arrêtez"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d लोगों को अभी लिंक और आपके रुकने पर सूचना मिलेगी"
+            "value" : "%1$d लोगों को आपके रुकने पर सूचना मिलेगी"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d人に今すぐリンクが届き、終了時にも通知されます"
+            "value" : "終了時に%1$d人へ通知されます"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$d 人现在会收到链接，你停止时也会收到通知"
+            "value" : "你停止时会通知 %1$d 人"
           }
         }
       }

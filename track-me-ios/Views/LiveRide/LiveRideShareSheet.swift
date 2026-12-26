@@ -42,7 +42,8 @@ struct LiveRideShareSheet: View {
                     offersRideWithoutLive: onStartRideWithoutLive != nil,
                     shareLiveEnabled: shareLiveEnabled,
                     linkToShare: linkToShare,
-                    autoNotifyWatchers: trustedWatchers.filter(\.autoNotify).count
+                    // The notice at stop reaches the watchers the server took at start.
+                    autoNotifyWatchers: liveRideState.notifiedWatchersCount
                 ),
                 trustedWatchers: trustedWatchers,
                 durationMinutes: $durationMinutes,

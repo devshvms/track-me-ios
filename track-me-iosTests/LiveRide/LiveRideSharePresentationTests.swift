@@ -50,7 +50,8 @@ final class LiveRideSharePresentationTests: XCTestCase {
         XCTAssertTrue(board.showsLetJoin)
         XCTAssertEqual(board.letJoinSubtitle, "Off means watching only")
         XCTAssertTrue(board.showsNotify)
-        XCTAssertEqual(board.notifySubtitle, "2 people get the link now and a notice when you stop")
+        XCTAssertEqual(board.notifySubtitle, "2 people get a notice when you stop")
+        XCTAssertEqual(board.manageWatchersLabel, "Manage trusted watchers")
         XCTAssertEqual(board.ridersCount, 2)
         XCTAssertEqual(board.ridersAccessibilityLabel, "2 walking")
         XCTAssertEqual(board.ridersSystemImage, "figure.walk")
@@ -66,7 +67,7 @@ final class LiveRideSharePresentationTests: XCTestCase {
         )
         let board = try XCTUnwrap(p.board)
         XCTAssertFalse(board.showsLetJoin, "a legacy invite has no session to watch")
-        XCTAssertFalse(board.showsNotify, "no trusted watcher set to be notified")
+        XCTAssertFalse(board.showsNotify, "the session started with no trusted watcher to notify")
 
         let watchOnly = LiveRideSharePresentation(
             state: active(link: "https://trackme.shvms.in/live/s1#AbCdEfGhIjKlMnOpQrStUv"), activity: .walk,

@@ -131,7 +131,7 @@ final class LiveRideJoinPresentationTests: XCTestCase {
             isAuthenticated: true, isJoining: false, errorMessage: nil, now: now, localeCode: "en"
         )
         XCTAssertEqual(state.title, "Neha's live ride", "the host's first name")
-        XCTAssertEqual(state.subtitle, "Cycling · 18m · 6.2 km")
+        XCTAssertEqual(state.subtitle, "Cycling · 18 min · 6.2 km", "minutes, as on the board")
         XCTAssertEqual(state.route, path)
         XCTAssertEqual(state.hostPoint, path.last, "no last location: the route's end")
         XCTAssertEqual(state.ridersSystemImage, "bicycle")

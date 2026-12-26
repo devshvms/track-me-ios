@@ -9,7 +9,7 @@ import XCTest
 final class LiveRideShareSheetRenderTests: XCTestCase {
     private let watchers = [
         TrustedWatcher(uid: "u1", displayName: "Meera", photoUrl: nil, autoNotify: true, addedAtMillis: 0),
-        TrustedWatcher(uid: "u2", displayName: "Kabir", photoUrl: nil, autoNotify: false, addedAtMillis: 0),
+        TrustedWatcher(uid: "u2", displayName: "Kabir", photoUrl: nil, autoNotify: true, addedAtMillis: 0),
     ]
 
     private func render(_ state: LiveRideSharePresentation, watchers: [TrustedWatcher], scheme: ColorScheme,
@@ -39,11 +39,17 @@ final class LiveRideShareSheetRenderTests: XCTestCase {
         live.shareLink = "https://trackme.shvms.in/live/sess_1?invite=AbCdEfGhIjKlMnOpQrStUv"
         live.ridersCount = 3
         live.watchersCount = 5
+        live.notifiedWatchersCount = 2
 
         let looks: [(name: String, state: LiveRideSharePresentation, watchers: [TrustedWatcher], scheme: ColorScheme, size: DynamicTypeSize)] = [
             ("ios_live_ride_share_active_light_en", LiveRideSharePresentation(
                 state: live, activity: .cycle, isAuthenticated: true, isRecordingActive: true,
-                offersRideWithoutLive: false, shareLiveEnabled: true, localeCode: "en"), watchers, .light, .large),
+                offersRideWithoutLive: false, shareLiveEnabled: true, autoNotifyWatchers: 2, localeCode: "en"),
+             watchers, .light, .large),
+            ("ios_live_ride_share_active_dark_en", LiveRideSharePresentation(
+                state: live, activity: .cycle, isAuthenticated: true, isRecordingActive: true,
+                offersRideWithoutLive: false, shareLiveEnabled: true, autoNotifyWatchers: 2, localeCode: "en"),
+             watchers, .dark, .large),
             ("ios_live_ride_share_setup_dark_en", LiveRideSharePresentation(
                 state: LiveRideState(), activity: .walk, isAuthenticated: true, isRecordingActive: false,
                 offersRideWithoutLive: true, shareLiveEnabled: true, localeCode: "en"), [], .dark, .large),

@@ -12,7 +12,7 @@ final class LiveRideSheetStringsTests: XCTestCase {
     }
 
     func testEveryKeyIsInTheCatalogInEveryLanguage() {
-        XCTAssertEqual(allKeys.count, 41)
+        XCTAssertEqual(allKeys.count, 42, "STRINGS_1.9.8_LIVE_RIDE.md, with liveShareManageWatchers (09:15)")
         for key in allKeys {
             for language in languages {
                 // A key missing from the catalog comes back as itself.
@@ -71,14 +71,28 @@ final class LiveRideSheetStringsTests: XCTestCase {
 
     func testCountsAndTheNotifySubtitleReadAsPlurals() {
         XCTAssertEqual(LiveRideSheetStrings.notifySubtitle(trustedWatchers: 1, localeCode: "en"),
-                       "1 person gets the link now and a notice when you stop")
+                       "1 person gets a notice when you stop", "promises only the notice at stop (Product, 09:07)")
         XCTAssertEqual(LiveRideSheetStrings.notifySubtitle(trustedWatchers: 2, localeCode: "en"),
-                       "2 people get the link now and a notice when you stop")
+                       "2 people get a notice when you stop")
+        XCTAssertEqual(LiveRideSheetStrings.notifySubtitle(trustedWatchers: 2, localeCode: "ja"), "終了時に2人へ通知されます")
         XCTAssertEqual(LiveRideSheetStrings.ridersLabel(.cycle, count: 1, localeCode: "fr"), "1 roule")
         XCTAssertEqual(LiveRideSheetStrings.ridersLabel(.cycle, count: 2, localeCode: "fr"), "2 roulent")
         XCTAssertEqual(LiveRideSheetStrings.watchersLabel(count: 3, localeCode: "de"), "3 schauen zu")
         XCTAssertEqual(LiveRideSheetStrings.watchersLabel(count: -4, localeCode: "en"), "0 watching")
         // Latin digits in every language, as on Android.
         XCTAssertTrue(LiveRideSheetStrings.notifySubtitle(trustedWatchers: 2, localeCode: "hi").hasPrefix("2 "))
+    }
+
+    func testElapsedTimeReadsInMinutesThenHoursAndMinutes() {
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 18, localeCode: "en"), "18 min", "the board's \"18 min\"")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 0, localeCode: "en"), "0 min")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: -3, localeCode: "en"), "0 min")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 65, localeCode: "en"), "1 hr 5 min")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 120, localeCode: "en"), "2 hr")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 18, localeCode: "de"), "18 Min.")
+        XCTAssertEqual(LiveRideSheetStrings.elapsed(minutes: 65, localeCode: "ja"), "1時間 5分")
+        XCTAssertEqual(LiveRideSheetStrings.text("liveShareManageWatchers", localeCode: "en"), "Manage trusted watchers")
+        // The app's own words for its "Trusted Watchers" list (Product, 09:15).
+        XCTAssertEqual(LiveRideSheetStrings.text("liveShareManageWatchers", localeCode: "de"), "Vertrauenswürdige Kontakte verwalten")
     }
 }

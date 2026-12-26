@@ -87,7 +87,11 @@ struct LiveRideJoinPresentation: Equatable {
         if isLive, let snapshot {
             subtitle = [
                 LocalizationHelper.localized(activity.persona.displayName, localeCode: localeCode),
-                snapshot.formatDuration(now: now),
+                LiveSessionViewerRepository.parseTimestamp(snapshot.startedAt).map { start in
+                    let end = LiveSessionViewerRepository.parseTimestamp(snapshot.endedAt) ?? now
+                    return LiveRideSheetStrings.elapsed(minutes: Int(max(0, end.timeIntervalSince(start)) / 60),
+                                                        localeCode: localeCode)
+                },
                 UnitFormatter.distance(meters: snapshot.totalDistanceMeters, unit: distanceUnit, decimals: 1),
             ].compactMap { $0 }.joined(separator: " · ")
         } else {

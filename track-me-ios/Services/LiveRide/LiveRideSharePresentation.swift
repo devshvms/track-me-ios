@@ -35,13 +35,13 @@ struct LiveRideSharePresentation: Equatable {
         let showsLetJoin: Bool
         let letJoinLabel: String
         let letJoinSubtitle: String
-        /// "Notify trusted watchers / 2 people get the link now…": the host's, when any trusted
-        /// watcher is set to be notified.
+        /// "Notify trusted watchers / 2 people get a notice when you stop": the host's, when the
+        /// session started with trusted watchers to notify (Product, 26 Dec 09:07). Off cancels the
+        /// notice; with none there's nothing to switch.
         let showsNotify: Bool
         let notifyLabel: String
         let notifySubtitle: String
-        /// The row that opens the trusted-watcher list. "Trusted Watchers" until Product's strings
-        /// file has the board's "Manage trusted watchers".
+        /// "Manage trusted watchers": opens the trusted-watcher list (add, remove, auto-notify).
         let manageWatchersLabel: String
         /// The footer: the activity's icon with the riders, the eye with the watchers, as icons
         /// with numbers; plural spoken labels. Unknown counts aren't shown.
@@ -122,7 +122,7 @@ struct LiveRideSharePresentation: Equatable {
                 showsNotify: isHost && autoNotifyWatchers > 0,
                 notifyLabel: LiveRideSheetStrings.text("liveShareNotify", localeCode: localeCode),
                 notifySubtitle: LiveRideSheetStrings.notifySubtitle(trustedWatchers: autoNotifyWatchers, localeCode: localeCode),
-                manageWatchersLabel: app("Trusted Watchers"),
+                manageWatchersLabel: LiveRideSheetStrings.text("liveShareManageWatchers", localeCode: localeCode),
                 ridersCount: state.ridersCount.map { max($0, 0) },
                 ridersAccessibilityLabel: state.ridersCount.map {
                     LiveRideSheetStrings.ridersLabel(effectiveActivity, count: $0, localeCode: localeCode)
