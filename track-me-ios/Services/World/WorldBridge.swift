@@ -47,7 +47,9 @@ enum WorldCommand: Equatable {
     case camera(WorldCameraPreset)
     case pause
     case resume
-    case snapshot(width: Int, height: Int)
+    /// With `checkpoint` (a checkpoint id), the world frames that place for the shot (place in the
+    /// middle, sky in the top fifth), then puts its camera back (§16, Postcards).
+    case snapshot(width: Int, height: Int, checkpoint: String? = nil)
     case replayTrip(fromMinutes: Int, toMinutes: Int)
 
     enum EncodingError: Error, Equatable {
@@ -122,8 +124,12 @@ enum WorldCommand: Equatable {
             return ["preset": preset.rawValue]
         case .pause, .resume:
             return nil
-        case .snapshot(let width, let height):
-            return ["w": max(1, width), "h": max(1, height)]
+        case .snapshot(let width, let height, let checkpoint):
+            var argument: [String: Any] = ["w": min(max(1, width), 4096), "h": min(max(1, height), 4096)]
+            if let checkpoint = checkpoint?.trimmingCharacters(in: .whitespacesAndNewlines), !checkpoint.isEmpty {
+                argument["checkpoint"] = checkpoint
+            }
+            return argument
         case .replayTrip(let fromMinutes, let toMinutes):
             let from = max(0, fromMinutes)
             return ["fromMinutes": from, "toMinutes": max(from, toMinutes)]

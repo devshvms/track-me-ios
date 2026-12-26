@@ -82,6 +82,14 @@ final class WorldBridgeTests: XCTestCase {
         XCTAssertTrue(WorldCommand.snapshot(width: 1080, height: 1350).returnsPromise)
         XCTAssertEqual(try WorldCommand.snapshot(width: 1080, height: 1350).javaScript(),
                        #"window.TrackMeWorld.snapshot({"h":1350,"w":1080})"#)
+        // Postcards (§16): the checkpoint id goes along; blank ids are dropped, sizes clamp to the
+        // world's 1...4096.
+        XCTAssertEqual(try WorldCommand.snapshot(width: 720, height: 900, checkpoint: "gate").javaScript(),
+                       #"window.TrackMeWorld.snapshot({"checkpoint":"gate","h":900,"w":720})"#)
+        XCTAssertEqual(try WorldCommand.snapshot(width: 720, height: 900, checkpoint: "  ").javaScript(),
+                       #"window.TrackMeWorld.snapshot({"h":900,"w":720})"#)
+        XCTAssertEqual(try WorldCommand.snapshot(width: 9000, height: 0).javaScript(),
+                       #"window.TrackMeWorld.snapshot({"h":1,"w":4096})"#)
         XCTAssertFalse(WorldCommand.camera(.home).returnsPromise)
         XCTAssertFalse(WorldCommand.pause.returnsPromise)
     }

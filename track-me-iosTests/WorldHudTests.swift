@@ -84,14 +84,48 @@ final class WorldHudTests: XCTestCase {
         XCTAssertEqual(Hud.kickerTracking(for: "下一个检查点"), 0)
     }
 
+    /// The 2027 Home cards as the app builds them (Product 13:10: a German render showed English).
+    private func homeCards(_ lang: String) throws -> (lastTrip: WorldTripPostcard, weekLines: [String], chip: String) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let sunday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 9)))
+        let kicker = try XCTUnwrap(WorldStrings.text("hud_last_trip_kicker", localeCode: lang))
+        let trip = WorldTripPostcard.make(WorldLastTrip(persona: .walk, distanceMeters: 3200, startedAt: sunday),
+                                          kickerFormat: kicker, unit: .metric, localeCode: lang, calendar: calendar)
+        let duration = String(format: LocalizationHelper.localized("%@h %@m", localeCode: lang), "1", "42")
+        return (trip, [UnitFormatter.distance(meters: 24_600, unit: .metric, decimals: 1), duration],
+                LocalizationHelper.localized(RidePersona.walk.displayName, localeCode: lang))
+    }
+
+    func testHomeCardsSpeakEveryLanguage() throws {
+        let english = try homeCards("en")
+        XCTAssertEqual(english.lastTrip.kicker, "Last trip · Sun")
+        XCTAssertTrue(english.lastTrip.title.hasPrefix("Walk · "), english.lastTrip.title)
+        for lang in ["es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let cards = try homeCards(lang)
+            XCTAssertNotEqual(cards.lastTrip.kicker, english.lastTrip.kicker, lang)
+            XCTAssertFalse(cards.lastTrip.title.hasPrefix("Walk"), "\(lang): \(cards.lastTrip.title)")
+            XCTAssertNotEqual(cards.chip, "Walk", lang)
+        }
+        XCTAssertEqual(try homeCards("de").lastTrip.kicker, "Letzte Aktivität · So")
+    }
+
     func testRenderedHudForVisualReview() throws {
-        for (name, minutes, lang) in [("hud-en-day0", 0.0, "en"), ("hud-de-desert", 2600.0, "de"), ("hud-hi-summit", 9000.0, "hi")] {
+        // The desert one also shows TASK-458's new-postcard dot on the level badge.
+        for (name, minutes, lang, newPostcard) in [("hud-en-day0", 0.0, "en", false), ("hud-de-desert-new-postcard", 2600.0, "de", true),
+                                                   ("hud-hi-summit", 9000.0, "hi", false)] {
+            // The cards come from the app's own code in each language; the recap card (English
+            // sample text, not wired on Home yet) shows only in the English render.
+            let cards = try homeCards(lang)
             let view = WorldHudView(
                 content: content(minutes, week: (1, 3), lang: lang),
-                lastTrip: WorldTripPostcard(kicker: "Last trip · Sun", title: "Walk · 3.2 km", accessibilityLabel: "Walk, 3.2 km, Sunday"),
-                weekLines: ["24.6 km", "1 h 42 moving"],
-                topCard: WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
-                                      actionTitle: "Watch", accessibilityLabel: "Your December recap is ready"),
+                lastTrip: cards.lastTrip,
+                weekLines: cards.weekLines,
+                topCard: lang == "en"
+                    ? WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
+                                   actionTitle: "Watch", accessibilityLabel: "Your December recap is ready")
+                    : nil,
+                hasNewPostcard: newPostcard,
                 toggle: {
                     HStack(spacing: 4) {
                         Text(verbatim: "2026").padding(.horizontal, 16).frame(minHeight: 44)
@@ -103,7 +137,7 @@ final class WorldHudTests: XCTestCase {
                     .background(Capsule().fill(Color.black.opacity(0.8)))
                 },
                 activityChip: {
-                    Label { Text(verbatim: "Walk") } icon: { Image(systemName: "figure.walk") }
+                    Label { Text(verbatim: cards.chip) } icon: { Image(systemName: "figure.walk") }
                         .font(.system(size: 14, weight: .semibold))
                         .padding(.horizontal, 14).frame(minHeight: 44)
                         .background(Capsule().fill(Color.black.opacity(0.85)))
@@ -113,7 +147,7 @@ final class WorldHudTests: XCTestCase {
                     .fill(RadialGradient(colors: [Color(red: 0.38, green: 0.80, blue: 0.98), Color(red: 0.05, green: 0.56, blue: 0.85)],
                                          center: .init(x: 0.5, y: 0.3), startRadius: 0, endRadius: 50))
                     .frame(width: 84, height: 84)
-                    .overlay(Text(verbatim: "Start").font(.headline).foregroundStyle(.white))
+                    .overlay(Text(verbatim: LocalizationHelper.localized("Start", localeCode: lang)).font(.headline).foregroundStyle(.white))
             }
             .frame(width: 393, height: 852)
             .background(LinearGradient(colors: [Color(red: 0.10, green: 0.16, blue: 0.28), Color(red: 0.13, green: 0.30, blue: 0.22)],
