@@ -59,6 +59,9 @@ struct LiveRideShareSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        // Opaque, as the old sheets are through their NavigationStack: iOS 26's default glass
+        // showed Home's cards through the text at the medium height.
+        .presentationBackground(Color(uiColor: .systemBackground))
         .confirmationDialog(
             LocalizationHelper.localized("Remove trusted watcher?"),
             isPresented: Binding(get: { watcherToRemove != nil }, set: { if !$0 { watcherToRemove = nil } }),

@@ -63,6 +63,9 @@ struct LiveRideJoinSheet: View {
         .task(id: invite.sessionId) { await loadSession() }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        // Opaque, as the old sheets are through their NavigationStack: iOS 26's default glass
+        // showed Home's cards through the text at the medium height.
+        .presentationBackground(Color(uiColor: .systemBackground))
     }
 
     private func loadSession() async {
