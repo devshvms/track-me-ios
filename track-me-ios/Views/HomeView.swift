@@ -108,6 +108,12 @@ struct HomeView: View {
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// TASK-458: the World's postcards, kept current with the summary and the store.
+    @State private var worldPostcards: [PostcardState] = []
+    @State private var worldPostcardTargets: [String] = []
+    @State private var openWorldPostcard: PostcardState?
+    @State private var worldPostcardFallback: UIImage?
+    @State private var openAlbumAfterPostcard = false
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
     @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
@@ -234,15 +240,53 @@ struct HomeView: View {
             WorldHomeScreen(
                 controller: WorldHostController(initOptions: options),
                 model: model,
-                actions: WorldHudActions.home(openProgress: { showGamificationCollection = true },
+                actions: WorldHudActions.home(openProgress: openLevelBadge,
                                               openHistory: onNavigateHistory, openSettings: onNavigateSettings),
+                postcardTargets: worldPostcardTargets,
+                hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
                 toggle: { homeViewToggle },
                 activityChip: { EmptyView() },
                 startControl: { idleControlsView }
             )
             .transition(.opacity)
+            .onAppear(perform: refreshWorldPostcards)
+            .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
+                refreshWorldPostcards()
+            }
         }
     }
+
+    /// The level badge opens the newest unopened postcard, else the progress collection (Android's).
+    private func openLevelBadge() {
+        guard let newest = Postcards.unseenUnlocked(worldPostcards).last else {
+            showGamificationCollection = true
+            return
+        }
+        Task {
+            if worldPostcardFallback == nil { worldPostcardFallback = await PostcardFallbackPicture.load() }
+            openWorldPostcard = newest
+        }
+    }
+
+    private func refreshWorldPostcards() {
+        guard FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+              let summary = dashboard.summary,
+              let checkpoints = Self.worldCatalog?.checkpoints else {
+            worldPostcards = []
+            worldPostcardTargets = []
+            return
+        }
+        let store = PostcardStore()
+        let states = Postcards.derive(
+            checkpoints: checkpoints,
+            progressMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+            seenIds: store.seenIds(),
+            unlockDates: store.unlockDates()
+        )
+        worldPostcards = states
+        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.map(\.id)
+    }
+
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
     @State private var bottomChromeHeight: CGFloat = 0
 
@@ -721,9 +765,31 @@ struct HomeView: View {
                 let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
                 GamificationCollectionScreen(
                     snapshot: snapshot,
-                    achievements: summary.levelAchievements
+                    achievements: summary.levelAchievements,
+                    worldMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    latestPersona: summary.latestActivity?.persona
                 )
             }
+        }
+        .fullScreenCover(item: $openWorldPostcard, onDismiss: {
+            // "See all postcards": the album opens once the card has gone.
+            if openAlbumAfterPostcard {
+                openAlbumAfterPostcard = false
+                showGamificationCollection = true
+            }
+        }) { postcard in
+            PostcardDetailView(
+                state: postcard,
+                total: worldPostcards.count,
+                store: PostcardStore(),
+                fallback: worldPostcardFallback,
+                persona: dashboard.summary?.latestActivity?.persona,
+                onSeeAll: {
+                    openAlbumAfterPostcard = true
+                    openWorldPostcard = nil
+                },
+                onClose: { openWorldPostcard = nil }
+            )
         }
         // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
         // One modifier for both: an inner .hidden loses to this one's .visible.
@@ -833,6 +899,16 @@ struct HomeView: View {
             refreshClassicRecapReady()
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
+            // TASK-458 (§16): date the postcards a trip just unlocked. Only a resolved summary
+            // counts, so a launch's empty first pass never looks like progress.
+            if let summary, FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+               let checkpoints = Self.worldCatalog?.checkpoints {
+                PostcardStore().noteProgress(
+                    minutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    checkpoints: checkpoints
+                )
+            }
+            refreshWorldPostcards()
             if let summary,
                QuickActivityModePolicy.shouldAutoExpand(
                    isSummaryResolved: true,

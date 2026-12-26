@@ -20,6 +20,10 @@ struct GamificationCollectionScreen: View {
     let snapshot: GamificationSnapshot
     var achievements: [GamificationLedger.LevelAchievement] = []
     var imperial: Bool = false
+    /// TASK-458 (§16): the world's progress minutes (nil hides the album) and the latest trip's
+    /// activity for a new postcard's "You passed … on your walk."
+    var worldMinutes: Double? = nil
+    var latestPersona: RidePersona? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,6 +39,21 @@ struct GamificationCollectionScreen: View {
     @Environment(\.modelContext) private var modelContext
     @State private var runWalkSections: [RunWalkRecords.Section] = []
     @State private var runWalkRides: [String: Ride] = [:]
+    @State private var postcardsOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+    @State private var postcardRefresh = 0
+    @State private var openPostcard: PostcardState?
+    @State private var postcardFallback: UIImage?
+    private static let postcardCatalog: WorldCatalog? = try? WorldCatalog.bundled()
+    private let postcardStore = PostcardStore()
+
+    /// `rx_home_world` off means no postcards anywhere (§16).
+    private var postcardStates: [PostcardState] {
+        _ = postcardRefresh
+        guard postcardsOn, let worldMinutes, let catalog = Self.postcardCatalog else { return [] }
+        return Postcards.derive(checkpoints: catalog.checkpoints, progressMinutes: worldMinutes,
+                                seenIds: postcardStore.seenIds(), unlockDates: postcardStore.unlockDates())
+    }
+    private var showsAlbum: Bool { postcardsOn && worldMinutes != nil && Self.postcardCatalog != nil }
 
     private var isDark: Bool { colorScheme == .dark }
     private var levelIndex: Int { GamificationTrail.levelIndex(for: snapshot) }
@@ -49,7 +68,7 @@ struct GamificationCollectionScreen: View {
                 HStack(spacing: 12) {
                     trail.frame(maxWidth: .infinity, maxHeight: .infinity)
                     VStack {
-                        if illustratedTrail && dynamicTypeSize.isAccessibilitySize {
+                        if (illustratedTrail && dynamicTypeSize.isAccessibilitySize) || showsAlbum {
                             ScrollView { landscapeReadout }
                         } else {
                             landscapeReadout
@@ -58,7 +77,7 @@ struct GamificationCollectionScreen: View {
                     .frame(maxWidth: .infinity)
                 }
                 .padding(.horizontal, 12)
-            } else if dynamicTypeSize.isAccessibilitySize {
+            } else if dynamicTypeSize.isAccessibilitySize || showsAlbum {
                 // §2.1 bans scrolling so the milestones cannot be pushed off the bottom by a tall
                 // trail. At accessibility text sizes the failure runs the other way: the readout
                 // grows until the trail is a thumbnail and its own sentences truncate — the page
@@ -72,6 +91,7 @@ struct GamificationCollectionScreen: View {
                         readout.padding(.top, 4)
                         milestoneRail.padding(.top, 12)
                         runWalkLink
+                        postcardAlbum
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 8)
@@ -91,6 +111,20 @@ struct GamificationCollectionScreen: View {
         .onAppear(perform: loadRunWalk)
         .onReceive(NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)) { _ in
             illustratedTrail = FeatureFlagsManager.shared.isEnabled(.rxProgressTrail)
+            postcardsOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
+            postcardRefresh += 1
+        }
+        .task(id: postcardsOn) {
+            guard postcardsOn, postcardFallback == nil else { return }
+            postcardFallback = await PostcardFallbackPicture.load()
+        }
+        .fullScreenCover(item: $openPostcard) { card in
+            PostcardDetailView(state: card, total: postcardStates.count, store: postcardStore,
+                               fallback: postcardFallback, persona: latestPersona) {
+                openPostcard = nil
+            }
         }
         .navigationTitle(GamificationStringsHelper.myProgress)
         .navigationBarTitleDisplayMode(.inline)
@@ -115,6 +149,22 @@ struct GamificationCollectionScreen: View {
             readout
             milestoneRail
             runWalkLink
+            postcardAlbum
+        }
+    }
+
+    /// TASK-458 (§16, `#artboard-Postcards`): 23 tiles under the readout; the page scrolls while
+    /// it shows, as on Android.
+    @ViewBuilder
+    private var postcardAlbum: some View {
+        if showsAlbum {
+            let states = postcardStates
+            if !states.isEmpty {
+                PostcardAlbumSection(states: states, store: postcardStore, fallback: postcardFallback,
+                                     refreshToken: postcardRefresh) { openPostcard = $0 }
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+            }
         }
     }
 
