@@ -1,8 +1,51 @@
 import SwiftUI
 
-/// TASK-470 (SCOPE_1.9.8 §6): Classic Home canvas card views & floating Start dock, mirroring
-/// Android #91 (`ClassicThisWeekCard`, `ProgressCard`, `RecentActivityCard`, `ClassicRecapCard`,
-/// `LiveRideHomeCard`, `ClassicStartDock`).
+/// TASK-470 (SCOPE_1.9.8 §6 + `#artboard-Main` + Product 10:10): Classic Home card views &
+/// floating Start dock, mirroring Android #97 and `qa/1.9.8/canvas/Main.jpg`.
+
+private struct ClassicSurfaceCard<Content: View>: View {
+    var cornerRadius: CGFloat = 18
+    var padding: EdgeInsets = EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
+    @ViewBuilder var content: () -> Content
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                colorScheme == .dark ? Color(hex: 0x161E29) : Color.white,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08),
+                        lineWidth: 1
+                    )
+            }
+    }
+}
+
+/// Formatted `This week` streak + nudge line (`STRINGS_1.9.8_CLASSIC_HOME.md`).
+private func classicWeekFooterText(streakWeeks: Int, tripsCount: Int, goalCount: Int) -> String? {
+    let left = max(0, goalCount - tripsCount)
+    let nudge: String = {
+        if left == 0 {
+            return LocalizationHelper.localized("homeWeekGoalDone")
+        } else if left == 1 {
+            return LocalizationHelper.localized("homeWeekNudgeOne")
+        } else {
+            return LocalizationHelper.formatted("homeWeekNudgeOther", left)
+        }
+    }()
+    if streakWeeks > 1 {
+        let streak = LocalizationHelper.formatted("%@-week streak", String(streakWeeks))
+        return "\(streak) · \(nudge)"
+    }
+    return tripsCount > 0 ? nudge : nil
+}
 
 struct ClassicThisWeekCard: View {
     let summary: HomeDashboardSummary
@@ -10,6 +53,8 @@ struct ClassicThisWeekCard: View {
     let hasSampleRide: Bool
     let unit: UnitSystem
     var onTapGoalRing: (() -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var ringAccessibilityLabel: String {
         LocalizationHelper.formatted(
@@ -19,45 +64,71 @@ struct ClassicThisWeekCard: View {
         )
     }
 
+    private var tripsLabel: String {
+        let template = LocalizationHelper.localized("%1$d trips")
+        let stripped = template.replacingOccurrences(of: "%1$d", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? "trips" : stripped
+    }
+
     var body: some View {
-        DashboardCard {
+        ClassicSurfaceCard(
+            cornerRadius: 20,
+            padding: EdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18)
+        ) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(LocalizationHelper.localized("This week"))
-                            .font(.title2.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Text(thisWeek.dateRange)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Header row: "This week" left, date range right.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(LocalizationHelper.localized("This week"))
+                        .font(.headline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    Text(thisWeek.dateRange)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
 
+                // Ring on the left + 3 inline stats (no 4-week bar chart).
+                HStack(alignment: .center, spacing: 16) {
                     goalRing
+
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 8) {
+                            weekMetric(value: thisWeek.trips, label: tripsLabel)
+                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Moving time"))
+                            weekMetric(value: thisWeek.distance, label: thisWeek.distanceUnit)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        HStack(alignment: .top, spacing: 8) {
+                            weekMetric(value: thisWeek.trips, label: tripsLabel)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            weekMetric(value: thisWeek.moving, label: LocalizationHelper.localized("Moving time"))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            weekMetric(value: thisWeek.distance, label: thisWeek.distanceUnit)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
 
-                WeeklyMetricsFlowLayout(horizontalSpacing: 20, verticalSpacing: 10) {
-                    metrics
-                }
-
-                if summary.displayStreakWeeks > 1 {
-                    Text(LocalizationHelper.formatted(
-                        "%@-week streak",
-                        String(summary.displayStreakWeeks)
-                    ))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                }
-
-                if summary.lifetimeActivityCount > 0 {
-                    WeeklyDurationChart(buckets: Array(summary.weeklyBuckets.suffix(4)))
-                } else {
+                if let footer = classicWeekFooterText(
+                    streakWeeks: summary.displayStreakWeeks,
+                    tripsCount: thisWeek.tripsCount,
+                    goalCount: thisWeek.goalCount
+                ) {
+                    Text(footer)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if summary.lifetimeActivityCount == 0 {
                     Text(LocalizationHelper.localized(
                         hasSampleRide
                             ? "The sample ride in History is for exploring. Your own rides fill this in."
                             : "Location is requested after Start so TrackMe can record your route."
                     ))
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -65,22 +136,36 @@ struct ClassicThisWeekCard: View {
         }
     }
 
+    private func weekMetric(value: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.headline.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.70)
+        }
+    }
+
     @ViewBuilder
     private var goalRing: some View {
         let ring = ZStack {
             Circle()
-                .stroke(Color(uiColor: .tertiarySystemGroupedBackground), lineWidth: 4.5)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 6.5)
             Circle()
                 .trim(from: 0, to: CGFloat(min(max(thisWeek.ringFraction, 0), 1)))
-                .stroke(BrandColor.primary, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                .stroke(Color(hex: 0x0077B6), style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text(thisWeek.ringText)
-                .font(.caption.weight(.semibold).monospacedDigit())
+                .font(.subheadline.bold().monospacedDigit())
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.7)
         }
-        .frame(width: 48, height: 48)
+        .frame(width: 66, height: 66)
 
         if let onTapGoalRing {
             Button(action: onTapGoalRing) {
@@ -95,31 +180,6 @@ struct ClassicThisWeekCard: View {
                 .accessibilityLabel(ringAccessibilityLabel)
         }
     }
-
-    @ViewBuilder
-    private var metrics: some View {
-        DashboardMetric(
-            value: LocalizationHelper.formatted("%@ activities", thisWeek.trips),
-            label: LocalizationHelper.localized("This week")
-        )
-        DashboardMetric(
-            value: thisWeek.moving,
-            label: LocalizationHelper.localized("Duration")
-        )
-        if !summary.currentWeek.distanceByPersona.isEmpty {
-            ForEach(summary.currentWeek.distanceByPersona, id: \.persona) { item in
-                DashboardMetric(
-                    value: UnitFormatter.distance(meters: item.distanceMeters, unit: unit),
-                    label: LocalizationHelper.localized(item.persona.displayName)
-                )
-            }
-        } else {
-            DashboardMetric(
-                value: "\(thisWeek.distance) \(thisWeek.distanceUnit)",
-                label: LocalizationHelper.localized("Distance")
-            )
-        }
-    }
 }
 
 struct ClassicLevelCard: View {
@@ -129,64 +189,36 @@ struct ClassicLevelCard: View {
 
     var body: some View {
         Button(action: onOpenProgress) {
-            DashboardCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(BrandColor.primary)
-                            .accessibilityHidden(true)
-                        Text(GamificationStringsHelper.myProgress)
-                            .font(.headline.bold())
-                            .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-
+            ClassicSurfaceCard(
+                cornerRadius: 18,
+                padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(level.current)
-                            .font(.title2.bold())
+                        Text(level.next.map { "\(level.current) → \($0)" } ?? level.current)
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        if let nextName = level.next {
-                            Text(LocalizationHelper.formatted("Next: %1$@", nextName))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        GeometryReader { proxy in
-                            let clamped = min(max(level.fraction, 0), 1)
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color(uiColor: .tertiarySystemGroupedBackground))
-                                Capsule()
-                                    .fill(BrandColor.primary)
-                                    .frame(width: max(clamped > 0 ? 8 : 0, proxy.size.width * CGFloat(clamped)))
-                            }
-                        }
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
-
-                        Text(level.minutes)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 8)
+                        Text("\(level.minutes) min")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
-                    if let milestoneId = snapshot.latestUnlockedMilestoneId,
-                       let milestone = GamificationEngine.milestones.first(where: { $0.id == milestoneId }) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(GamificationStringsHelper.latestMilestone)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(GamificationStringsHelper.milestoneTitle(activityCount: milestone.activityCount))
-                                .font(.subheadline)
-                                .foregroundStyle(.primary)
+                    GeometryReader { proxy in
+                        let clamped = min(max(level.fraction, 0), 1)
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.10))
+                            Capsule()
+                                .fill(Color(hex: 0x0077B6))
+                                .frame(width: max(clamped > 0 ? 8 : 0, proxy.size.width * CGFloat(clamped)))
                         }
                     }
+                    .frame(height: 8)
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -201,103 +233,168 @@ struct ClassicLastTripCard: View {
     let dateText: String?
     let unit: UnitSystem
     let onOpen: () -> Void
-    let onOpenHistory: () -> Void
+    var onOpenHistory: () -> Void = {}
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        DashboardCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(LocalizationHelper.localized("Last trip"))
-                    .font(.headline)
+        Button(action: onOpen) {
+            ClassicSurfaceCard(
+                cornerRadius: 18,
+                padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+            ) {
+                HStack(spacing: 12) {
+                    ClassicRouteThumbnail(points: routePoints)
+                        .frame(width: 54, height: 54)
+                        .accessibilityHidden(true)
 
-                Button(action: onOpen) {
-                    HStack(spacing: 14) {
-                        DashboardRouteThumbnail(points: routePoints)
-                            .frame(width: 88, height: 88)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(
-                                LocalizationHelper.localized(recent.persona.displayName),
-                                systemImage: recent.persona.systemImage
-                            )
-                            .font(.subheadline.bold())
-                            Text(dateText ?? LocalizationHelper.mediumDateTime(startedAt, includeTime: false))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Text(
-                                "\(UnitFormatter.distance(meters: recent.distanceMeters, unit: unit))"
-                                    + " • \(dashboardDuration(recent.activeDurationMillis))"
-                            )
-                            .font(.subheadline)
-                            Text(movementValue)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        let resolvedDate = dateText ?? LocalizationHelper.mediumDateTime(startedAt, includeTime: false)
+                        Text("\(LocalizationHelper.localized("Last trip")) · \(resolvedDate)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(
+                            "\(LocalizationHelper.localized(recent.persona.displayName))"
+                                + " · \(UnitFormatter.distance(meters: recent.distanceMeters, unit: unit))"
+                                + " · \(dashboardDuration(recent.activeDurationMillis))"
+                        )
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(0.75)
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(LocalizationHelper.localized("Open activity details"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button(LocalizationHelper.localized("View all history"), action: onOpenHistory)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .frame(minHeight: 44)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(LocalizationHelper.localized("Open activity details"))
     }
 
     private var startedAt: Date {
         Date(timeIntervalSince1970: TimeInterval(recent.startedAtEpochMillis) / 1_000)
     }
+}
 
-    private var movementValue: String {
-        if recent.persona == .walk || recent.persona == .run {
-            return UnitFormatter.pace(mps: recent.avgSpeedMps, unit: unit)
+private struct ClassicRouteThumbnail: View {
+    let points: [HomeDashboardRoutePoint]
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(colorScheme == .dark ? Color(hex: 0x1A2A38) : Color(hex: 0xEAF4FB))
+
+            if points.count >= 2 {
+                GeometryReader { proxy in
+                    let coords = normalizedPoints(in: proxy.size)
+                    Path { path in
+                        guard let first = coords.first else { return }
+                        path.move(to: first)
+                        for pt in coords.dropFirst() {
+                            path.addLine(to: pt)
+                        }
+                    }
+                    .stroke(Color(hex: 0x0077B6), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+
+                    if let start = coords.first {
+                        Circle()
+                            .fill(Color(hex: 0x0077B6))
+                            .frame(width: 7, height: 7)
+                            .position(start)
+                    }
+                    if let end = coords.last {
+                        Circle()
+                            .fill(Color(hex: 0x0F172A))
+                            .frame(width: 7, height: 7)
+                            .position(end)
+                    }
+                }
+                .padding(10)
+            } else {
+                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                    .foregroundStyle(Color(hex: 0x0077B6))
+            }
         }
-        return UnitFormatter.speed(mps: recent.avgSpeedMps, unit: unit)
+    }
+
+    private func normalizedPoints(in size: CGSize) -> [CGPoint] {
+        let minLat = points.map(\.latitude).min() ?? 0
+        let maxLat = points.map(\.latitude).max() ?? 0
+        let minLng = points.map(\.longitude).min() ?? 0
+        let maxLng = points.map(\.longitude).max() ?? 0
+        let latSpan = max(maxLat - minLat, 0.00001)
+        let lngSpan = max(maxLng - minLng, 0.00001)
+        return points.map { pt in
+            CGPoint(
+                x: CGFloat((pt.longitude - minLng) / lngSpan) * size.width,
+                y: CGFloat(1.0 - (pt.latitude - minLat) / latSpan) * size.height
+            )
+        }
     }
 }
 
 struct ClassicRecapCard: View {
+    var title: String? = nil
+    var subtitle: String? = nil
     let onOpenRecap: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: onOpenRecap) {
             HStack(spacing: 12) {
-                Image(systemName: "film.stack")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(BrandColor.primary)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color(hex: 0x29B6F6), lineWidth: 2)
+                    .frame(width: 26, height: 26)
+                    .overlay {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x29B6F6))
+                    }
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizationHelper.localized("Recap ready"))
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.primary)
+                    Text(title ?? LocalizationHelper.localized("Recap ready"))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(LocalizationHelper.localized("Preview and share your trips as a short video"))
+                    Text(subtitle ?? LocalizationHelper.localized("Preview and share your trips as a short video"))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Image(systemName: "chevron.right")
+                Text(LocalizationHelper.localized("classicRecapWatch"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                    .foregroundStyle(Color(hex: 0x0A1924))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color(hex: 0x29B6F6), in: Capsule())
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
             .background(
-                BrandColor.primary.opacity(0.12),
+                Color(hex: 0x0F172A),
                 in: RoundedRectangle(cornerRadius: 20, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(BrandColor.primary.opacity(0.25), lineWidth: 1)
+                if colorScheme == .dark {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -311,28 +408,57 @@ struct ClassicLiveRideCard: View {
     var countsLine: String? = nil
     let onOpenLiveRide: () -> Void
 
-    var body: some View {
-        DashboardCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(
-                    LocalizationHelper.localized("Live ride"),
-                    systemImage: "antenna.radiowaves.left.and.right"
-                )
-                .font(.headline.bold())
-                .foregroundStyle(BrandColor.primary)
+    @Environment(\.colorScheme) private var colorScheme
 
-                Text(countsLine ?? LocalizationHelper.localized("Share one link so people can watch or ride along."))
-                    .font(countsLine == nil ? .subheadline : .subheadline.weight(.semibold))
-                    .foregroundStyle(countsLine == nil ? Color.secondary : BrandColor.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+    var body: some View {
+        ClassicSurfaceCard(
+            cornerRadius: 18,
+            padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
+        ) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LocalizationHelper.localized("Live ride"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    // TASK-468: the counts while a Live ride is live, as Android's card shows them.
+                    Text(countsLine ?? LocalizationHelper.localized("homeLiveRideBody"))
+                        .font(countsLine == nil ? .caption : .caption.weight(.semibold))
+                        .foregroundStyle(countsLine == nil ? Color.secondary : BrandColor.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button(action: onOpenLiveRide) {
-                    Text(LocalizationHelper.localized(liveRideActive ? "Manage live ride" : "Go live"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                    HStack(spacing: 6) {
+                        Image(systemName: liveRideActive ? "antenna.radiowaves.left.and.right" : "person.wave.2")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(LocalizationHelper.localized(liveRideActive ? "Manage live ride" : "Share"))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        liveRideActive
+                            ? Color(hex: 0x29B6F6)
+                            : (colorScheme == .dark ? Color(hex: 0x4ADE80) : Color(hex: 0x15803D))
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .background(
+                        liveRideActive
+                            ? Color(hex: 0x10283A)
+                            : (colorScheme == .dark ? Color(hex: 0x0D281D) : Color(hex: 0xDCFCE7)),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            liveRideActive ? Color(hex: 0x29B6F6) : Color(hex: 0x16A34A),
+                            lineWidth: 1
+                        )
+                    )
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 }
-                .buttonStyle(.borderedProminent)
-                .frame(minHeight: 44)
+                .buttonStyle(.plain)
             }
         }
     }
@@ -343,125 +469,68 @@ struct ClassicStartDock: View {
     let onOpenStartSheet: () -> Void
     let onStartImmediately: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onOpenStartSheet) {
-                HStack(spacing: 6) {
-                    Image(systemName: selectedPersona.systemImage)
-                        .font(.subheadline.weight(.semibold))
-                    Text(LocalizationHelper.localized(selectedPersona.displayName))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+        ZStack(alignment: .center) {
+            HStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    activityChip
                 }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .background(
-                    Color(uiColor: .tertiarySystemGroupedBackground),
-                    in: Capsule()
-                )
+                .frame(maxWidth: .infinity)
+                .padding(.trailing, 48)
+
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: 1)
             }
-            .buttonStyle(.plain)
-            .layoutPriority(1)
-            .accessibilityLabel(LocalizationHelper.localized(selectedPersona.displayName))
-            .accessibilityHint(LocalizationHelper.localized("Change activity"))
 
             Button(action: onStartImmediately) {
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                        .font(.subheadline.weight(.bold))
-                    Text(LocalizationHelper.localized("Start"))
-                        .font(.headline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .foregroundStyle(BrandColor.onPrimary)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(BrandColor.primaryFill, in: Capsule())
-                .contentShape(Capsule())
+                Image(systemName: "play.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: 2)
+                    .frame(width: 68, height: 68)
+                    .background(Color(hex: 0x0077B6), in: Circle())
+                    .shadow(color: Color(hex: 0x0077B6).opacity(0.32), radius: 8, y: 4)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(LocalizationHelper.localized("Start"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 28, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
-    }
-}
-
-private struct WeeklyMetricsFlowLayout: Layout {
-    let horizontalSpacing: CGFloat
-    let verticalSpacing: CGFloat
-
-    private struct Row {
-        var indices: [Int] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
+        .frame(maxWidth: .infinity, minHeight: 72)
     }
 
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        let rows = makeRows(maxWidth: maxWidth, subviews: subviews)
-        let contentWidth = rows.map(\.width).max() ?? 0
-        let contentHeight = rows.map(\.height).reduce(0, +)
-            + verticalSpacing * CGFloat(max(0, rows.count - 1))
-        return CGSize(width: proposal.width ?? contentWidth, height: contentHeight)
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        let rows = makeRows(maxWidth: bounds.width, subviews: subviews)
-        var y = bounds.minY
-        for row in rows {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y),
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(size)
+    private var activityChip: some View {
+        Button(action: onOpenStartSheet) {
+            HStack(spacing: 4) {
+                Image(systemName: selectedPersona.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(LocalizationHelper.localized(selectedPersona.displayName))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 48)
+            .background(
+                colorScheme == .dark ? Color(hex: 0x161E29) : Color.white,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                    lineWidth: 1
                 )
-                x += size.width + horizontalSpacing
-            }
-            y += row.height + verticalSpacing
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.08), radius: 6, y: 3)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
-    }
-
-    private func makeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var row = Row()
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let addWidth = row.indices.isEmpty ? size.width : horizontalSpacing + size.width
-            if !row.indices.isEmpty, row.width + addWidth > maxWidth {
-                rows.append(row)
-                row = Row()
-            }
-            row.indices.append(index)
-            row.width += row.indices.count == 1 ? size.width : horizontalSpacing + size.width
-            row.height = max(row.height, size.height)
-        }
-        if !row.indices.isEmpty { rows.append(row) }
-        return rows
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized(selectedPersona.displayName))
+        .accessibilityHint(LocalizationHelper.localized("Change activity"))
     }
 }
