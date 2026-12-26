@@ -102,6 +102,10 @@ struct HomeView: View {
     @State private var showGroupSheet = false
     @State private var selectedGroupMember: GroupWire.MemberPosition?
     @State private var explicitGroupMap = false
+    /// TASK-474 (§14.1): in a group live ride the ride camera switches between you (A) and every
+    /// rider within 3 km (B) every 5 s; the GPS button jumps to the other view.
+    @State private var groupCameraView: LiveRideGroupView = .you
+    @State private var groupCameraTaps = 0
     @State private var selectedDashboardPersona = DashboardPersonaPreference.selected()
     @State private var dashboardSelectionCameFromPicker = false
     @State private var showDashboardPersonaPicker = false
@@ -303,13 +307,15 @@ struct HomeView: View {
 
                             Button {
                                 Haptics.selection()
-                                rearmCameraFollow()
+                                tapRideLocate()
                             } label: {
-                                Image(systemName: "scope")
+                                Image(systemName: groupCameraOn && groupCameraView == .group ? "viewfinder" : "scope")
                                     .trackMeMapControlStyle()
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(LocalizationHelper.localized("Center on my location"))
+                            .accessibilityLabel(groupCameraHasGroup
+                                ? LiveRideGroupCamera.accessibilityLabel(current: groupCameraView)
+                                : LocalizationHelper.localized("Center on my location"))
 
                             // TASK-238 (iOS half, shvm 2026-08-27): no compass button here. It was the
                             // third control in this stack and duplicated MapKit's own, which this map
@@ -747,6 +753,15 @@ struct HomeView: View {
             refreshActiveMapGeometry(forceReturnFrame: false)
             updateFollowCamera()
         }
+        .task(id: groupCameraKey) {
+            // TASK-474: A, B, A, B… every 5 s while following; no one within 3 km keeps A.
+            guard groupCameraKey.running else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(LiveRideGroupCamera.switchInterval * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                switchGroupCamera(to: groupCameraHasGroup ? groupCameraView.other : .you)
+            }
+        }
         .onChange(of: trackingManager.state) { oldState, newState in
             if oldState == .idle && newState != .idle {
                 // A new/restored recording begins in follow mode. Once the
@@ -761,6 +776,7 @@ struct HomeView: View {
                 }
             } else if oldState != .idle && newState == .idle {
                 explicitGroupMap = false
+                groupCameraView = .you
                 showFullRideHudForPrimaryShare = false
                 pendingDirectShareDuration = nil
                 classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
@@ -1478,6 +1494,54 @@ struct HomeView: View {
         cameraFollowMode = false
     }
 
+    // MARK: TASK-474 group ride camera (A you / B the group within 3 km)
+
+    /// A group live ride on the ride screen. Solo rides and the flag off keep today's camera.
+    private var groupCameraOn: Bool {
+        liveRideOn && groupRide.state.isActive && trackingManager.state != .idle
+    }
+
+    private var groupCameraRiders: [CLLocationCoordinate2D] {
+        let selfUID = Auth.auth().currentUser?.uid
+        return groupRide.state.positions
+            .filter { $0.uid != selfUID }
+            .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) }
+    }
+
+    private var groupCameraHasGroup: Bool {
+        groupCameraOn && LiveRideGroupCamera.hasGroupView(you: trackingManager.points.last?.coordinate,
+                                                          riders: groupCameraRiders)
+    }
+
+    private var groupCameraKey: GroupCameraKey {
+        GroupCameraKey(running: groupCameraOn && cameraFollowMode && presentationMode == .activeTrackingMap
+                           && scenePhase == .active,
+                       taps: groupCameraTaps)
+    }
+
+    /// The ride GPS button: in a group with riders in range it jumps to the other view and
+    /// switching carries on from there (a drag paused it); otherwise today's recenter.
+    private func tapRideLocate() {
+        guard groupCameraHasGroup else {
+            groupCameraView = .you
+            rearmCameraFollow()
+            return
+        }
+        cameraFollowMode = true
+        groupCameraTaps &+= 1
+        switchGroupCamera(to: groupCameraView.other)
+    }
+
+    private func switchGroupCamera(to view: LiveRideGroupView) {
+        guard view != groupCameraView else { return }
+        groupCameraView = view
+        if reduceMotion {
+            updateFollowCamera()
+        } else {
+            withAnimation(.easeInOut(duration: 0.6)) { updateFollowCamera() }
+        }
+    }
+
     private func rearmCameraFollow() {
         cameraFollowMode = true
         hasFollowCameraPosition = false
@@ -1505,8 +1569,16 @@ struct HomeView: View {
               trackingManager.state != .idle,
               let coordinate = trackingManager.points.last?.coordinate else { return }
 
-        let span = hasFollowCameraPosition ? (mapRegion?.span ?? defaultFollowSpan) : defaultFollowSpan
-        let region = MKCoordinateRegion(center: coordinate, span: span)
+        let region: MKCoordinateRegion
+        if groupCameraOn {
+            // TASK-474: B fits you and the riders within 3 km; A is today's ride zoom on you.
+            region = (groupCameraView == .group
+                ? LiveRideGroupCamera.groupRegion(you: coordinate, riders: groupCameraRiders) : nil)
+                ?? MKCoordinateRegion(center: coordinate, span: defaultFollowSpan)
+        } else {
+            let span = hasFollowCameraPosition ? (mapRegion?.span ?? defaultFollowSpan) : defaultFollowSpan
+            region = MKCoordinateRegion(center: coordinate, span: span)
+        }
         if budget.allowHeavyAnimations {
             position = .region(region)
         } else {
@@ -4009,4 +4081,11 @@ struct RadialStartTrackingControl: View {
     private func distance(_ lhs: CGPoint, _ rhs: CGPoint) -> CGFloat {
         hypot(lhs.x - rhs.x, lhs.y - rhs.y)
     }
+}
+
+/// TASK-474: restarts the group camera's 5 s switching when it starts, stops, or a GPS tap
+/// jumps views.
+private struct GroupCameraKey: Equatable {
+    let running: Bool
+    let taps: Int
 }
