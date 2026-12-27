@@ -18,6 +18,12 @@ enum GroupEndReason: String, Codable {
 struct GroupEndNotice: Equatable, Codable {
     let reason: GroupEndReason
     let rideStillRecording: Bool
+
+    /// Product 27 Dec 07:05 (item 3): "Your ride is still recording" stops being true when that
+    /// ride ends, so that notice goes with it. Any other notice waits for OK.
+    static func afterRideEnded(_ notice: GroupEndNotice?) -> GroupEndNotice? {
+        notice?.rideStillRecording == true ? nil : notice
+    }
 }
 
 struct GroupSessionState: Equatable, Codable {

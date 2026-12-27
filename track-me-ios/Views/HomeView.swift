@@ -494,6 +494,11 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 12)
+                    .padding(.top, GroupEndNoticeLayout.topClearance(
+                        toggleShown: showsHomeToggle,
+                        idleHome: presentationMode == .idleDashboard,
+                        world: showsWorld,
+                        tryHintShown: showsTryHint))
                     .accessibilityElement(children: .combine)
                 }
 
