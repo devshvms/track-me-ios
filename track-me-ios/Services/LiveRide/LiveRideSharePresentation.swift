@@ -30,8 +30,8 @@ struct LiveRideSharePresentation: Equatable {
         let linkText: String?
         let copyLabel: String
         let shareLinkLabel: String
-        /// "Let friends join / Off means watching only": the host's, and only for a link with a
-        /// session to watch.
+        /// "Let friends join / Off means watching only": the host's, and only for a session link
+        /// with a join token (not a legacy invite, nor a watch-only share).
         let showsLetJoin: Bool
         let letJoinLabel: String
         let letJoinSubtitle: String
@@ -117,11 +117,11 @@ struct LiveRideSharePresentation: Equatable {
             let sharedLink = (shared?.isEmpty ?? true) ? nil : shared
             board = ActiveBoard(
                 title: LiveRideSheetStrings.text("liveShareTitle", localeCode: localeCode),
-                body: LiveRideSheetStrings.shareBody(effectiveActivity, localeCode: localeCode),
+                body: LiveRideSheetStrings.shareBody(effectiveActivity, link: sharedLink, localeCode: localeCode),
                 linkText: sharedLink.map(LiveRideLink.displayText(for:)),
                 copyLabel: LiveRideSheetStrings.text("liveShareCopy", localeCode: localeCode),
                 shareLinkLabel: LiveRideSheetStrings.text("liveShareLink", localeCode: localeCode),
-                showsLetJoin: isHost && (state.shareLink.flatMap(LiveRideLink.watchOnlyURL(from:)) != nil),
+                showsLetJoin: isHost && (state.shareLink.map(LiveRideLink.carriesJoinToken) ?? false),
                 letJoinLabel: LiveRideSheetStrings.text("liveShareLetJoin", localeCode: localeCode),
                 letJoinSubtitle: LiveRideSheetStrings.text("liveShareLetJoinSub", localeCode: localeCode),
                 showsNotify: isHost && autoNotifyWatchers > 0,

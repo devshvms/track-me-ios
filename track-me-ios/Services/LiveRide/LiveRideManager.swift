@@ -63,7 +63,11 @@ final class LiveRideManager {
     var allowsJoining = true
 
     /// The link to hand out now: the join link, or its watch-only form while joining is off.
-    var linkToShare: String? {
+    var linkToShare: String? { linkToShare(for: state) }
+
+    /// The same rule for `state`, such as the one a start just returned: the switch turned off
+    /// before the start decides the first link copied and shared too.
+    func linkToShare(for state: LiveRideState) -> String? {
         guard let link = state.shareLink?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty else { return nil }
         return allowsJoining ? link : (LiveRideLink.watchOnlyURL(from: link) ?? link)
     }
