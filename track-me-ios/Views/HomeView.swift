@@ -97,6 +97,8 @@ struct HomeView: View {
     @State private var liveShareSharePayload: LiveShareSharePayload?
     /// TASK-468: the share items for an open Live ride sheet, which presents them itself.
     @State private var liveRideSharePayload: ShareSheetPayload?
+    /// TASK-468 E1: "Watch-only link created" waits for the share sheet to close, which hid it.
+    @State private var pendingWatchOnlyNotice = false
     @State private var pendingAutoShareOnLinkReady: Bool = false
     @State private var isCreatingWatcherInvite: Bool = false
     @State private var showGroupSheet = false
@@ -649,6 +651,8 @@ struct HomeView: View {
         // TASK-468 (Gemini's nit): a share item left from a closed Live ride sheet must not open
         // the system share sheet the next time it shows.
         .modifier(ClearsOnDismiss(isPresented: showHomeSharing, item: $liveRideSharePayload))
+        .modifier(AfterShareSheetCloses(isClosed: liveRideSharePayload == nil && liveShareSharePayload == nil,
+                                        pending: pendingWatchOnlyNotice, action: showWatchOnlyNotice))
         .sheet(isPresented: $showGroupSheet) {
             CommunityView()
         }
@@ -1348,7 +1352,11 @@ struct HomeView: View {
                 copyLiveRideLink(started, showToast: false)
                 if watchers.uids.isEmpty { shareLiveRideLink(started) }
                 if started.groupId == nil {
-                    ToastManager.shared.show(message: LiveRideStrings.text("liveRideWatchOnlyNotice") ?? "", style: .info)
+                    if liveRideSharePayload != nil || liveShareSharePayload != nil {
+                        pendingWatchOnlyNotice = true
+                    } else {
+                        showWatchOnlyNotice()
+                    }
                 }
             case .failure(let error):
                 ToastManager.shared.show(
@@ -1357,6 +1365,11 @@ struct HomeView: View {
                 )
             }
         }
+    }
+
+    private func showWatchOnlyNotice() {
+        pendingWatchOnlyNotice = false
+        ToastManager.shared.show(message: LiveRideStrings.text("liveRideWatchOnlyNotice") ?? "", style: .info)
     }
 
     private func shareLiveRideLink(_ state: LiveRideState? = nil) {
@@ -2376,6 +2389,19 @@ private struct TrackMeMapControlModifier: ViewModifier {
 
 /// Clears `item` when `isPresented` turns false. A typed modifier, not an inline `onChange`, so
 /// HomeView's long modifier chain stays within the type checker's limit.
+/// TASK-468 E1: runs `action` once the share sheet closes while something waits for it.
+private struct AfterShareSheetCloses: ViewModifier {
+    let isClosed: Bool
+    let pending: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isClosed) { _, closed in
+            if closed && pending { action() }
+        }
+    }
+}
+
 private struct ClearsOnDismiss<Item>: ViewModifier {
     let isPresented: Bool
     @Binding var item: Item?
