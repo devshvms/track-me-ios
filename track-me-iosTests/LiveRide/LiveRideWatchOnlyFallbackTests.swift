@@ -99,4 +99,71 @@ final class LiveRideWatchOnlyFallbackTests: XCTestCase {
         XCTAssertNil(merged.groupId)
         XCTAssertEqual(merged.watchersCount, 1)
     }
+
+    // MARK: Product's watch-only copy (27 Dec 08:06)
+
+    func testTheWatchOnlyTextsAreProductsWordForWordInEveryLanguage() {
+        let body: [String: String] = [
+            "en": "Anyone with the link can watch you on a map.",
+            "es": "Cualquiera con el enlace puede verte en un mapa.",
+            "fr": "Toute personne ayant le lien peut vous suivre sur une carte.",
+            "de": "Alle mit dem Link sehen dich auf einer Karte.",
+            "hi": "लिंक वाला कोई भी आपको मैप पर देख सकता है।",
+            "ja": "リンクを知っている人は誰でも地図であなたを見られます。",
+            "zh-Hans": "任何拥有链接的人都可以在地图上看到你。",
+        ]
+        let message: [String: String] = [
+            "en": "Watch me live on the map: %1$@",
+            "es": "Sígueme en vivo en el mapa: %1$@",
+            "fr": "Suivez-moi en direct sur la carte : %1$@",
+            "de": "Verfolge mich live auf der Karte: %1$@",
+            "hi": "मुझे मैप पर लाइव देखें: %1$@",
+            "ja": "地図でライブ中の私を見てね：%1$@",
+            "zh-Hans": "在地图上实时看我的位置：%1$@",
+        ]
+        for (language, text) in body {
+            XCTAssertEqual(LiveRideSheetStrings.text("liveShareBodyWatchOnly", localeCode: language), text, language)
+        }
+        for (language, text) in message {
+            XCTAssertEqual(LiveRideSheetStrings.text("liveShareMessageWatchOnly", localeCode: language), text, language)
+        }
+    }
+
+    func testOnlyASessionLinkWithoutATokenIsWatchOnly() {
+        XCTAssertTrue(LiveRideLink.isWatchOnly("https://trackme.shvms.in/live/sess_1"))
+        XCTAssertFalse(LiveRideLink.isWatchOnly("https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv"))
+        XCTAssertFalse(LiveRideLink.isWatchOnly("https://trackme.shvms.in/g/#AbCdEfGhIjKlMnOpQrStUv"), "a legacy invite can be joined")
+    }
+
+    func testAWatchOnlyLinkIsSharedWithTheWatchOnlyMessage() {
+        let watchOnly = "https://trackme.shvms.in/live/sess_1"
+        XCTAssertEqual(LiveRideSheetStrings.shareMessage(.walk, link: watchOnly, localeCode: "en"),
+                       "Watch me live on the map: https://trackme.shvms.in/live/sess_1")
+        XCTAssertEqual(LiveRideSheetStrings.shareMessage(.walk, link: watchOnly, localeCode: "de"),
+                       "Verfolge mich live auf der Karte: https://trackme.shvms.in/live/sess_1")
+        let joinable = "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv"
+        XCTAssertEqual(LiveRideSheetStrings.shareMessage(.walk, link: joinable, localeCode: "en"),
+                       "Join or watch my live walk on TrackMe: \(joinable)")
+    }
+
+    func testTheBoardNeverSaysFriendsCanJoinAWatchOnlyLink() throws {
+        func board(link: String, linkToShare: String? = nil) throws -> LiveRideSharePresentation.ActiveBoard {
+            var state = LiveRideState()
+            state.status = .active
+            state.role = .host
+            state.sessionId = "sess_1"
+            state.activity = .walk
+            state.shareLink = link
+            return try XCTUnwrap(LiveRideSharePresentation(
+                state: state, activity: .walk, isAuthenticated: true, isRecordingActive: true,
+                offersRideWithoutLive: false, shareLiveEnabled: true, linkToShare: linkToShare, localeCode: "en").board)
+        }
+        let watchOnlyBody = "Anyone with the link can watch you on a map."
+        XCTAssertEqual(try board(link: "https://trackme.shvms.in/live/sess_1").body, watchOnlyBody, "a server without Live ride")
+        XCTAssertEqual(try board(link: "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv",
+                                 linkToShare: "https://trackme.shvms.in/live/sess_1").body,
+                       watchOnlyBody, "Let friends join off")
+        XCTAssertEqual(try board(link: "https://trackme.shvms.in/live/sess_1#AbCdEfGhIjKlMnOpQrStUv").body,
+                       "Anyone with the link can watch you on a map. Friends with TrackMe can also join and walk with you.")
+    }
 }

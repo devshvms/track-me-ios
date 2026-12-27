@@ -12,7 +12,7 @@ final class LiveRideSheetStringsTests: XCTestCase {
     }
 
     func testEveryKeyIsInTheCatalogInEveryLanguage() {
-        XCTAssertEqual(allKeys.count, 42, "STRINGS_1.9.8_LIVE_RIDE.md, with liveShareManageWatchers (09:15)")
+        XCTAssertEqual(allKeys.count, 44, "STRINGS_1.9.8_LIVE_RIDE.md, with liveShareManageWatchers (09:15) and the watch-only pair (27 Dec 08:06)")
         for key in allKeys {
             for language in languages {
                 // A key missing from the catalog comes back as itself.

@@ -82,6 +82,12 @@ enum LiveRideLink {
         return !(parts.fragment ?? "").isEmpty || !(parts.query ?? "").isEmpty
     }
 
+    /// A session link without a join token (`/live/<sessionId>`): "Let friends join" off, or a
+    /// watch-only share (TASK-468 E1). A legacy `/g/#<token>` invite is not one.
+    static func isWatchOnly(_ link: String) -> Bool {
+        watchOnlyURL(from: link) != nil && !carriesJoinToken(link)
+    }
+
     /// The link as the share board shows it: host and path, no scheme and no token
     /// ("trackme.shvms.in/live/8f3k2q").
     static func displayText(for link: String) -> String {

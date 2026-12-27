@@ -117,7 +117,7 @@ struct LiveRideSharePresentation: Equatable {
             let sharedLink = (shared?.isEmpty ?? true) ? nil : shared
             board = ActiveBoard(
                 title: LiveRideSheetStrings.text("liveShareTitle", localeCode: localeCode),
-                body: LiveRideSheetStrings.shareBody(effectiveActivity, localeCode: localeCode),
+                body: LiveRideSheetStrings.shareBody(effectiveActivity, link: sharedLink, localeCode: localeCode),
                 linkText: sharedLink.map(LiveRideLink.displayText(for:)),
                 copyLabel: LiveRideSheetStrings.text("liveShareCopy", localeCode: localeCode),
                 shareLinkLabel: LiveRideSheetStrings.text("liveShareLink", localeCode: localeCode),

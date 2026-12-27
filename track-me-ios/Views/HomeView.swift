@@ -1376,7 +1376,7 @@ struct HomeView: View {
         let current = state ?? LiveRideManager.shared.state
         // From the sheet, the link "Let friends join" decides; right after a start, the new join link.
         guard let link = state == nil ? LiveRideManager.shared.linkToShare : current.shareLink, !link.isEmpty else { return }
-        let message = LiveRideStrings.format("liveRideShareMessage", LiveRideStrings.liveNoun(current.activity), link) ?? link
+        let message = LiveRideSheetStrings.shareMessage(current.activity, link: link)
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
         presentShareItems([message])
