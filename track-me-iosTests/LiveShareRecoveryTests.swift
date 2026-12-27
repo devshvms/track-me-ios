@@ -110,23 +110,46 @@ final class LiveShareRecoveryTests: XCTestCase {
         XCTAssertEqual(relay.sent.map(\.sessionId), ["sess_1"])
     }
 
-    func testAnUnansweredStopIsRetriedWithBackoffAndKeptForTheNextLaunch() async {
+    func testAnUnansweredStopIsTriedEvery30SecondsUntilConfirmed() async {
         let store = InMemoryLiveShareSessionStore()
-        let relay = Relay([])
+        let relay = Relay([nil, nil, 503, nil, nil, nil, nil, 200])
         var waits: [TimeInterval] = []
         let queue = PendingLiveShareStopQueue(store: store, send: { relay.send($0, $1) }, sleep: { waits.append($0) })
         queue.enqueue(stop())
         await queue.settle()
-        XCTAssertEqual(waits, [2, 4, 8, 15, 30])
-        XCTAssertEqual(relay.sent.count, 6)
-        XCTAssertEqual(store.pendingStops, [stop()], "kept: launch and the foreground send it again")
-        XCTAssertFalse(queue.isRunning)
-
-        relay.answers = [503, 200]
-        queue.kick()
-        await queue.settle()
+        XCTAssertEqual(waits, [2, 4, 8, 15, 30, 30, 30], "as Android #105: no giving up while the app runs")
+        XCTAssertEqual(relay.sent.count, 8)
         XCTAssertEqual(store.pendingStops, [])
-        XCTAssertEqual(waits, [2, 4, 8, 15, 30, 2])
+        XCTAssertFalse(queue.isRunning)
+    }
+
+    func testAStopNeverAnsweredIsDroppedOnceADayOld() async {
+        let store = InMemoryLiveShareSessionStore()
+        let relay = Relay([])
+        var clock = now
+        let queue = PendingLiveShareStopQueue(store: store, send: { relay.send($0, $1) },
+                                              sleep: { _ in clock = clock.addingTimeInterval(25 * 3600) },
+                                              now: { clock })
+        queue.enqueue(stop(queuedAt: now))
+        await queue.settle()
+        XCTAssertEqual(relay.sent.count, 1)
+        XCTAssertEqual(store.pendingStops, [], "the loop ends instead of trying for good")
+        XCTAssertFalse(queue.isRunning)
+    }
+
+    func testAKickWakesTheWaitInsteadOfLettingItRunOut() async {
+        let store = InMemoryLiveShareSessionStore()
+        let relay = Relay([nil, 200])
+        let queue = PendingLiveShareStopQueue(store: store, send: { relay.send($0, $1) },
+                                              sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 10_000_000_000)) })
+        queue.enqueue(stop())
+        while relay.sent.isEmpty { await Task.yield() }
+        let kickedAt = Date()
+        queue.kick()  // what a return to the foreground does
+        await queue.settle()
+        XCTAssertLessThan(Date().timeIntervalSince(kickedAt), 5, "sent at once, not after the wait (20 s here)")
+        XCTAssertEqual(relay.sent.count, 2)
+        XCTAssertEqual(store.pendingStops, [])
     }
 
     func testARejectedTokenIsRefreshedOnce() async {
@@ -201,7 +224,7 @@ final class LiveShareRecoveryTests: XCTestCase {
     func testStoppingStoresTheStopBeforeForgettingTheSession() async {
         let store = InMemoryLiveShareSessionStore()
         store.active = stored()
-        let relay = Relay([])
+        let relay = Relay([nil, 200])
         let sharing = manager(store, relay)
         sharing.restoreAfterLaunch(rideResumed: true, now: now)
         sharing.stopSession(reason: "Ride ended successfully.", distanceKm: 4.2)
@@ -210,15 +233,19 @@ final class LiveShareRecoveryTests: XCTestCase {
         XCTAssertEqual(store.pendingStops.first?.stopKind, "rider_confirmed")
         XCTAssertEqual(store.pendingStops.first?.notifyWatchersOnEnd, true)
         XCTAssertEqual(store.pendingStops.first?.distanceKm, 4.2)
+        let leftByAKillNow = store.pendingStops
         await sharing.stopQueue.settle()
-        XCTAssertEqual(store.pendingStops.map(\.sessionId), ["sess_1"], "offline: still there for the next launch")
+        XCTAssertEqual(relay.sent.count, 2, "unanswered, then sent again")
+        XCTAssertEqual(store.pendingStops, [])
 
-        // Next launch, back online: the stop goes and the share doesn't come back.
-        let relaunched = manager(store, Relay([200]))
+        // Killed before any answer: the next launch sends it, and the share doesn't come back.
+        let afterKill = InMemoryLiveShareSessionStore()
+        afterKill.pendingStops = leftByAKillNow
+        let relaunched = manager(afterKill, Relay([200]))
         relaunched.restoreAfterLaunch(rideResumed: true, now: now)
         XCTAssertFalse(relaunched.isActive)
         await relaunched.stopQueue.settle()
-        XCTAssertEqual(store.pendingStops, [])
+        XCTAssertEqual(afterKill.pendingStops, [])
     }
 }
 

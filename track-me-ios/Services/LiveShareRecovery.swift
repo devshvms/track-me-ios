@@ -155,11 +155,17 @@ final class InMemoryLiveShareSessionStore: LiveShareSessionStoring {
     func savePendingStops(_ stops: [PendingLiveShareStop]) { pendingStops = stops }
 }
 
-/// Sends the stored stops until the relay confirms each one. A pass runs right away, then after
-/// 2, 4, 8, 15 and 30 seconds while any is left; launch and every return to the foreground start
-/// it again.
+/// Sends the stored stops until the relay confirms each one, as Android #105 does: a pass runs right
+/// away, then after 2, 4, 8 and 15 seconds, then every 30 seconds for as long as any is left (a stop
+/// a day old is dropped). Launch, a new stop and every return to the foreground send again at once,
+/// waking the wait.
 final class PendingLiveShareStopQueue {
     static let backoffSeconds: [TimeInterval] = [2, 4, 8, 15, 30]
+
+    /// The wait after the given failed pass: the schedule, then its last step for good.
+    static func retryDelay(afterAttempt attempt: Int) -> TimeInterval {
+        backoffSeconds[min(attempt, backoffSeconds.count - 1)]
+    }
 
     /// Sends one stop: the HTTP status, or nil when there was no answer (or no signed-in user).
     typealias Send = (_ stop: PendingLiveShareStop, _ forceRefreshToken: Bool) async -> Int?
@@ -167,15 +173,19 @@ final class PendingLiveShareStopQueue {
     private let store: LiveShareSessionStoring
     private let send: Send
     private let sleep: (TimeInterval) async -> Void
+    private let now: () -> Date
     private var loop: Task<Void, Never>?
+    private var waiting: Task<Void, Never>?
     private var needsAnotherRun = false
     private var foregroundObserver: NSObjectProtocol?
 
     init(store: LiveShareSessionStoring, send: @escaping Send,
-         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+         now: @escaping () -> Date = Date.init) {
         self.store = store
         self.send = send
         self.sleep = sleep
+        self.now = now
     }
 
     var isRunning: Bool { loop != nil }
@@ -189,9 +199,10 @@ final class PendingLiveShareStopQueue {
     func kick() {
         if loop != nil {
             needsAnotherRun = true
+            waiting?.cancel()
             return
         }
-        let stops = LiveShareRecovery.pruned(store.loadPendingStops(), now: Date())
+        let stops = LiveShareRecovery.pruned(store.loadPendingStops(), now: now())
         store.savePendingStops(stops)
         guard !stops.isEmpty else { return }
         loop = Task { [weak self] in
@@ -231,20 +242,43 @@ final class PendingLiveShareStopQueue {
         return LiveShareRecovery.outcome(statusCode: await send(stop, true), alreadyRefreshed: true)
     }
 
-    /// Sends every stored stop once, refreshing the token once on a rejection. True when none is left.
+    /// Sends every stored stop once, refreshing the token once on a rejection, after dropping any a
+    /// day old. True when none is left.
     @discardableResult
     func sendAll() async -> Bool {
-        for stop in store.loadPendingStops() where await outcome(of: stop) == .confirmed {
+        let stops = LiveShareRecovery.pruned(store.loadPendingStops(), now: now())
+        store.savePendingStops(stops)
+        for stop in stops where await outcome(of: stop) == .confirmed {
             store.removePendingStop(sessionId: stop.sessionId)
         }
         return store.loadPendingStops().isEmpty
     }
 
     private func run() async {
-        if await sendAll() { return }
-        for delay in Self.backoffSeconds {
-            await sleep(delay)
+        var attempt = 0
+        while true {
             if await sendAll() { return }
+            if needsAnotherRun {
+                // Kicked while sending (a new stop, launch, the foreground): go again now.
+                needsAnotherRun = false
+                attempt = 0
+                continue
+            }
+            await wait(Self.retryDelay(afterAttempt: attempt))
+            attempt += 1
+            if needsAnotherRun {
+                // Kicked while waiting: the wait ended early and the next pass is now.
+                needsAnotherRun = false
+                attempt = 0
+            }
         }
+    }
+
+    /// A wait that `kick()` can end early; a send already under way is never cut short.
+    private func wait(_ seconds: TimeInterval) async {
+        let sleeping = Task { await self.sleep(seconds) }
+        waiting = sleeping
+        await sleeping.value
+        waiting = nil
     }
 }
