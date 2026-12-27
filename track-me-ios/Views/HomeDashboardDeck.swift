@@ -233,7 +233,9 @@ struct HomeDashboardDeck: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, classicLayoutOn ? 8 + topBarClearance : 16 + topBarClearance)
+            // Classic's first card sits 12 pt under the status bar or the switch (Product 27 Dec,
+            // Android #111's 12 dp).
+            .padding(.top, classicLayoutOn ? 12 + topBarClearance : 16 + topBarClearance)
             // Classic places floating Play + activity chip below the cards; the radial launcher +
             // mode strip sit over the legacy list bottom.
             .padding(.bottom, classicLayoutOn ? 110 : 340)
