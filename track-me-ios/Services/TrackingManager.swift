@@ -1136,6 +1136,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         }
         let finalDistanceMeters = totalDistance
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         rideStartTime = nil
         gpsAccuracyMeters = nil
         elapsedDurationInMillis = 0
@@ -1311,6 +1312,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         liveShareIntervalTracker.clear()
         DataRepository.shared.deleteRide(rideId: id)
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         GroupRideManager.shared.refreshLocationSource()
         points.removeAll(keepingCapacity: false)
         currentSpeed = 0
@@ -1374,6 +1376,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             DataRepository.shared.deleteRide(rideId: id)
         }
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         points.removeAll(keepingCapacity: false)
         currentSpeed = 0
         totalDistance = 0
@@ -2019,6 +2022,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
         let finalDistanceMeters = totalDistance
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         rideStartTime = nil
         gpsAccuracyMeters = nil
         elapsedDurationInMillis = 0

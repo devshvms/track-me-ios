@@ -20,6 +20,8 @@ enum LiveRideSheetStrings {
         "liveJoinTitleNoNameWalk", "liveJoinTitleNoNameRun", "liveJoinTitleNoNameRide", "liveJoinTitleNoNameDrive",
         "liveJoinWatch", "liveJoinWalk", "liveJoinRun", "liveJoinRide", "liveJoinDrive",
         "liveJoinNote", "liveJoinWatchOnly", "liveJoinEnded",
+        // Product 27 Dec 08:06: a watch-only share never says friends can join.
+        "liveShareBodyWatchOnly", "liveShareMessageWatchOnly",
     ]
 
     static let pluralIds: [String] = [
@@ -64,6 +66,23 @@ enum LiveRideSheetStrings {
     /// "Anyone with the link can watch you… join and ride with you."
     static func shareBody(_ activity: LiveRideActivity, localeCode: String? = nil) -> String {
         text("liveShareBody\(family(activity))", localeCode: localeCode)
+    }
+
+    /// The board's body for the link being handed out (Product, 27 Dec 08:06): "Anyone with the
+    /// link can watch you on a map." alone for a watch-only link.
+    static func shareBody(_ activity: LiveRideActivity, link: String?, localeCode: String? = nil) -> String {
+        if let link, LiveRideLink.isWatchOnly(link) { return text("liveShareBodyWatchOnly", localeCode: localeCode) }
+        return shareBody(activity, localeCode: localeCode)
+    }
+
+    /// The message shared with the link: "Join or watch my live ride on TrackMe: <link>", or
+    /// "Watch me live on the map: <link>" for a watch-only link (Product, 27 Dec 08:06).
+    static func shareMessage(_ activity: LiveRideActivity, link: String, localeCode: String? = nil) -> String {
+        if LiveRideLink.isWatchOnly(link) {
+            return String(format: text("liveShareMessageWatchOnly", localeCode: localeCode), link)
+        }
+        return LiveRideStrings.format("liveRideShareMessage", localeCode: localeCode,
+                                      LiveRideStrings.liveNoun(activity, localeCode: localeCode), link) ?? link
     }
 
     /// "Neha's live ride", or "Live ride" when the session carries no first name.

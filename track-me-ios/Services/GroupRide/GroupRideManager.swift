@@ -622,6 +622,11 @@ final class GroupRideManager {
         endNotice = nil
     }
 
+    /// The recording this phone had ended (`TrackingManager` cleared its ride).
+    func rideEnded() {
+        endNotice = GroupEndNotice.afterRideEnded(endNotice)
+    }
+
     func setStatus(_ status: RiderStatus) throws {
         guard state.isActive else { throw GroupWire.Error.missingField("activeGroup") }
         if state.selfStatus?.raw == status.raw, !state.isClearingStatus { return }

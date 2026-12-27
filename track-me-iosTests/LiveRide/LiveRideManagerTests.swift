@@ -101,9 +101,11 @@ final class LiveRideManagerTests: XCTestCase {
         // As on Android: the setup screen's switch decides the first link handed out.
         let manager = makeManager()
         manager.allowsJoining = false
-        _ = try await manager.startAsHost(LiveRideHostRequest(activity: .walk, durationMinutes: 60), source: .startSheet).get()
+        let started = try await manager.startAsHost(LiveRideHostRequest(activity: .walk, durationMinutes: 60), source: .startSheet).get()
         XCTAssertFalse(manager.allowsJoining)
         XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1")
+        XCTAssertEqual(manager.linkToShare(for: started), "https://trackme.shvms.in/live/sess_1",
+                       "the link copied and shared right after the start has no join token either")
     }
 
     func testTheWatchOnlyLinkDropsTheTokenAndALegacyInviteHasNone() {
