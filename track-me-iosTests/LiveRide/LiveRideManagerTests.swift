@@ -287,4 +287,44 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertTrue(manager.allowsJoining)
         XCTAssertEqual(manager.state, LiveRideState())
     }
+
+    // MARK: A restored session that ends without Stop sharing (Round 3, 27 Dec)
+
+    func testARestoredHostWhoseRideEndsStartsTheNextRideWithJoiningOn() {
+        // The rider stops the ride, or its time runs out: the relays end on their own, and
+        // `relaysEnded` only sees sessions started in this launch.
+        let endings: [(String, LiveShareSnapshot, GroupEndNotice?)] = [
+            ("ride stopped", LiveShareSnapshot(isActive: false, sessionId: "sess_1", allowsJoining: true), nil),
+            ("time ran out", LiveShareSnapshot(isActive: false, isExpired: true, sessionId: "sess_1", allowsJoining: true),
+             GroupEndNotice(reason: .expired, rideStillRecording: false)),
+        ]
+        for (ending, endedShare, endNotice) in endings {
+            restoredHostRelays(allowsJoining: false)
+            notice = nil
+            let manager = makeManager()
+            var kept: [Bool] = []
+            manager.onAllowsJoiningChanged = { kept.append($0) }
+            XCTAssertFalse(manager.allowsJoining, ending)
+
+            share = endedShare
+            group = GroupSessionState()
+            notice = endNotice
+            manager.relaysChanged()
+            XCTAssertEqual(manager.state.status, .idle, ending)
+            XCTAssertTrue(manager.allowsJoining, "\(ending): on again for the next ride")
+            XCTAssertEqual(kept, [true], "\(ending): the live share kept in step")
+            XCTAssertNil(manager.linkToShare, ending)
+        }
+    }
+
+    func testARestoredHostStillSharingKeepsJoiningOffAsTheRelaysMove() {
+        restoredHostRelays(allowsJoining: false)
+        let manager = makeManager()
+        share.activeViewers = 3
+        group = liveGroup(riders: 2, leader: true)
+        group.inviteToken = token
+        manager.relaysChanged()
+        XCTAssertTrue(manager.state.isActive)
+        XCTAssertFalse(manager.allowsJoining, "only the session's end turns it back on")
+    }
 }

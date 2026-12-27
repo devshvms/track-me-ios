@@ -105,6 +105,11 @@ final class LiveRideManager {
             allowsJoining = true
             let reason = LiveRideMerge.leaveReason(local: ended, liveShare: share, endNotice: notice, now: nowMillis())
             report(LiveRideTelemetry.left(reason: reason, counts: LiveRideCounts(riders: ended.ridersCount, watchers: ended.watchersCount)))
+        } else if local.role == .none, state.isActive, merged.status == .idle {
+            // A session restored after a relaunch has no local copy, so it never reads as ended
+            // above when its ride stops, its time runs out or the host ends it. Its "Let friends
+            // join" ends with it all the same: the next ride starts with joining on.
+            allowsJoining = true
         }
         if local.role == .none, merged.isActive, merged.role == .host, !state.isActive {
             // Restored after a relaunch: the host's own choice, not the default.
