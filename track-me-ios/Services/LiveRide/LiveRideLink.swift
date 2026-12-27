@@ -74,6 +74,14 @@ enum LiveRideLink {
         return parts.string
     }
 
+    /// True for a session link with a join token (`/live/<sessionId>#<token>`). A watch-only
+    /// session's own link (`/live/<sessionId>`, TASK-468 E1) has no joining to turn on.
+    static func carriesJoinToken(_ link: String) -> Bool {
+        guard let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.path.hasPrefix("/live/"), parts.path.count > "/live/".count else { return false }
+        return !(parts.fragment ?? "").isEmpty || !(parts.query ?? "").isEmpty
+    }
+
     /// The link as the share board shows it: host and path, no scheme and no token
     /// ("trackme.shvms.in/live/8f3k2q").
     static func displayText(for link: String) -> String {

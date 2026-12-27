@@ -19,6 +19,9 @@ enum LiveShareStartError: Error, Equatable {
     case transport
     case invalidResponse
     case http(statusCode: Int, retryAfterSeconds: TimeInterval?)
+    /// TASK-468 E1: a paired start the relay refused because its Live ride switch is off
+    /// (`409 LIVE_RIDE_DISABLED`). The caller starts a plain live share instead, so no error shows.
+    case liveRideDisabled
 }
 
 @Observable
@@ -165,6 +168,14 @@ class LiveSharingManager {
               !groupId.isEmpty else { return nil }
         let code = (json["joinCode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (groupId, (code?.isEmpty ?? true) ? nil : code)
+    }
+
+    /// TASK-467: the relay's answer to a paired start while its Live ride switch is off,
+    /// `409 {"code":"LIVE_RIDE_DISABLED"}`. Other 409s (a token or code collision) are not it.
+    static func isLiveRideDisabled(statusCode: Int, data: Data) -> Bool {
+        guard statusCode == 409,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return json["code"] as? String == "LIVE_RIDE_DISABLED"
     }
 
     static func buildStopRequestBody(
@@ -426,9 +437,14 @@ class LiveSharingManager {
                         return raw.doubleValue
                     }()
                     let retryAfter = headerRetryAfter ?? bodyRetryAfter
+                    let liveRideDisabled = liveRide != nil && Self.isLiveRideDisabled(statusCode: statusCode, data: data)
                     DispatchQueue.main.async {
                         self.isStarting = false
                         self.isLiveSharePrimary = false
+                        if liveRideDisabled {
+                            completion?(.failure(.liveRideDisabled))
+                            return
+                        }
                         if statusCode == 401 || statusCode == 403 || statusCode == 429 {
                             ToastManager.shared.show(
                                 message: LiveShareError.message(
