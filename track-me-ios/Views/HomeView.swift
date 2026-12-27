@@ -1374,8 +1374,8 @@ struct HomeView: View {
 
     private func shareLiveRideLink(_ state: LiveRideState? = nil) {
         let current = state ?? LiveRideManager.shared.state
-        // From the sheet, the link "Let friends join" decides; right after a start, the new join link.
-        guard let link = state == nil ? LiveRideManager.shared.linkToShare : current.shareLink, !link.isEmpty else { return }
+        // "Let friends join" decides, from the sheet and right after a start alike.
+        guard let link = LiveRideManager.shared.linkToShare(for: current), !link.isEmpty else { return }
         let message = LiveRideSheetStrings.shareMessage(current.activity, link: link)
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
@@ -1384,7 +1384,7 @@ struct HomeView: View {
 
     private func copyLiveRideLink(_ state: LiveRideState? = nil, showToast: Bool = true) {
         let current = state ?? LiveRideManager.shared.state
-        guard let link = state == nil ? LiveRideManager.shared.linkToShare : current.shareLink, !link.isEmpty else { return }
+        guard let link = LiveRideManager.shared.linkToShare(for: current), !link.isEmpty else { return }
         UIPasteboard.general.string = link
         TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
             target: .copy, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
