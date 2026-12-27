@@ -112,8 +112,13 @@ final class WorldHudTests: XCTestCase {
 
     func testRenderedHudForVisualReview() throws {
         // The desert one also shows TASK-458's new-postcard dot on the level badge.
+        // TASK-468: "hud-en-live-invite" shows a watcher's Live ride card under the top row (GamifiedLive.jpg).
         for (name, minutes, lang, newPostcard) in [("hud-en-day0", 0.0, "en", false), ("hud-de-desert-new-postcard", 2600.0, "de", true),
-                                                   ("hud-hi-summit", 9000.0, "hi", false)] {
+                                                   ("hud-hi-summit", 9000.0, "hi", false), ("hud-en-live-invite", 0.0, "en", false)] {
+            let liveInvite = name == "hud-en-live-invite"
+                ? WatcherInboxInvite(sessionId: "sess_1", shareUrl: "https://trackme.shvms.in/live/sess_1",
+                                     riderName: "Asha", startedAt: nil, expiresAt: nil)
+                : nil
             // The cards come from the app's own code in each language; the recap card (English
             // sample text, not wired on Home yet) shows only in the English render.
             let cards = try homeCards(lang)
@@ -121,11 +126,12 @@ final class WorldHudTests: XCTestCase {
                 content: content(minutes, week: (1, 3), lang: lang),
                 lastTrip: cards.lastTrip,
                 weekLines: cards.weekLines,
-                topCard: lang == "en"
+                topCard: lang == "en" && liveInvite == nil
                     ? WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
                                    actionTitle: "Watch", accessibilityLabel: "Your December recap is ready")
                     : nil,
                 hasNewPostcard: newPostcard,
+                liveInvite: liveInvite,
                 toggle: {
                     HStack(spacing: 4) {
                         Text(verbatim: "2026").padding(.horizontal, 16).frame(minHeight: 44)

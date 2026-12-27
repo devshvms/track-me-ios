@@ -129,6 +129,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
     var postcardTargets: [String] = []
     var hasNewPostcard = false
     @State private var attemptedPostcards: Set<String> = []
+    var liveInvite: WatcherInboxInvite?
+    var onWatchLiveInvite: (WatcherInboxInvite) -> Void
     @ViewBuilder let toggle: () -> Toggle
     @ViewBuilder let activityChip: () -> ActivityChip
     @ViewBuilder let startControl: () -> StartControl
@@ -138,6 +140,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
          actions: WorldHudActions,
          postcardTargets: [String] = [],
          hasNewPostcard: Bool = false,
+         liveInvite: WatcherInboxInvite? = nil,
+         onWatchLiveInvite: @escaping (WatcherInboxInvite) -> Void = { _ in },
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
@@ -146,6 +150,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
         self.actions = actions
         self.postcardTargets = postcardTargets
         self.hasNewPostcard = hasNewPostcard
+        self.liveInvite = liveInvite
+        self.onWatchLiveInvite = onWatchLiveInvite
         self.toggle = toggle
         self.activityChip = activityChip
         self.startControl = startControl
@@ -167,6 +173,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
                 topCard: model.topCard,
                 actions: actions,
                 hasNewPostcard: hasNewPostcard,
+                liveInvite: liveInvite,
+                onWatchLiveInvite: onWatchLiveInvite,
                 toggle: toggle,
                 activityChip: activityChip,
                 startControl: startControl

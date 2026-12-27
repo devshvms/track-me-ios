@@ -175,7 +175,8 @@ struct HomeView: View {
                                   trackingIdle: trackingManager.state == .idle,
                                   worldAvailable: Self.worldCatalog != nil,
                                   standbyActive: trackingManager.isStandbyActive,
-                                  watcherInvite: trustedWatchers.inboxInvite != nil)
+                                  watcherInvite: trustedWatchers.inboxInvite != nil,
+                                  liveRideOn: liveRideOn)
     }
 
     private var showsTryHint: Bool {
@@ -330,6 +331,8 @@ struct HomeView: View {
                                               openSettings: { worldScreen = .settings }),
                 postcardTargets: worldPostcardTargets,
                 hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
+                liveInvite: liveRideOn ? trustedWatchers.inboxInvite : nil,
+                onWatchLiveInvite: watchLiveInvite,
                 toggle: { homeViewToggle },
                 activityChip: { worldActivityChip },
                 startControl: { worldStartButton }
@@ -1207,12 +1210,7 @@ struct HomeView: View {
                 autoTripChainingTipDismissed = true
             },
             watcherInboxInvite: trustedWatchers.inboxInvite,
-            onWatchLiveInvite: { invite in
-                TelemetryManager.shared.trackWatcherPushOpened()
-                let resolvedId = URL(string: invite.shareUrl).flatMap(LiveShareLink.parseSessionURL)
-                    ?? invite.sessionId
-                activeViewerSession = LiveViewerSessionItem(id: resolvedId)
-            },
+            onWatchLiveInvite: watchLiveInvite,
             trustedWatcherCount: trustedWatchers.watchers.count,
             onManageWatchers: { showHomeSharing = true },
             onShareEarlyRoute: { rideId in
@@ -1229,7 +1227,9 @@ struct HomeView: View {
             liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
             // The pill (54), plus the "Try the 2027 home" bubble (32 + 6) while it shows, so the
             // bubble covers no card (Product 26 Dec 16:07).
-            topBarClearance: showsHomeToggle ? (showsTryHint ? 54 + 38 : 54) : 0,
+            // The switch's bottom edge: 8 pt from the top plus its 44 pt height (38 pt segments,
+            // 3 pt padding each side), so Classic's first card sits 12 pt under it (Product 27 Dec).
+            topBarClearance: showsHomeToggle ? (showsTryHint ? 52 + 38 : 52) : 0,
             onSelectWeekGoal: { nextGoal in
                 let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
                 classicWeekGoal = saved
@@ -1247,6 +1247,14 @@ struct HomeView: View {
 
     /// Whether Live ride replaces Live sharing and Ride together here (`rx_live_ride` and the iOS screens).
     private var liveRideOn: Bool { LiveRideAvailability.isOn() }
+
+    /// Opens the live viewer from a watcher's invitation, on the deck and on the World alike.
+    private func watchLiveInvite(_ invite: WatcherInboxInvite) {
+        TelemetryManager.shared.trackWatcherPushOpened()
+        let resolvedId = URL(string: invite.shareUrl).flatMap(LiveShareLink.parseSessionURL)
+            ?? invite.sessionId
+        activeViewerSession = LiveViewerSessionItem(id: resolvedId)
+    }
 
     /// The group pill opens Live ride's share sheet with Live ride on (Android's GroupPresenceHost),
     /// and the Community sheet otherwise.

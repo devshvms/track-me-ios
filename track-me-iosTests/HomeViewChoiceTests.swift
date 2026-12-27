@@ -276,4 +276,21 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertFalse(HomeViewChoice.showsWorld(gamified: true, idleDashboard: true, trackingIdle: true, worldAvailable: false,
                                                  standbyActive: false, watcherInvite: false))
     }
+
+    /// Product 27 Dec 21:50 (Android #111/#113): with `rx_live_ride` on, an invitation no longer sends
+    /// the rider off 2027; the World shows the Live ride card. With it off, the deck's plain banner.
+    func testAnInvitationKeepsTheWorldOnlyWhileLiveRideIsOn() {
+        func shows(invite: Bool, liveRideOn: Bool, standby: Bool = false) -> Bool {
+            HomeViewChoice.showsWorld(gamified: true, idleDashboard: true, trackingIdle: true, worldAvailable: true,
+                                      standbyActive: standby, watcherInvite: invite, liveRideOn: liveRideOn)
+        }
+        XCTAssertTrue(shows(invite: true, liveRideOn: true), "the World shows the Live ride card")
+        XCTAssertFalse(shows(invite: true, liveRideOn: false), "flag off: fail closed to the deck, as 1.9.7")
+        XCTAssertTrue(shows(invite: false, liveRideOn: false))
+        XCTAssertTrue(shows(invite: false, liveRideOn: true))
+        XCTAssertFalse(shows(invite: true, liveRideOn: true, standby: true), "standby still needs its Stop")
+        XCTAssertFalse(HomeViewChoice.showsWorld(gamified: true, idleDashboard: true, trackingIdle: true, worldAvailable: true,
+                                                 standbyActive: false, watcherInvite: true),
+                       "callers that don't pass the flag fail closed")
+    }
 }

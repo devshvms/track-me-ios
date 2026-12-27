@@ -70,6 +70,10 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
     /// TASK-458: an unopened postcard puts a gold dot on the level badge (the board's), and the
     /// badge then opens it.
     var hasNewPostcard: Bool
+    /// TASK-468: a trusted watcher's invitation, shown under the top row while `rx_live_ride` is on
+    /// (the host passes nil otherwise). GamifiedLive.jpg.
+    var liveInvite: WatcherInboxInvite?
+    var onWatchLiveInvite: (WatcherInboxInvite) -> Void
     let toggle: () -> Toggle
     let activityChip: () -> ActivityChip
     let startControl: () -> StartControl
@@ -80,6 +84,8 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
          topCard: WorldTopCard? = nil,
          actions: WorldHudActions = WorldHudActions(),
          hasNewPostcard: Bool = false,
+         liveInvite: WatcherInboxInvite? = nil,
+         onWatchLiveInvite: @escaping (WatcherInboxInvite) -> Void = { _ in },
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
@@ -89,6 +95,8 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
         self.topCard = topCard
         self.actions = actions
         self.hasNewPostcard = hasNewPostcard
+        self.liveInvite = liveInvite
+        self.onWatchLiveInvite = onWatchLiveInvite
         self.toggle = toggle
         self.activityChip = activityChip
         self.startControl = startControl
@@ -101,6 +109,11 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
                 .accessibilityLabel(content.accessibilitySummary)
                 .accessibilitySortPriority(100)
             topRow
+            // 12 pt under the top row, the stack's spacing. The HUD's dark scheme darkens the card.
+            if let liveInvite {
+                LiveRideInviteCard(invite: liveInvite) { onWatchLiveInvite(liveInvite) }
+                    .accessibilityIdentifier("world_live_ride_invite_card")
+            }
             if let topCard { topCardView(topCard) }
             HStack { nextCard; Spacer(minLength: 0) }
             Spacer(minLength: 0)

@@ -157,9 +157,12 @@ nonisolated enum HomeViewChoice {
     /// Codex, #61 review: the World stands in for the Classic deck only while nothing on the
     /// deck needs action. Hands-free standby (its Stop) and a watcher's invitation (Watch) live
     /// only there, so while either is up the deck shows, with the toggle still on 2027.
+    /// A watcher's invitation keeps the deck only while `rx_live_ride` is off. With it on, the World
+    /// shows the Live ride card under its top row instead (Product 27 Dec 21:50, Android #111/#113).
     static func showsWorld(gamified: Bool, idleDashboard: Bool, trackingIdle: Bool, worldAvailable: Bool,
-                           standbyActive: Bool, watcherInvite: Bool) -> Bool {
-        gamified && idleDashboard && trackingIdle && worldAvailable && !standbyActive && !watcherInvite
+                           standbyActive: Bool, watcherInvite: Bool, liveRideOn: Bool = false) -> Bool {
+        gamified && idleDashboard && trackingIdle && worldAvailable && !standbyActive
+            && !(watcherInvite && !liveRideOn)
     }
 
     static func effective(flags: FeatureFlagsManager = .shared, store: HomeViewStore = HomeViewStore()) -> HomeViewKind {
