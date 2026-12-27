@@ -86,7 +86,13 @@ final class GroupRideManager {
         let pending: PendingStatusChange?
     }
 
-    var state = GroupSessionState()
+    var state = GroupSessionState() {
+        didSet {
+            // A notice about a group that ended never carries into the next one this phone
+            // starts, joins or restores.
+            if state.isActive, state.groupId != oldValue.groupId { endNotice = nil }
+        }
+    }
     var endNotice: GroupEndNotice?
     var pendingJoinToken: String?
     var pendingJoinCode: String?
@@ -203,9 +209,15 @@ final class GroupRideManager {
             }
     }
 
+    /// `activeLiveSessionId` is the live share running after launch, if any. A group this phone
+    /// hosts for a live share that did not come back with its ride is not restored (TASK-468 item 2).
     @discardableResult
-    func restore() -> Bool {
+    func restore(activeLiveSessionId: String?) -> Bool {
         guard let restored = store.load() else { return false }
+        guard Self.keepsRestoredGroup(restored.record, activeLiveSessionId: activeLiveSessionId) else {
+            store.clear()
+            return false
+        }
         do {
             groupKey = try GroupCrypto.deriveGroupKey(token: restored.token)
             let nowElapsed = StatusAge.elapsedMillis()
@@ -223,7 +235,8 @@ final class GroupRideManager {
                 joinedAtElapsedMillis: nowElapsed,
                 lastSuccessfulSyncElapsedMillis: nowElapsed,
                 lastSyncFailureKind: .serviceUnavailable,
-                alertsMuted: restored.record.alertsMuted
+                alertsMuted: restored.record.alertsMuted,
+                pairedLiveSessionId: restored.record.pairedLiveSessionId
             )
             try restoreStatus(restored.record.status)
             refreshLocationSource()
@@ -390,6 +403,7 @@ final class GroupRideManager {
     /// ride did, so a joining rider shows without waiting for that reply.
     func adoptPairedGroup(
         groupId: String,
+        liveSessionId: String,
         token: String,
         joinCode: String,
         groupName: String,
@@ -406,7 +420,8 @@ final class GroupRideManager {
                 expiresAtMillis: expiresAtMillis,
                 maxMembers: maxMembers,
                 rev: 1,
-                hasStarted: true
+                hasStarted: true,
+                pairedLiveSessionId: liveSessionId
             ),
             token: token
         )
@@ -435,7 +450,8 @@ final class GroupRideManager {
             ],
             joinedAtMillis: Int64(Date().timeIntervalSince1970 * 1000),
             joinedAtElapsedMillis: joinedAtElapsed,
-            lastSuccessfulSyncElapsedMillis: joinedAtElapsed
+            lastSuccessfulSyncElapsedMillis: joinedAtElapsed,
+            pairedLiveSessionId: liveSessionId
         )
         refreshLocationSource()
         startSyncLoop()
@@ -446,6 +462,21 @@ final class GroupRideManager {
     func clearPairedSessionLocally() {
         guard state.isActive else { return }
         teardown(notice: nil)
+    }
+
+    /// TASK-468 item 2: the live share this phone hosts the group for has stopped (the ride ended,
+    /// or the host stopped it), so the relay ends the group with it. It goes here at once, offline
+    /// too, rather than syncing positions until the relay answers 404 with "This group has ended."
+    func pairedLiveShareStopped(sessionId: String) {
+        guard state.isActive, state.isLeader, state.pairedLiveSessionId == sessionId else { return }
+        teardown(notice: nil)
+    }
+
+    /// A restored group is kept unless this phone hosts it for a live share that is not running.
+    nonisolated static func keepsRestoredGroup(_ record: GroupSessionStore.Record,
+                                               activeLiveSessionId: String?) -> Bool {
+        guard record.isLeader, let paired = record.pairedLiveSessionId else { return true }
+        return paired == activeLiveSessionId
     }
 
     func joinByCode(_ rawCode: String, viaCode: Bool = true, expectedLiveSessionId: String? = nil) async throws {

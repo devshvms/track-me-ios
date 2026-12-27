@@ -59,8 +59,12 @@ final class LiveRideManager {
     /// hands out the link without its join token, so people who open it from then on can only watch.
     /// Anyone who already joined stays; no contract change. As on Android, the sheet shows it before
     /// the start too (Product, 26 Dec 23:50): that choice carries into the ride, and it turns back
-    /// on when the ride ends.
-    var allowsJoining = true
+    /// on when the ride ends. It is kept with the live share (`onAllowsJoiningChanged`), and a
+    /// host session restored after a kill takes it back from there, so an opt-out survives.
+    var allowsJoining = true {
+        didSet { if oldValue != allowsJoining { onAllowsJoiningChanged?(allowsJoining) } }
+    }
+    @ObservationIgnored var onAllowsJoiningChanged: ((Bool) -> Void)?
 
     /// The link to hand out now: the join link, or its watch-only form while joining is off.
     var linkToShare: String? { linkToShare(for: state) }
@@ -101,6 +105,10 @@ final class LiveRideManager {
             allowsJoining = true
             let reason = LiveRideMerge.leaveReason(local: ended, liveShare: share, endNotice: notice, now: nowMillis())
             report(LiveRideTelemetry.left(reason: reason, counts: LiveRideCounts(riders: ended.ridersCount, watchers: ended.watchersCount)))
+        }
+        if local.role == .none, merged.isActive, merged.role == .host, !state.isActive {
+            // Restored after a relaunch: the host's own choice, not the default.
+            allowsJoining = share.allowsJoining
         }
         if state != merged { state = merged }
     }
@@ -182,6 +190,7 @@ final class LiveRideManager {
         let manager = LiveRideManager(
             backend: PairedLiveRideBackend(liveShare: liveShare, groups: groups),
             relays: { (liveShare.liveRideSnapshot, groups.state, groups.endNotice) })
+        manager.onAllowsJoiningChanged = { liveShare.allowsJoining = $0 }
         manager.startObservingRelays()
         return manager
     }

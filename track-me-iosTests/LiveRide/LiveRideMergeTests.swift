@@ -113,6 +113,36 @@ final class LiveRideMergeTests: XCTestCase {
         XCTAssertEqual(merge(LiveRideState(), LiveShareSnapshot(), GroupSessionState()), LiveRideState())
     }
 
+    func testAWatchOnlyShareStillRunningAfterARelaunchIsShownWithItsLinkAndStop() {
+        let share = LiveShareSnapshot(isActive: true, sessionId: "sess_1", activeViewers: 3, expiresAtMillis: 1_900_000,
+                                      notifiedWatchersCount: 2, sharedWatcherNames: ["Asha"])
+        let restored = merge(LiveRideState(), share, GroupSessionState())
+        XCTAssertEqual(restored.status, .active, "a phone sending its position always shows it (Product 08:06)")
+        XCTAssertEqual(restored.role, .host, "so Stop stops the share")
+        XCTAssertEqual(restored.sessionId, "sess_1")
+        XCTAssertNil(restored.groupId)
+        XCTAssertNil(restored.joinCode)
+        XCTAssertEqual(restored.shareLink, "https://trackme.shvms.in/live/sess_1", "watch only: no token")
+        XCTAssertEqual(restored.ridersCount, 1)
+        XCTAssertEqual(restored.watchersCount, 3)
+        XCTAssertEqual(restored.expiresAtMillis, 1_900_000)
+        XCTAssertEqual(restored.notifiedWatchersCount, 2, "Notify trusted watchers stays as it was")
+        XCTAssertEqual(restored.sharedWatcherNames, ["Asha"])
+
+        XCTAssertEqual(merge(LiveRideState(), LiveShareSnapshot(isActive: false, isExpired: true), GroupSessionState()),
+                       LiveRideState(), "an expired share shows nothing")
+        XCTAssertEqual(merge(LiveRideState(), LiveShareSnapshot(), GroupSessionState()), LiveRideState(), "nor a stopped one")
+    }
+
+    func testARestoredPairedRideKeepsItsJoinLinkAndTrustedWatcherCount() {
+        var share = sharing
+        share.notifiedWatchersCount = 2
+        let restored = merge(LiveRideState(), share, group(.live, riders: 2, leader: true))
+        XCTAssertEqual(restored.shareLink, "https://trackme.shvms.in/live/sess_1#\(token)", "the group's join link wins")
+        XCTAssertEqual(restored.groupId, "grp_1")
+        XCTAssertEqual(restored.notifiedWatchersCount, 2)
+    }
+
     // MARK: Leaving
 
     func testRelaysEndingAnActiveSessionIsReportedOnce() {

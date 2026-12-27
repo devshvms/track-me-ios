@@ -33,6 +33,11 @@ nonisolated struct LiveShareSnapshot: Equatable, Sendable {
     var isExpired = false
     var sessionId: String?
     var activeViewers = 0
+    var expiresAtMillis: Int64 = 0
+    var notifiedWatchersCount = 0
+    var sharedWatcherNames: [String] = []
+    /// "Let friends join" as kept with the share, read when a relaunch restores the host.
+    var allowsJoining = true
 }
 
 enum LiveRideMerge {
@@ -42,7 +47,8 @@ enum LiveRideMerge {
     ///   from the group roster, watchers from the live share.
     /// - **Joined rider:** active while the group is, until it expires.
     /// - **Restored:** a group still active with nothing local (the app was relaunched) becomes
-    ///   the session again, as host if this phone leads it.
+    ///   the session again, as host if this phone leads it. A live share running with no group
+    ///   (watch only) becomes a watch-only session, so it is never sent out of sight (Product 08:06).
     /// - When the relays end an active session, it becomes idle (with `tracksLocalRelays`).
     static func merge(local: LiveRideState, liveShare: LiveShareSnapshot, group: GroupSessionState,
                       endNotice: GroupEndNotice?, now: Int64, tracksLocalRelays: Bool = true) -> LiveRideState {
@@ -91,7 +97,22 @@ enum LiveRideMerge {
                 joinCode: group.joinCode,
                 ridersCount: max(1, group.roster.count),
                 watchersCount: liveShare.isActive ? liveShare.activeViewers : nil,
-                expiresAtMillis: group.expiresAtMillis)
+                expiresAtMillis: group.expiresAtMillis,
+                notifiedWatchersCount: liveShare.isActive ? liveShare.notifiedWatchersCount : 0,
+                sharedWatcherNames: liveShare.isActive ? liveShare.sharedWatcherNames : [])
+        }
+        if liveShare.isActive, !liveShare.isExpired, let sessionId = liveShare.sessionId {
+            return LiveRideState(
+                status: .active,
+                role: .host,
+                sessionId: sessionId,
+                activity: local.activity,
+                shareLink: LiveRideLink.buildShareURL(sessionId: sessionId, inviteToken: nil),
+                ridersCount: 1,
+                watchersCount: liveShare.activeViewers,
+                expiresAtMillis: liveShare.expiresAtMillis,
+                notifiedWatchersCount: liveShare.notifiedWatchersCount,
+                sharedWatcherNames: liveShare.sharedWatcherNames)
         }
         return local
     }
