@@ -33,7 +33,9 @@ class LiveSharingManager {
     var isStarting: Bool = false
     var isRideLinked: Bool = false
     var isLiveSharePrimary: Bool = false
-    var notifyWatchersOnEnd: Bool = true
+    var notifyWatchersOnEnd: Bool = true {
+        didSet { if oldValue != notifyWatchersOnEnd { persistActiveSession() } }
+    }
     var activeViewers: Int = 0
     var notifiedWatchersCount: Int = 0
     var sharedWatcherNames: [String] = []
@@ -67,6 +69,11 @@ class LiveSharingManager {
     /// session, a stop or a relaunch starts with nothing known. Not observed: it changes on every
     /// reply, and nothing on screen shows it.
     @ObservationIgnored private var presence: (sessionId: String, track: PresenceTrack)?
+    /// TASK-468 item 2: the active session and the stops the relay hasn't confirmed, kept across
+    /// a kill (`LiveShareRecovery`).
+    @ObservationIgnored private let sessionStore: LiveShareSessionStoring
+    @ObservationIgnored let stopQueue: PendingLiveShareStopQueue
+    @ObservationIgnored private var didRestoreAfterLaunch = false
     private var isTrackingPaused = false
     private var trackingPauseReason: String?
     private var pausedAnchorCoordinate: CLLocationCoordinate2D?
@@ -222,8 +229,90 @@ class LiveSharingManager {
         return max(0, num.intValue)
     }
 
-    init(errorLogger: ErrorLogger = CrashlyticsErrorLogger.shared) {
+    init(errorLogger: ErrorLogger = CrashlyticsErrorLogger.shared,
+         sessionStore: LiveShareSessionStoring = UserDefaultsLiveShareSessionStore(),
+         sendStop: @escaping PendingLiveShareStopQueue.Send = LiveSharingManager.sendStop,
+         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
         self.errorLogger = errorLogger
+        self.sessionStore = sessionStore
+        self.stopQueue = PendingLiveShareStopQueue(store: sessionStore, send: sendStop, sleep: sleep)
+    }
+
+    /// Sends one stored stop with a fresh token: its HTTP status, or nil with no answer or no
+    /// signed-in user (only the owner can stop a session).
+    static func sendStop(_ stop: PendingLiveShareStop, forceRefreshToken: Bool) async -> Int? {
+        guard let user = Auth.auth().currentUser,
+              let url = URL(string: APIConfig.LiveShare.stopSession(sessionId: stop.sessionId)) else { return nil }
+        let token: String? = await withCheckedContinuation { continuation in
+            user.getIDTokenForcingRefresh(forceRefreshToken) { token, _ in continuation.resume(returning: token) }
+        }
+        guard let token else { return nil }
+        var request = makeLiveShareRequest(url: url)
+        request.timeoutInterval = 5
+        request.httpBody = try? JSONSerialization.data(withJSONObject: buildStopRequestBody(
+            reason: stop.reason,
+            // An unknown kind ends quietly: only a rider-confirmed stop notifies watchers.
+            stopKind: LiveShareStopKind(rawValue: stop.stopKind) ?? .expired,
+            notifyWatchersOnEnd: stop.notifyWatchersOnEnd,
+            distanceKm: stop.distanceKm))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return nil }
+        return (response as? HTTPURLResponse)?.statusCode
+    }
+
+    private func persistActiveSession() {
+        guard isActive, let sessionId, let shareLink, let expiresAt else { return }
+        sessionStore.saveActive(PersistedLiveShareSession(
+            sessionId: sessionId, shareLink: shareLink, expiresAt: expiresAt,
+            startedAt: sessionStartTime ?? Date(), isRideLinked: isRideLinked,
+            isLiveSharePrimary: isLiveSharePrimary, notifyWatchersOnEnd: notifyWatchersOnEnd,
+            notifiedWatchersCount: notifiedWatchersCount, sharedWatcherNames: sharedWatcherNames))
+    }
+
+    /// TASK-468 item 2, once per launch: after ride recovery, and before the group restores so the
+    /// Live ride rebuilds its join link from this session. The share resumes only with its ride;
+    /// one whose ride didn't come back is stopped. Stops left unconfirmed are sent again.
+    func restoreAfterLaunch(rideResumed: Bool, now: Date = Date()) {
+        guard !didRestoreAfterLaunch else { return }
+        didRestoreAfterLaunch = true
+        stopQueue.startObservingForeground()
+        let decision = LiveShareRecovery.decide(
+            stored: sessionStore.loadActive(),
+            pendingStopIds: Set(sessionStore.loadPendingStops().map(\.sessionId)),
+            rideResumed: rideResumed, now: now)
+        switch decision {
+        case .nothing:
+            break
+        case .discard:
+            sessionStore.clearActive()
+        case .abandon(let stop):
+            sessionStore.upsertPendingStop(stop, now: now)
+            sessionStore.clearActive()
+        case .resume(let stored):
+            if !isActive && !isStarting { resume(stored, now: now) }
+        }
+        stopQueue.kick()
+    }
+
+    private func resume(_ stored: PersistedLiveShareSession, now: Date) {
+        sessionId = stored.sessionId
+        shareLink = stored.shareLink
+        expiresAt = stored.expiresAt
+        sessionStartTime = stored.startedAt
+        isRideLinked = stored.isRideLinked
+        isLiveSharePrimary = stored.isLiveSharePrimary
+        notifyWatchersOnEnd = stored.notifyWatchersOnEnd
+        notifiedWatchersCount = stored.notifiedWatchersCount
+        sharedWatcherNames = stored.sharedWatcherNames
+        activeViewers = 0
+        zeroViewersSince = now
+        isZeroViewerHibernating = false
+        lastReportedZeroViewerHibernating = false
+        remainingSeconds = max(0, Int(stored.expiresAt.timeIntervalSince(now)))
+        lastStopKind = nil
+        isActive = true
+        TrackingManager.shared.noteLiveShareStarted(at: now)
+        startTimers()
     }
 
     // Xcode 26's simulator runtime can synthesize a main-actor-isolated destructor and abort while
@@ -468,6 +557,7 @@ class LiveSharingManager {
                         self.lastStopKind = nil
                         self.isStarting = false
                         self.isActive = true
+                        self.persistActiveSession()
                         TrackingManager.shared.noteLiveShareStarted(at: self.sessionStartTime ?? Date())
 
                         TelemetryManager.shared.trackLiveShareStarted(
@@ -538,21 +628,14 @@ class LiveSharingManager {
     ) {
         let effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?? notifyWatchersOnEnd) && stopKind == .riderConfirmed
         let watcherCountSnapshot = notifiedWatchersCount
-        if let sessionId = sessionId, let url = URL(string: APIConfig.LiveShare.stopSession(sessionId: sessionId)) {
-            var request = Self.makeLiveShareRequest(url: url)
-            let body = Self.buildStopRequestBody(
-                reason: reason,
-                stopKind: stopKind,
-                notifyWatchersOnEnd: effectiveNotifyOnEnd,
-                distanceKm: distanceKm
-            )
-            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-            withAuthToken { [request] token in
-                var authenticatedRequest = request
-                self.applyAuth(&authenticatedRequest, token: token)
-                URLSession.shared.dataTask(with: authenticatedRequest).resume()
-            }
+        // TASK-468 item 2: the stop is stored before the session is forgotten, and sent until the
+        // relay confirms it (offline, or killed before it went out).
+        if let sessionId {
+            stopQueue.enqueue(PendingLiveShareStop(
+                sessionId: sessionId, reason: reason, stopKind: stopKind.rawValue,
+                notifyWatchersOnEnd: effectiveNotifyOnEnd, distanceKm: distanceKm, queuedAt: Date()))
         }
+        sessionStore.clearActive()
 
         DispatchQueue.main.async {
             if self.isActive || self.sessionStartTime != nil {
@@ -600,23 +683,16 @@ class LiveSharingManager {
         notifyWatchersOnEndOverride: Bool? = nil,
         distanceKm: Double? = nil
     ) async {
-        guard isActive, let id = sessionId, let url = URL(string: APIConfig.LiveShare.stopSession(sessionId: id)) else { return }
+        guard isActive, let id = sessionId else { return }
         let effectiveNotifyOnEnd = (notifyWatchersOnEndOverride ?? notifyWatchersOnEnd) && stopKind == .riderConfirmed
         let watcherCountSnapshot = notifiedWatchersCount
-        let token = await withCheckedContinuation { continuation in
-            withAuthToken { token in continuation.resume(returning: token) }
-        }
-        var request = Self.makeLiveShareRequest(url: url)
-        request.timeoutInterval = 5
-        let body = Self.buildStopRequestBody(
-            reason: reason,
-            stopKind: stopKind,
-            notifyWatchersOnEnd: effectiveNotifyOnEnd,
-            distanceKm: distanceKm
-        )
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        applyAuth(&request, token: token)
-        _ = try? await URLSession.shared.data(for: request)
+        // TASK-468 item 2: stored first, then one try while the token still works.
+        let stop = PendingLiveShareStop(
+            sessionId: id, reason: reason, stopKind: stopKind.rawValue,
+            notifyWatchersOnEnd: effectiveNotifyOnEnd, distanceKm: distanceKm, queuedAt: Date())
+        sessionStore.upsertPendingStop(stop)
+        sessionStore.clearActive()
+        await stopQueue.sendNow(stop)
         await MainActor.run {
             TrackingManager.shared.noteLiveShareEnded(at: Date())
             let duration = self.sessionStartTime.map { Int(Date().timeIntervalSince($0)) } ?? 0

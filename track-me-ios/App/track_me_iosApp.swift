@@ -263,6 +263,10 @@ struct track_me_iosApp: App {
                             if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
+                                // TASK-468 item 2: the live share comes back with its ride, before
+                                // the group restores below; unconfirmed stops are sent again.
+                                LiveSharingManager.shared.restoreAfterLaunch(
+                                    rideResumed: TrackingManager.shared.currentRideId != nil)
                                 // TASK-443: finish deletes the app was killed in the middle of.
                                 RideRemoval.purgeQuietly(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()
