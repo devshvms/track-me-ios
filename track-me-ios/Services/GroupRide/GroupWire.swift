@@ -59,6 +59,8 @@ struct GroupSessionState: Equatable, Codable {
     var isClearingStatus = false
     var isStatusUndoAvailable = false
     var alertsMuted = false
+    /// The live share this phone hosts the group for (`GroupSessionStore.Record`).
+    var pairedLiveSessionId: String?
     var isActive: Bool {
         status == .preparing || status == .live || status == .degraded
     }

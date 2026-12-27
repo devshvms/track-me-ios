@@ -247,6 +247,29 @@ final class LiveShareRecoveryTests: XCTestCase {
         await relaunched.stopQueue.settle()
         XCTAssertEqual(afterKill.pendingStops, [])
     }
+
+    func testStoppingTheShareEndsTheGroupHostedWithItButAnExpiryLeavesThatToTheRelay() async {
+        var ended: [String] = []
+        func sharing(_ store: InMemoryLiveShareSessionStore) -> LiveSharingManager {
+            LiveSharingManager(errorLogger: SilentLogger(), sessionStore: store, sendStop: { _, _ in 200 },
+                               sleep: { _ in }, pairedShareStopped: { ended.append($0) })
+        }
+        let store = InMemoryLiveShareSessionStore()
+        store.active = stored()
+        let rideEnded = sharing(store)
+        rideEnded.restoreAfterLaunch(rideResumed: true, now: now)
+        rideEnded.stopSession(reason: "Ride ended successfully.")
+        XCTAssertEqual(ended, ["sess_1"], "at once, before the relay answers (offline too)")
+        await rideEnded.stopQueue.settle()
+
+        let expiring = InMemoryLiveShareSessionStore()
+        expiring.active = stored("sess_2")
+        let timedOut = sharing(expiring)
+        timedOut.restoreAfterLaunch(rideResumed: true, now: now)
+        timedOut.stopSession(reason: "Share window elapsed.", stopKind: .expired)
+        XCTAssertEqual(ended, ["sess_1"], "the group expires with it on the relay, which tells riders")
+        await timedOut.stopQueue.settle()
+    }
 }
 
 private final class SilentLogger: ErrorLogger, @unchecked Sendable {

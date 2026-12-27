@@ -243,9 +243,11 @@ class LiveSharingManager {
     init(errorLogger: ErrorLogger = CrashlyticsErrorLogger.shared,
          sessionStore: LiveShareSessionStoring = UserDefaultsLiveShareSessionStore(),
          sendStop: @escaping PendingLiveShareStopQueue.Send = LiveSharingManager.sendStop,
-         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+         pairedShareStopped: @escaping (String) -> Void = { GroupRideManager.shared.pairedLiveShareStopped(sessionId: $0) }) {
         self.errorLogger = errorLogger
         self.sessionStore = sessionStore
+        self.pairedShareStopped = pairedShareStopped
         self.stopQueue = PendingLiveShareStopQueue(store: sessionStore, send: sendStop, sleep: sleep)
     }
 
@@ -633,8 +635,16 @@ class LiveSharingManager {
     /// What a Live ride reads from the live share (`LiveRideMerge`).
     var liveRideSnapshot: LiveShareSnapshot {
         LiveShareSnapshot(isActive: isActive, isExpired: !isActive && lastStopKind == .expired,
-                          sessionId: sessionId, activeViewers: activeViewers)
+                          sessionId: sessionId, activeViewers: activeViewers,
+                          expiresAtMillis: expiresAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0,
+                          notifiedWatchersCount: notifiedWatchersCount,
+                          sharedWatcherNames: sharedWatcherNames)
     }
+
+    /// Tells the group this phone hosts with the share that the share stopped, so it ends here
+    /// too (`GroupRideManager.pairedLiveShareStopped`). An expired share's group expires with it
+    /// on the relay, which says so itself.
+    private let pairedShareStopped: (String) -> Void
 
     func stopSession(
         reason: String = "Share session ended manually.",
@@ -652,6 +662,7 @@ class LiveSharingManager {
                 notifyWatchersOnEnd: effectiveNotifyOnEnd, distanceKm: distanceKm, queuedAt: Date()))
         }
         sessionStore.clearActive()
+        if let sessionId, stopKind != .expired { pairedShareStopped(sessionId) }
 
         DispatchQueue.main.async {
             if self.isActive || self.sessionStartTime != nil {
@@ -708,6 +719,7 @@ class LiveSharingManager {
             notifyWatchersOnEnd: effectiveNotifyOnEnd, distanceKm: distanceKm, queuedAt: Date())
         sessionStore.upsertPendingStop(stop)
         sessionStore.clearActive()
+        if stopKind != .expired { pairedShareStopped(id) }
         await stopQueue.sendNow(stop)
         await MainActor.run {
             TrackingManager.shared.noteLiveShareEnded(at: Date())

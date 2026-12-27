@@ -31,6 +31,9 @@ final class GroupSessionStore {
         /// uid -> exact alert status raw value for which this device actually interrupted.
         /// This is session-scoped and contains no display name or location.
         var shownAlertStatuses: [String: String]
+        /// TASK-468 item 2: the live share this phone hosts the group for (a paired Live ride). The
+        /// group lives and dies with that share; nil for any other group. Older records have none.
+        var pairedLiveSessionId: String?
 
         init(
             groupId: String,
@@ -42,7 +45,8 @@ final class GroupSessionStore {
             hasStarted: Bool = false,
             status: StoredStatus? = nil,
             alertsMuted: Bool = false,
-            shownAlertStatuses: [String: String] = [:]
+            shownAlertStatuses: [String: String] = [:],
+            pairedLiveSessionId: String? = nil
         ) {
             self.groupId = groupId
             self.joinCode = joinCode
@@ -54,11 +58,12 @@ final class GroupSessionStore {
             self.status = status
             self.alertsMuted = alertsMuted
             self.shownAlertStatuses = shownAlertStatuses
+            self.pairedLiveSessionId = pairedLiveSessionId
         }
 
         private enum CodingKeys: String, CodingKey {
             case groupId, joinCode, isLeader, expiresAtMillis, maxMembers, rev, hasStarted
-            case status, alertsMuted, shownAlertStatuses
+            case status, alertsMuted, shownAlertStatuses, pairedLiveSessionId
         }
 
         init(from decoder: Decoder) throws {
@@ -73,6 +78,7 @@ final class GroupSessionStore {
             status = try values.decodeIfPresent(StoredStatus.self, forKey: .status)
             alertsMuted = try values.decodeIfPresent(Bool.self, forKey: .alertsMuted) ?? false
             shownAlertStatuses = try values.decodeIfPresent([String: String].self, forKey: .shownAlertStatuses) ?? [:]
+            pairedLiveSessionId = try values.decodeIfPresent(String.self, forKey: .pairedLiveSessionId)
         }
     }
 

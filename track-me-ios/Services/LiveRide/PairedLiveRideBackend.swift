@@ -144,6 +144,7 @@ final class PairedLiveRideBackend: LiveRideBackend {
         let joinCode = paired.joinCode ?? attempt.joinCode
         try groups.adoptPairedGroup(
             groupId: paired.groupId,
+            liveSessionId: sessionId,
             token: attempt.token,
             joinCode: joinCode,
             groupName: groupName,

@@ -263,10 +263,14 @@ struct track_me_iosApp: App {
                             if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
-                                // TASK-468 item 2: the live share comes back with its ride, before
-                                // the group restores below; unconfirmed stops are sent again.
-                                LiveSharingManager.shared.restoreAfterLaunch(
+                                // TASK-468 item 2: the live share comes back with its ride, and
+                                // the group with it: a group this phone hosts for a share that did
+                                // not come back is dropped. Unconfirmed stops are sent again.
+                                let liveShare = LiveSharingManager.shared
+                                liveShare.restoreAfterLaunch(
                                     rideResumed: TrackingManager.shared.currentRideId != nil)
+                                GroupRideManager.shared.restore(
+                                    activeLiveSessionId: liveShare.isActive ? liveShare.sessionId : nil)
                                 // TASK-443: finish deletes the app was killed in the middle of.
                                 RideRemoval.purgeQuietly(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()
@@ -282,7 +286,6 @@ struct track_me_iosApp: App {
                                 // activity, then schedule the eligible recap inside the shared
                                 // Class C budget.
                                 await WeeklyRecapScheduler.refresh()
-                                GroupRideManager.shared.restore()
                                 _ = await AppUpdateManager.shared.checkForUpdate()
                             }
                         }
