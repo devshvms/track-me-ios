@@ -41,7 +41,15 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         // This must be the first launch action. Cleanup and SDK initialization below can write
         // defaults, which would make a fresh install indistinguishable from an upgrade.
-        OnboardingGate.resolveAtLaunch()
+        // (Reading the version it is about to overwrite writes nothing.)
+        let previousVersion = UserDefaults.standard.string(forKey: OnboardingGate.lastVersionKey)
+        let onboarding = OnboardingGate.resolveAtLaunch()
+        // TASK-461 (SCOPE_1.9.8 §6): new install or existing user, told now or never.
+        HomeViewStore().recordCohortIfNeeded(
+            onboarding: onboarding,
+            previousVersion: previousVersion,
+            currentVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        )
         // TASK-425 (G8): versioned one-time split strictly AFTER OnboardingGate.resolveAtLaunch().
         HandsFreePreferencesMigration.migrateIfNeeded()
         AppLaunchEnvironment.configureFirebase()
@@ -179,6 +187,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 } else if response.notification.request.identifier == WeeklyRecapScheduler.identifier {
                     WeeklyRecapCoordinator.shared.markOpenedFromNotification()
                     await WeeklyRecapCoordinator.shared.check()
+                } else if response.notification.request.identifier == RecapReminderScheduler.identifier {
+                    RecapOpenRequest.shared.openFromNotification(userInfo)
                 } else if response.notification.request.identifier == WeeklyRecapScheduler.firstTripIdentifier {
                     TelemetryManager.shared.trackFirstTripNudgeOpened()
                     await WeeklyRecapScheduler.refresh()
@@ -220,11 +230,14 @@ struct track_me_iosApp: App {
                         .onOpenURL { url in
                             if GIDSignIn.sharedInstance.handle(url) { return }
                             if Auth.auth().canHandle(url) { return }
+                            // TASK-468: a Live ride invitation first, only while Live ride is on.
+                            if LiveRideJoinRequest.shared.handle(url) { return }
                             if handleLiveShareDeepLink(url) { return }
                             _ = GroupRideManager.shared.handleIncomingURL(url)
                         }
                         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
                             guard let url = userActivity.webpageURL else { return }
+                            if LiveRideJoinRequest.shared.handle(url) { return }
                             if handleLiveShareDeepLink(url) { return }
                             _ = GroupRideManager.shared.handleIncomingURL(url)
                         }
@@ -250,6 +263,14 @@ struct track_me_iosApp: App {
                             if !AppLaunchEnvironment.isUnitTesting { AchievementSyncHost.start() }
                             Task {
                                 await RideRecoveryManager.runLaunchRecovery(container: sharedModelContainer)
+                                // TASK-468 item 2: the live share comes back with its ride, and
+                                // the group with it: a group this phone hosts for a share that did
+                                // not come back is dropped. Unconfirmed stops are sent again.
+                                let liveShare = LiveSharingManager.shared
+                                liveShare.restoreAfterLaunch(
+                                    rideResumed: TrackingManager.shared.currentRideId != nil)
+                                GroupRideManager.shared.restore(
+                                    activeLiveSessionId: liveShare.isActive ? liveShare.sessionId : nil)
                                 // TASK-443: finish deletes the app was killed in the middle of.
                                 RideRemoval.purgeQuietly(container: sharedModelContainer)
                                 await HomeDashboardRepository.shared.prepare()
@@ -265,7 +286,6 @@ struct track_me_iosApp: App {
                                 // activity, then schedule the eligible recap inside the shared
                                 // Class C budget.
                                 await WeeklyRecapScheduler.refresh()
-                                GroupRideManager.shared.restore()
                                 _ = await AppUpdateManager.shared.checkForUpdate()
                             }
                         }

@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-enum OnboardingState: String, Equatable {
+nonisolated enum OnboardingState: String, Equatable {
     case pending
     case done
     case legacy

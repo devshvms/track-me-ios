@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import MapKit
@@ -9,9 +10,53 @@ private struct LiveViewerSessionItem: Identifiable {
     let id: String
 }
 
+private struct ClassicHomeLifecycleModifier: ViewModifier {
+    @Binding var classicWeekGoal: Int
+    @Binding var classicLayoutOn: Bool
+    let selectedRecentRideId: UUID?
+    let onRefreshRecap: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: selectedRecentRideId) { _, newId in
+                if newId == nil { onRefreshRecap() }
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: ClassicHomeLayout.didChangeWeeklyGoalNotification)
+                    .receive(on: RunLoop.main)
+            ) { _ in
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: FeatureFlagsManager.didChangeNotification)
+                    .receive(on: RunLoop.main)
+            ) { _ in
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                onRefreshRecap()
+            }
+            .onAppear {
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                onRefreshRecap()
+            }
+    }
+}
+
 struct HomeView: View {
     var onNavigateHistory: () -> Void = {}
     var onNavigateCommunity: () -> Void = {}
+    var onNavigateSettings: () -> Void = {}
+    /// TASK-456/461 (SCOPE_1.9.8 §6): Classic ("2026") or Gamified ("2027"), and whether the
+    /// toggle shows (only while `rx_home_world` is on). Nil keeps today's Home exactly.
+    var homeView: Binding<HomeViewKind>? = nil
+    var showsHomeToggle: Bool = false
     var scrollToTopRequest: Int = 0
     /// TASK-226: bumped when the rider double-taps this tab. Pops back to the deck.
     var popToRootRequest: Int = 0
@@ -21,6 +66,7 @@ struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Query(filter: #Predicate<Ride> { !$0.isSynced && !$0.isSample && !$0.pendingDelete })
     private var unsyncedRides: [Ride]
     @State private var position: MapCameraPosition = .region(HomeMapCamera.neutralRegion)
@@ -49,17 +95,40 @@ struct HomeView: View {
     @Bindable private var trustedWatchers = TrustedWatchersManager.shared
     @Environment(\.openURL) private var openURL
     @State private var liveShareSharePayload: LiveShareSharePayload?
+    /// TASK-468: the share items for an open Live ride sheet, which presents them itself.
+    @State private var liveRideSharePayload: ShareSheetPayload?
+    /// TASK-468 E1: "Watch-only link created" waits for the share sheet to close, which hid it.
+    @State private var pendingWatchOnlyNotice = false
     @State private var pendingAutoShareOnLinkReady: Bool = false
     @State private var isCreatingWatcherInvite: Bool = false
     @State private var showGroupSheet = false
     @State private var selectedGroupMember: GroupWire.MemberPosition?
     @State private var explicitGroupMap = false
+    /// TASK-474 (§14.1): in a group live ride the ride camera switches between you (A) and every
+    /// rider within 3 km (B) every 5 s; the GPS button jumps to the other view.
+    @State private var groupCameraView: LiveRideGroupView = .you
+    @State private var groupCameraTaps = 0
     @State private var selectedDashboardPersona = DashboardPersonaPreference.selected()
     @State private var dashboardSelectionCameFromPicker = false
     @State private var showDashboardPersonaPicker = false
     @State private var selectedRecentRideId: UUID?
     @State private var exportRide: Ride?
     @State private var showGamificationCollection = false
+    /// TASK-458: the World's postcards, kept current with the summary and the store.
+    @State private var worldPostcards: [PostcardState] = []
+    @State private var worldPostcardTargets: [String] = []
+    @State private var openWorldPostcard: PostcardState?
+    @State private var worldPostcardFallback: UIImage?
+    @State private var openAlbumAfterPostcard = false
+    /// The one-time "Try the 2027 home" hint went away this session (§6).
+    @State private var tryHintDismissed = false
+    @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
+    @State private var classicLayoutOn: Bool = ClassicHomeLayout.isOn(
+        homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+        forced: HomeViewStore().forced
+    )
+    @State private var classicRecapPeriod: ClassicRecapPeriod? = nil
+    @State private var classicRecapBoundaryTask: Task<Void, Never>? = nil
     @State private var didTrackDashboardEntry = false
     @State private var trackedInsightValue: String?
     @State private var groupClockTick = StatusAge.elapsedMillis()
@@ -67,12 +136,14 @@ struct HomeView: View {
     @Bindable var revealCoordinator = RevealCoordinator.shared
     // B4: system in-app review request (self-gated by ReviewPromptPolicy).
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var rideStartLaunch = RideStartLaunchState()
     @State private var isRadialInteractionActive = false
     @State private var isModeStripExpanded = false
     @State private var didInteractWithModeStripThisSession = false
     @State private var showDiscardRideDialog = false
+    @State private var stopControlResetToken: Int = 0
     @State private var showFullRideHudForPrimaryShare = false
     @State private var pendingDirectShareDuration: Int?
     @State private var pendingDirectShareNotifyOnEnd: Bool = true
@@ -95,29 +166,251 @@ struct HomeView: View {
     }
 
     private var isMapInteractive: Bool { presentationMode != .idleDashboard }
+
+    /// Gamified Home shows the World only while idle; a ride in progress keeps today's map, and
+    /// standby or a watcher's invitation keeps the deck that acts on them.
+    private var showsWorld: Bool {
+        HomeViewChoice.showsWorld(gamified: homeView?.wrappedValue == .gamified,
+                                  idleDashboard: presentationMode == .idleDashboard,
+                                  trackingIdle: trackingManager.state == .idle,
+                                  worldAvailable: Self.worldCatalog != nil,
+                                  standbyActive: trackingManager.isStandbyActive,
+                                  watcherInvite: trustedWatchers.inboxInvite != nil,
+                                  liveRideOn: liveRideOn)
+    }
+
+    private var showsTryHint: Bool {
+        let store = HomeViewStore()
+        return !tryHintDismissed && HomeViewChoice.showsTryHint(
+            cohort: store.cohort, hintShown: store.tryHintShown,
+            view: homeView?.wrappedValue ?? .classic, toggleShown: showsHomeToggle)
+    }
+
+    private func dismissTryHint() {
+        // Animated, because the cards move up into the space the bubble kept free.
+        if reduceMotion {
+            tryHintDismissed = true
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) { tryHintDismissed = true }
+        }
+        HomeViewStore().markTryHintShown()
+    }
+
+    private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
+
+    private var worldModel: WorldHomeModel? {
+        guard let catalog = Self.worldCatalog else { return nil }
+        let summary = dashboard.summary
+        return WorldHomeModel.make(
+            gamificationMillis: summary?.gamificationActiveDurationMillis ?? 0,
+            week: WorldWeekNumbers(
+                trips: summary?.currentWeek.activityCount ?? 0,
+                distanceMeters: summary?.currentWeek.distanceMeters ?? 0,
+                activeMillis: summary?.currentWeek.activeDurationMillis ?? 0
+            ),
+            weekGoal: classicWeekGoal,
+            lastTrip: summary?.latestActivity.map {
+                WorldLastTrip(persona: $0.persona, distanceMeters: $0.distanceMeters,
+                              startedAt: Date(timeIntervalSince1970: TimeInterval($0.startedAtEpochMillis) / 1000))
+            },
+            unit: UnitSettings.shared.unit,
+            catalog: catalog,
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
+        )
+    }
+
+    private func refreshClassicRecapReady() {
+        let rxRecapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
+        classicRecapPeriod = ClassicRecapAvailability.readyPeriod(
+            classicLayoutOn: classicLayoutOn,
+            rxRecapEnabled: rxRecapEnabled,
+            context: modelContext
+        )
+        classicRecapBoundaryTask?.cancel()
+        classicRecapBoundaryTask = nil
+        guard classicLayoutOn && rxRecapEnabled else { return }
+        let now = Date()
+        let waitSeconds = max(1, ClassicRecapAvailability.nextRefreshBoundary(after: now).timeIntervalSince(now))
+        classicRecapBoundaryTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(waitSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            refreshClassicRecapReady()
+        }
+    }
+
+    @ViewBuilder
+    private var homeViewToggle: some View {
+        if showsHomeToggle, let homeView {
+            HomeViewToggle(selection: homeView, usesLightStyle: !showsWorld)
+        }
+    }
+
+    @State private var worldScreen: WorldFullScreen?
+
+    /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
+    private func startFromDock() {
+        legacyStartHintSeen = true
+        let method = dashboardSelectionCameFromPicker ? "persona_picker" : "primary"
+        TelemetryManager.shared.trackActivityStartCTATapped(persona: selectedDashboardPersona, method: method)
+        dashboardSelectionCameFromPicker = false
+        trackingManager.startTracking(persona: selectedDashboardPersona)
+    }
+
+    /// 2027 Home's bottom row as on `Gamified.jpg` (shvm 26 Dec 15:23, item 4): the activity chip,
+    /// right-aligned in the left column, opens the activity sheet; play (84) sits in the exact
+    /// centre. `WorldHudView.bottomRow` lays out the three columns and the 14 pt gap.
+    private var worldActivityChip: some View {
+        Button { showDashboardPersonaPicker = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: selectedDashboardPersona.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(WorldHudStyle.glass, in: Capsule())
+            .overlay(Capsule().stroke(WorldHudStyle.hairline, lineWidth: 1))
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized(selectedDashboardPersona.displayName))
+    }
+
+    private var worldStartButton: some View {
+        Button(action: startFromDock) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(WorldHudStyle.ink)
+                .offset(x: 3)
+                .frame(width: 84, height: 84)
+                .background(WorldHudStyle.cyan, in: Circle())
+                .background(Circle().fill(WorldHudStyle.cyan.opacity(0.25)).frame(width: 108, height: 108))
+                .shadow(color: WorldHudStyle.cyan.opacity(0.35), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LocalizationHelper.localized("Start"))
+        .overlay(alignment: .top) { worldStartHints.fixedSize().offset(y: -46) }
+    }
+
+    /// The sunset and nearby-level hints, kept from the old stack, in a glass pill above play.
+    @ViewBuilder
+    private var worldStartHints: some View {
+        let lines = [
+            minutesUntilSunset.map { LocalizationHelper.formatted("Sunset in %@ min", String($0)) },
+            startProximity.map { LocalizationHelper.formatted("This one takes you past %@.", $0.levelName) },
+        ].compactMap { $0 }
+        if !lines.isEmpty {
+            VStack(spacing: 2) {
+                ForEach(lines, id: \.self) { Text(verbatim: $0) }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(WorldHudStyle.glass, in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private var worldLayer: some View {
+        if let model = worldModel,
+           let options = WorldInitOptions.forApp(reduceMotion: reduceMotion, displayScale: displayScale) {
+            WorldHomeScreen(
+                controller: WorldHostController(initOptions: options),
+                model: model,
+                // shvm 26 Dec 15:23 (item 1): 2027 has no tab bar anywhere, so History and
+                // Settings open full screen with a back arrow instead of switching tabs.
+                actions: WorldHudActions.home(openProgress: openLevelBadge,
+                                              openHistory: { worldScreen = .history },
+                                              openSettings: { worldScreen = .settings }),
+                postcardTargets: worldPostcardTargets,
+                hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
+                liveInvite: liveRideOn ? trustedWatchers.inboxInvite : nil,
+                onWatchLiveInvite: watchLiveInvite,
+                toggle: { homeViewToggle },
+                activityChip: { worldActivityChip },
+                startControl: { worldStartButton }
+            )
+            .transition(.opacity)
+            .onAppear(perform: refreshWorldPostcards)
+            .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
+                refreshWorldPostcards()
+            }
+        }
+    }
+
+    /// The level badge opens the newest unopened postcard, else the progress collection (Android's).
+    private func openLevelBadge() {
+        guard let newest = Postcards.unseenUnlocked(worldPostcards).last else {
+            showGamificationCollection = true
+            return
+        }
+        Task {
+            if worldPostcardFallback == nil { worldPostcardFallback = await PostcardFallbackPicture.load() }
+            openWorldPostcard = newest
+        }
+    }
+
+    private func refreshWorldPostcards() {
+        guard FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+              let summary = dashboard.summary,
+              let checkpoints = Self.worldCatalog?.checkpoints else {
+            worldPostcards = []
+            worldPostcardTargets = []
+            return
+        }
+        let store = PostcardStore()
+        let states = Postcards.derive(
+            checkpoints: checkpoints,
+            progressMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+            seenIds: store.seenIds(),
+            unlockDates: store.unlockDates()
+        )
+        worldPostcards = states
+        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.map(\.id)
+    }
+
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
     @State private var bottomChromeHeight: CGFloat = 0
 
     var body: some View {
         NavigationStack {
         ZStack(alignment: .bottom) {
-            mapLayer
+            if showsWorld {
+                // TASK-456: Gamified Home, the World with its HUD; Start inside it is today's.
+                worldLayer
+            } else {
+            if classicLayoutOn && presentationMode == .idleDashboard {
+                // `#artboard-Main` (shvm 26 Dec 06:28): Classic Home uses a plain adaptive
+                // background with no map and no logo/attribution strip above the tabs.
+                (colorScheme == .dark ? Color(hex: 0x0E141C) : Color(hex: 0xF5F8FB))
+                    .ignoresSafeArea()
+            } else {
+                mapLayer
 
-            // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
-            // own opacity and blur, so Apple's attribution at the bottom is never faded.
-            HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
+                // TASK-446: the idle fade, as a scrim over a full-strength map rather than the map's
+                // own opacity and blur, so Apple's attribution at the bottom is never faded.
+                HomeIdleMapScrim(isIdle: presentationMode == .idleDashboard, reduceMotion: reduceMotion)
 
-            HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
+                HomeMapScrim(mode: presentationMode, reduceMotion: reduceMotion)
+            }
 
             dashboardLayer
+            }
 
-            // Top UI (Map Style, GPS Warning & Offline Tracking Shield)
+            // Top UI (Map status pills + map controls on right)
             VStack(spacing: 8) {
-                if groupRide.state.isActive && presentationMode != .idleDashboard {
+                if presentationMode == .explicitGroupMap && groupRide.state.isActive {
                     let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
                     GroupPresencePillView(
                         pill: presencePill,
-                        onOpenCommunity: { showGroupSheet = true },
+                        onOpenCommunity: { openGroupPillTarget() },
                         onClearStatus: { groupRide.clearStatus() }
                     )
                     .padding(.horizontal, 12)
@@ -126,74 +419,67 @@ struct HomeView: View {
                         groupRide.observePresencePill(current, nowElapsedMillis: groupClockTick)
                     }
                 }
-                if presentationMode == .activeTrackingMap
-                    && trackingManager.isGpsLostWarningActive {
-                    let seconds = Int(trackingManager.timeSinceLastGps)
-                    let timeString = seconds > 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
-                    Text(LocalizationHelper.formatted("No GPS signal for %@", timeString))
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.destructive.opacity(0.94))
-                        .clipShape(Capsule())
-                        .padding(.top, 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // Announce the loss once; don't re-read the ticking seconds.
-                        .accessibilityLabel(LocalizationHelper.localized("GPS signal lost"))
-                        .accessibilityAddTraits(.updatesFrequently)
-                        .onAppear {
+
+                if presentationMode == .activeTrackingMap {
+                    HStack(alignment: .top, spacing: 12) {
+                        ActiveRideMapStatusColumn(
+                            model: activeMapStatusModel,
+                            onTapErrorPill: openAppSettings,
+                            onTapLiveChip: handleTapLiveChip
+                        )
+
+                        VStack(spacing: 16) {
+                            MapStyleMenu(selection: $mapStyle) {
+                                Image(systemName: "map")
+                                    .trackMeMapControlStyle()
+                            }
+
+                            Button {
+                                Haptics.selection()
+                                tapRideLocate()
+                            } label: {
+                                // B: the board's blue viewfinder with a centre dot (RideGroup).
+                                Group {
+                                    if groupCameraOn && groupCameraView == .group {
+                                        Image(systemName: "dot.viewfinder").foregroundStyle(Color(hex: 0x29B6F6))
+                                    } else {
+                                        Image(systemName: "scope")
+                                    }
+                                }
+                                .trackMeMapControlStyle()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(groupCameraHasGroup
+                                ? LiveRideGroupCamera.accessibilityLabel(current: groupCameraView)
+                                : LocalizationHelper.localized("Center on my location"))
+
+                            // TASK-238 (iOS half, shvm 2026-08-27): no compass button here. It was the
+                            // third control in this stack and duplicated MapKit's own, which this map
+                            // still gets — no `.mapControls { }` suppresses the defaults, so the built-in
+                            // compass appears whenever the map is rotated off north. The hand-placed one
+                            // showed for the whole ride, including north-up, which is exactly when a
+                            // compass says nothing. Same reasoning as the Android removal.
+
+                            groupMapFloatingButton
+                        }
+                        .padding(.trailing, 4)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 50)
+                    .onChange(of: trackingManager.isGpsLostWarningActive, initial: true) { _, active in
+                        if active {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("GPS signal lost")
                             ).post()
                         }
-                }
-
-                if presentationMode == .activeTrackingMap && trackingManager.state == .storageLow {
-                    Text(LocalizationHelper.localized("Storage almost full — free space to resume"))
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.destructive.opacity(0.94))
-                        .clipShape(Capsule())
-                        .padding(.top, 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // Non-tappable: iOS has no public storage-settings deep link,
-                        // and opening the app's own settings here would mislead.
-                        .accessibilityLabel(LocalizationHelper.localized("Storage almost full. Free space to resume."))
-                        .onAppear {
+                    }
+                    .onChange(of: trackingManager.state == .storageLow, initial: true) { _, low in
+                        if low {
                             AccessibilityNotification.Announcement(
                                 LocalizationHelper.localized("Storage almost full. Free space to resume.")
                             ).post()
                         }
-                }
-                if !networkMonitor.isConnected
-                    && presentationMode == .activeTrackingMap
-                    && !groupRide.state.isActive {
-                    let shieldText = trackingManager.state != .idle
-                        ? "🛡️ Offline Tracking Shield Active • Route Safely Recording"
-                        : "🛡️ Offline Tracking Shield • Ready to Record Locally"
-
-                    let shieldA11yLabel = trackingManager.state != .idle
-                        ? LocalizationHelper.localized("Offline tracking active. Route is recording locally.")
-                        : LocalizationHelper.localized("Offline mode. Rides will record locally.")
-
-                    Text(LocalizationHelper.localized(shieldText))
-                        .font(.caption.bold())
-                        .foregroundColor(.white)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                        .background(BrandColor.successContainerDark.opacity(0.95))
-                        .overlay(
-                            Capsule()
-                                .stroke(BrandColor.success, lineWidth: 1)
-                        )
-                        .clipShape(Capsule())
-                        .padding(.top, trackingManager.isGpsLostWarningActive ? 0 : 50)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        // VoiceOver reads "🛡️" as "shield" before the sentence; use a clean label.
-                        .accessibilityLabel(shieldA11yLabel)
+                    }
                 }
 
                 if let notice = groupRide.endNotice {
@@ -213,43 +499,14 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 12)
+                    .padding(.top, GroupEndNoticeLayout.topClearance(
+                        toggleShown: showsHomeToggle,
+                        idleHome: presentationMode == .idleDashboard,
+                        world: showsWorld,
+                        tryHintShown: showsTryHint))
                     .accessibilityElement(children: .combine)
                 }
 
-                if presentationMode == .activeTrackingMap {
-                HStack {
-                    Spacer()
-
-                    VStack(spacing: 16) {
-                        MapStyleMenu(selection: $mapStyle) {
-                            Image(systemName: "map")
-                                .trackMeMapControlStyle()
-                        }
-
-                        Button {
-                            Haptics.selection()
-                            rearmCameraFollow()
-                        } label: {
-                            Image(systemName: "location.fill")
-                                .trackMeMapControlStyle()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(LocalizationHelper.localized("Center on my location"))
-
-                        // TASK-238 (iOS half, shvm 2026-08-27): no compass button here. It was the
-                        // third control in this stack and duplicated MapKit's own, which this map
-                        // still gets — no `.mapControls { }` suppresses the defaults, so the built-in
-                        // compass appears whenever the map is rotated off north. The hand-placed one
-                        // showed for the whole ride, including north-up, which is exactly when a
-                        // compass says nothing. Same reasoning as the Android removal.
-
-                        groupMapFloatingButton
-
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.top, trackingManager.state == .gpsLost ? 16 : 50)
-                }
-                }
                 Spacer()
             }
 
@@ -275,25 +532,73 @@ struct HomeView: View {
                 }
             }
 
+            if !showsWorld {
             VStack(spacing: 10) {
                 if trackingManager.state == .idle {
                     idleControlsView
                 } else {
+                    if groupRide.state.isActive && presentationMode == .activeTrackingMap {
+                        let presencePill = groupRide.presencePill(nowElapsedMillis: groupClockTick)
+                        GroupPresencePillView(
+                            pill: presencePill,
+                            onOpenCommunity: { openGroupPillTarget() },
+                            onClearStatus: { groupRide.clearStatus() }
+                        )
+                        .onChange(of: presencePill, initial: true) { _, current in
+                            groupRide.observePresencePill(current, nowElapsedMillis: groupClockTick)
+                        }
+                    }
                     activeHUDView
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, trackingManager.state == .idle ? 12 : 4)
+            .padding(.bottom, trackingManager.state == .idle
+                ? (classicLayoutOn && !showsWorld && presentationMode != .idleDashboard ? HomeIdleBackdrop.attributionStrip + 6 : 12)
+                : 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomChromeHeight = $0 }
             .animation(
                 reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.3),
                 value: presentationMode
             )
+            }
+
+            // TASK-461 (§6): the 2026 | 2027 toggle, top centre on Classic's idle Home too.
+            if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
+                VStack(spacing: 6) {
+                    homeViewToggle.padding(.top, 8)
+                    if showsTryHint {
+                        Button {
+                            homeView?.wrappedValue = .gamified
+                            dismissTryHint()
+                        } label: {
+                            Text(WorldStrings.text("worldTryHome") ?? "Try the 2027 home")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home_view_try_hint")
+                        .transition(.opacity)
+                        .task {
+                            try? await Task.sleep(for: .seconds(HomeViewChoice.tryHintSeconds))
+                            if !Task.isCancelled { dismissTryHint() }
+                        }
+                    }
+                    Spacer()
+                }
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: showsWorld)
         .sheet(item: $liveShareSharePayload) { payload in
             ShareSheet(activityItems: payload.activityItems)
         }
         .sheet(isPresented: $showHomeSharing) {
+            // TASK-468: with Live ride on, the same entry points open its share sheet (Android's
+            // HomeScreen swaps `showHomeSharing` the same way).
+            if liveRideOn {
+                liveRideShareSheet
+            } else {
             LiveShareSetupSheet(
                 liveSharingManager: liveSharingManager,
                 trustedWatchers: trustedWatchers.watchers,
@@ -344,7 +649,13 @@ struct HomeView: View {
                     )
                 }
             )
+            }
         }
+        // TASK-468 (Gemini's nit): a share item left from a closed Live ride sheet must not open
+        // the system share sheet the next time it shows.
+        .modifier(ClearsOnDismiss(isPresented: showHomeSharing, item: $liveRideSharePayload))
+        .modifier(AfterShareSheetCloses(isClosed: liveRideSharePayload == nil && liveShareSharePayload == nil,
+                                        pending: pendingWatchOnlyNotice, action: showWatchOnlyNotice))
         .sheet(isPresented: $showGroupSheet) {
             CommunityView()
         }
@@ -518,7 +829,9 @@ struct HomeView: View {
                 }
                 trackingManager.stopTracking(discard: false)
             }
-            Button(LocalizationHelper.localized("Cancel"), role: .cancel) { }
+            Button(LocalizationHelper.localized("Cancel"), role: .cancel) {
+                stopControlResetToken += 1
+            }
         } message: {
             Text(
                 LocalizationHelper.localized(
@@ -528,9 +841,11 @@ struct HomeView: View {
                 )
             )
         }
-        .onChange(of: showDiscardRideDialog) { _, isPresented in
+        .onChange(of: showDiscardRideDialog) { wasPresented, isPresented in
             if isPresented && !autoTripChainingEnabled {
                 TelemetryManager.shared.trackHandsFreeOfferShown(surface: "discard_dialog")
+            } else if wasPresented && !isPresented && trackingManager.state != .idle {
+                stopControlResetToken += 1
             }
         }
         // TASK-226: double-tapping the tab returns to the deck. Home's push is already
@@ -549,17 +864,47 @@ struct HomeView: View {
                 )
             }
         }
+        .fullScreenCover(item: $worldScreen) { screen in
+            switch screen {
+            case .history: HistoryView(onBack: { worldScreen = nil })
+            case .settings: SettingsView(onBack: { worldScreen = nil })
+            }
+        }
         .navigationDestination(isPresented: $showGamificationCollection) {
             if let summary = dashboard.summary {
                 let facts = summary.toGamificationFacts()
                 let snapshot = GamificationEngine.deriveSnapshot(facts: facts)
                 GamificationCollectionScreen(
                     snapshot: snapshot,
-                    achievements: summary.levelAchievements
+                    achievements: summary.levelAchievements,
+                    worldMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    latestPersona: summary.latestActivity?.persona
                 )
             }
         }
-        .toolbar(presentationMode == .activeTrackingMap ? .hidden : .visible, for: .tabBar)
+        .fullScreenCover(item: $openWorldPostcard, onDismiss: {
+            // "See all postcards": the album opens once the card has gone.
+            if openAlbumAfterPostcard {
+                openAlbumAfterPostcard = false
+                showGamificationCollection = true
+            }
+        }) { postcard in
+            PostcardDetailView(
+                state: postcard,
+                total: worldPostcards.count,
+                store: PostcardStore(),
+                fallback: worldPostcardFallback,
+                persona: dashboard.summary?.latestActivity?.persona,
+                onSeeAll: {
+                    openAlbumAfterPostcard = true
+                    openWorldPostcard = nil
+                },
+                onClose: { openWorldPostcard = nil }
+            )
+        }
+        // TASK-456 (§6): Gamified Home hides the tab bar too; switching back brings it back.
+        // One modifier for both: an inner .hidden loses to this one's .visible.
+        .toolbar(presentationMode == .activeTrackingMap || showsWorld ? .hidden : .visible, for: .tabBar)
         .trackScreen("home")
         .task(id: groupRide.state.isActive && isMapInteractive) {
             guard groupRide.state.isActive && isMapInteractive else { return }
@@ -569,6 +914,8 @@ struct HomeView: View {
             }
         }
         .onDisappear {
+            classicRecapBoundaryTask?.cancel()
+            classicRecapBoundaryTask = nil
             rideStartLaunch.reset()
             didTrackDashboardEntry = false
             trackedInsightValue = nil
@@ -576,6 +923,15 @@ struct HomeView: View {
         .onChange(of: trackingManager.points.count) { _, _ in
             refreshActiveMapGeometry(forceReturnFrame: false)
             updateFollowCamera()
+        }
+        .task(id: groupCameraKey) {
+            // TASK-474: A, B, A, B… every 5 s while following; no one within 3 km keeps A.
+            guard groupCameraKey.running else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(LiveRideGroupCamera.switchInterval * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                switchGroupCamera(to: groupCameraHasGroup ? groupCameraView.other : .you)
+            }
         }
         .onChange(of: trackingManager.state) { oldState, newState in
             if oldState == .idle && newState != .idle {
@@ -591,8 +947,15 @@ struct HomeView: View {
                 }
             } else if oldState != .idle && newState == .idle {
                 explicitGroupMap = false
+                groupCameraView = .you
                 showFullRideHudForPrimaryShare = false
                 pendingDirectShareDuration = nil
+                classicWeekGoal = ClassicHomeLayout.readWeeklyGoal()
+                classicLayoutOn = ClassicHomeLayout.isOn(
+                    homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+                    forced: HomeViewStore().forced
+                )
+                refreshClassicRecapReady()
                 selectedDashboardPersona = DashboardPersonaPreference.selected()
                 dashboardSelectionCameFromPicker = false
                 dashboard.invalidate()
@@ -654,8 +1017,19 @@ struct HomeView: View {
             if !isActive { explicitGroupMap = false }
         }
         .onChange(of: dashboard.summary, initial: true) { _, summary in
+            refreshClassicRecapReady()
             dashboard.loadRoutePreview(for: summary?.latestActivity?.localId)
             trackDashboardEntryIfNeeded()
+            // TASK-458 (§16): date the postcards a trip just unlocked. Only a resolved summary
+            // counts, so a launch's empty first pass never looks like progress.
+            if let summary, FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
+               let checkpoints = Self.worldCatalog?.checkpoints {
+                PostcardStore().noteProgress(
+                    minutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+                    checkpoints: checkpoints
+                )
+            }
+            refreshWorldPostcards()
             if let summary,
                QuickActivityModePolicy.shouldAutoExpand(
                    isSummaryResolved: true,
@@ -676,9 +1050,12 @@ struct HomeView: View {
             if phase == .active {
                 refreshActiveMapGeometry(forceReturnFrame: true)
                 dashboard.refreshOnForeground()
+                refreshClassicRecapReady()
                 trackDashboardEntryIfNeeded()
                 Task { _ = await trustedWatchers.refreshInbox() }
             } else {
+                classicRecapBoundaryTask?.cancel()
+                classicRecapBoundaryTask = nil
                 didTrackDashboardEntry = false
                 trackedInsightValue = nil
             }
@@ -692,6 +1069,12 @@ struct HomeView: View {
                 persona: persona
             )
         }
+        .modifier(ClassicHomeLifecycleModifier(
+            classicWeekGoal: $classicWeekGoal,
+            classicLayoutOn: $classicLayoutOn,
+            selectedRecentRideId: selectedRecentRideId,
+            onRefreshRecap: refreshClassicRecapReady
+        ))
         .onAppear {
             // §6.1.6 #28: computed from the fix iOS already has. No new request, no new
             // subscription, no new permission — reading `CLLocationManager.location` is free when
@@ -752,9 +1135,9 @@ struct HomeView: View {
 
     private var dashboardLayer: some View {
         dashboardDeck
-            // TASK-446: the deck ends above the attribution strip, so no card covers Apple's
-            // Maps logo or Legal link, scrolled or not.
-            .padding(.bottom, HomeIdleBackdrop.attributionStrip)
+            // TASK-446: the legacy deck ends above the attribution strip, so no card covers Apple's
+            // Maps logo or Legal link. Classic Home has no map or strip (`#artboard-Main`).
+            .padding(.bottom, classicLayoutOn && !showsWorld ? 0 : HomeIdleBackdrop.attributionStrip)
     }
 
     private var dashboardDeck: some View {
@@ -777,6 +1160,10 @@ struct HomeView: View {
             onOpenGamification: { showGamificationCollection = true },
             scrollToTopRequest: scrollToTopRequest,
             onOpenLiveSharing: {
+                if liveRideOn {
+                    showHomeSharing = true
+                    return
+                }
                 switch HomeLiveSharingTapAction.resolve(
                     liveSharingActive: liveSharingManager.isActive,
                     groupActive: groupRide.state.isActive,
@@ -823,20 +1210,195 @@ struct HomeView: View {
                 autoTripChainingTipDismissed = true
             },
             watcherInboxInvite: trustedWatchers.inboxInvite,
-            onWatchLiveInvite: { invite in
-                TelemetryManager.shared.trackWatcherPushOpened()
-                let resolvedId = URL(string: invite.shareUrl).flatMap(LiveShareLink.parseSessionURL)
-                    ?? invite.sessionId
-                activeViewerSession = LiveViewerSessionItem(id: resolvedId)
-            },
+            onWatchLiveInvite: watchLiveInvite,
             trustedWatcherCount: trustedWatchers.watchers.count,
             onManageWatchers: { showHomeSharing = true },
             onShareEarlyRoute: { rideId in
                 if let found = ride(with: rideId) {
                     exportRide = found
                 }
+            },
+            classicLayoutOn: classicLayoutOn,
+            classicWeekGoal: classicWeekGoal,
+            classicRecapReady: classicRecapPeriod != nil,
+            // TASK-468: off keeps Ride together + Live sharing cards (§14).
+            rxLiveRide: liveRideOn,
+            liveRideCountsLine: liveRideOn ? LiveRideHomeCopy.homeCardCounts(LiveRideManager.shared.state) : nil,
+            liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
+            // The pill (54), plus the "Try the 2027 home" bubble (32 + 6) while it shows, so the
+            // bubble covers no card (Product 26 Dec 16:07).
+            // The switch's bottom edge: 8 pt from the top plus its 44 pt height (38 pt segments,
+            // 3 pt padding each side), so Classic's first card sits 12 pt under it (Product 27 Dec).
+            topBarClearance: showsHomeToggle ? (showsTryHint ? 52 + 38 : 52) : 0,
+            onSelectWeekGoal: { nextGoal in
+                let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
+                classicWeekGoal = saved
+                TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
+            },
+            onOpenRecap: classicRecapPeriod.map { period in
+                {
+                    RecapOpenRequest.shared.open(period.toRecapPeriod, source: .history)
+                }
             }
         )
+    }
+
+    // MARK: - TASK-468 Live ride
+
+    /// Whether Live ride replaces Live sharing and Ride together here (`rx_live_ride` and the iOS screens).
+    private var liveRideOn: Bool { LiveRideAvailability.isOn() }
+
+    /// Opens the live viewer from a watcher's invitation, on the deck and on the World alike.
+    private func watchLiveInvite(_ invite: WatcherInboxInvite) {
+        TelemetryManager.shared.trackWatcherPushOpened()
+        let resolvedId = URL(string: invite.shareUrl).flatMap(LiveShareLink.parseSessionURL)
+            ?? invite.sessionId
+        activeViewerSession = LiveViewerSessionItem(id: resolvedId)
+    }
+
+    /// The group pill opens Live ride's share sheet with Live ride on (Android's GroupPresenceHost),
+    /// and the Community sheet otherwise.
+    private func openGroupPillTarget() {
+        if liveRideOn { showHomeSharing = true } else { showGroupSheet = true }
+    }
+
+    /// The activity a Live ride starts with: the picked one before a ride, the ride's own during one.
+    private var liveRidePersona: RidePersona {
+        trackingManager.state == .idle ? selectedDashboardPersona : trackingManager.selectedPersona
+    }
+
+    @ViewBuilder
+    private var liveRideShareSheet: some View {
+        let persona = liveRidePersona
+        LiveRideShareSheet(
+            liveRideState: LiveRideManager.shared.state,
+            activity: LiveRideActivity(persona: persona),
+            isAuthenticated: Auth.auth().currentUser != nil,
+            isRecordingActive: trackingManager.state != .idle,
+            trustedWatchers: trustedWatchers.watchers,
+            onStartLiveRide: { durationMinutes, notifyWatchersOnEnd in
+                startLiveRide(durationMinutes: durationMinutes, notifyWatchersOnEnd: notifyWatchersOnEnd, persona: persona)
+            },
+            onStartRideWithoutLive: trackingManager.state == .idle
+                ? { trackingManager.startTracking(persona: persona) }
+                : nil,
+            onStopOrLeave: {
+                Task { await LiveRideManager.shared.stopOrLeave(reason: .riderStopped) }
+            },
+            onShareLink: { shareLiveRideLink() },
+            onCopyLink: { copyLiveRideLink() },
+            onInviteWatcher: shareWatcherInviteLink,
+            onToggleWatcherAutoNotify: { uid, enabled in
+                Task {
+                    if !(await trustedWatchers.setAutoNotify(watcherUid: uid, enabled: enabled)) {
+                        ToastManager.shared.show(
+                            message: LocalizationHelper.localized("Could not update watcher notification setting."),
+                            style: .error
+                        )
+                    }
+                }
+            },
+            onRemoveWatcher: { uid in
+                Task {
+                    if !(await trustedWatchers.removeWatcher(watcherUid: uid)) {
+                        ToastManager.shared.show(
+                            message: LocalizationHelper.localized("Could not remove trusted watcher."),
+                            style: .error
+                        )
+                    }
+                }
+            },
+            sharePayload: $liveRideSharePayload,
+            allowsJoining: Binding(
+                get: { LiveRideManager.shared.allowsJoining },
+                set: { LiveRideManager.shared.allowsJoining = $0 }
+            ),
+            // Off cancels the notice at stop; the stop request sends this flag (Product, 26 Dec 08:09).
+            notifyWatchersOnEnd: Binding(
+                get: { liveSharingManager.notifyWatchersOnEnd },
+                set: { liveSharingManager.notifyWatchersOnEnd = $0 }
+            ),
+            linkToShare: LiveRideManager.shared.linkToShare
+        )
+    }
+
+    /// The system share sheet: from inside the open Live ride sheet, where a sheet on HomeView
+    /// would be dropped; from HomeView otherwise (the old live share sheet, or after Go live has
+    /// closed the Live ride sheet).
+    private func presentShareItems(_ items: [Any]) {
+        if liveRideOn && showHomeSharing {
+            liveRideSharePayload = ShareSheetPayload(activityItems: items)
+        } else {
+            liveShareSharePayload = LiveShareSharePayload(activityItems: items)
+        }
+    }
+
+    /// Android's `onStartLiveRide`: start the ride first when none is recording (a location prompt
+    /// or the denied recovery means no ride yet, so nothing goes live), then go live with up to
+    /// five auto-notify watchers. The link is copied, and shared when no watcher hears of it.
+    private func startLiveRide(durationMinutes: Int, notifyWatchersOnEnd: Bool, persona: RidePersona) {
+        guard Auth.auth().currentUser != nil else {
+            ToastManager.shared.show(message: LocalizationHelper.localized("Sign in to share your live location."), style: .warning)
+            return
+        }
+        let wasIdle = trackingManager.state == .idle
+        if wasIdle {
+            trackingManager.startTracking(persona: persona)
+            guard trackingManager.state != .idle else { return }
+        }
+        let watchers = autoNotifyWatchersSelection()
+        let request = LiveRideHostRequest(
+            activity: LiveRideActivity(persona: persona),
+            durationMinutes: durationMinutes,
+            watcherUids: Array(watchers.uids.prefix(5)),
+            sharedWatcherNames: Array(watchers.names.prefix(5)),
+            notifyWatchersOnEnd: notifyWatchersOnEnd
+        )
+        Task { @MainActor in
+            switch await LiveRideManager.shared.startAsHost(request, source: wasIdle ? .startSheet : .rideScreen) {
+            case .success(let started):
+                copyLiveRideLink(started, showToast: false)
+                if watchers.uids.isEmpty { shareLiveRideLink(started) }
+                if started.groupId == nil {
+                    if liveRideSharePayload != nil || liveShareSharePayload != nil {
+                        pendingWatchOnlyNotice = true
+                    } else {
+                        showWatchOnlyNotice()
+                    }
+                }
+            case .failure(let error):
+                ToastManager.shared.show(
+                    message: LiveRideJoinCoordinator.message(for: error, fallbackId: "liveRideStartFailed"),
+                    style: .error
+                )
+            }
+        }
+    }
+
+    private func showWatchOnlyNotice() {
+        pendingWatchOnlyNotice = false
+        ToastManager.shared.show(message: LiveRideStrings.text("liveRideWatchOnlyNotice") ?? "", style: .info)
+    }
+
+    private func shareLiveRideLink(_ state: LiveRideState? = nil) {
+        let current = state ?? LiveRideManager.shared.state
+        // "Let friends join" decides, from the sheet and right after a start alike.
+        guard let link = LiveRideManager.shared.linkToShare(for: current), !link.isEmpty else { return }
+        let message = LiveRideSheetStrings.shareMessage(current.activity, link: link)
+        TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
+            target: .systemSheet, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
+        presentShareItems([message])
+    }
+
+    private func copyLiveRideLink(_ state: LiveRideState? = nil, showToast: Bool = true) {
+        let current = state ?? LiveRideManager.shared.state
+        guard let link = LiveRideManager.shared.linkToShare(for: current), !link.isEmpty else { return }
+        UIPasteboard.general.string = link
+        TelemetryManager.shared.trackLiveRide(LiveRideTelemetry.linkShared(
+            target: .copy, counts: LiveRideCounts(riders: current.ridersCount, watchers: current.watchersCount)))
+        if showToast {
+            ToastManager.shared.show(message: LiveRideSheetStrings.text("liveShareCopied"), style: .success)
+        }
     }
 
     private func autoNotifyWatchersSelection() -> (uids: [String], names: [String]) {
@@ -875,7 +1437,7 @@ struct HomeView: View {
             case .success(let link):
                 UIPasteboard.general.string = link
                 let message = LocalizationHelper.formatted("Add me as a trusted contact on TrackMe to see my live rides: %@", link)
-                liveShareSharePayload = LiveShareSharePayload(activityItems: [message])
+                presentShareItems([message])
             case .failure(let error):
                 ToastManager.shared.show(
                     message: error.localizedDescription,
@@ -1079,26 +1641,29 @@ struct HomeView: View {
         }
     }
 
-    private var movementMetric: RideMovementMetric {
-        if trackingManager.selectedPersona == .walk {
-            let value = UnitFormatter.paceValue(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-            let accessibilityValue = value == "--"
-                ? LocalizationHelper.localized("No current pace")
-                : UnitFormatter.pace(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-            return RideMovementMetric(
-                label: LocalizationHelper.localized("Pace"),
-                value: value,
-                unit: UnitFormatter.paceUnitLabel(unitSettings.unit),
-                accessibilityValue: accessibilityValue
-            )
-        }
+    private var activeMetricLine: RideHudMetrics.Line {
+        RideHudMetrics.line(
+            persona: trackingManager.selectedPersona,
+            currentSpeedMps: trackingManager.currentSpeed,
+            distanceMeters: trackingManager.totalDistance,
+            durationSeconds: trackingManager.durationInMillis / 1000.0,
+            unit: unitSettings.unit
+        )
+    }
 
+    private var movementMetric: RideMovementMetric {
+        let line = activeMetricLine
+        let label = line.kind == .pace
+            ? LocalizationHelper.localized("Pace")
+            : LocalizationHelper.localized("Speed")
+        let a11y = (line.kind == .pace && line.current == "--")
+            ? LocalizationHelper.localized("No current pace")
+            : line.currentAccessibility
         return RideMovementMetric(
-            label: LocalizationHelper.localized("Speed"),
-            value: UnitFormatter.speed(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
-                .split(separator: " ").first.map(String.init) ?? "0.0",
-            unit: UnitFormatter.speedUnitLabel(unitSettings.unit),
-            accessibilityValue: UnitFormatter.speed(mps: trackingManager.currentSpeed, unit: unitSettings.unit)
+            label: label,
+            value: line.current,
+            unit: line.unit,
+            accessibilityValue: a11y
         )
     }
 
@@ -1124,6 +1689,54 @@ struct HomeView: View {
 
     private func clearCameraFollow() {
         cameraFollowMode = false
+    }
+
+    // MARK: TASK-474 group ride camera (A you / B the group within 3 km)
+
+    /// A group live ride on the ride screen. Solo rides and the flag off keep today's camera.
+    private var groupCameraOn: Bool {
+        liveRideOn && groupRide.state.isActive && trackingManager.state != .idle
+    }
+
+    private var groupCameraRiders: [CLLocationCoordinate2D] {
+        let selfUID = Auth.auth().currentUser?.uid
+        return groupRide.state.positions
+            .filter { $0.uid != selfUID }
+            .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) }
+    }
+
+    private var groupCameraHasGroup: Bool {
+        groupCameraOn && LiveRideGroupCamera.hasGroupView(you: trackingManager.points.last?.coordinate,
+                                                          riders: groupCameraRiders)
+    }
+
+    private var groupCameraKey: GroupCameraKey {
+        GroupCameraKey(running: groupCameraOn && cameraFollowMode && presentationMode == .activeTrackingMap
+                           && scenePhase == .active,
+                       taps: groupCameraTaps)
+    }
+
+    /// The ride GPS button: in a group with riders in range it jumps to the other view and
+    /// switching carries on from there (a drag paused it); otherwise today's recenter.
+    private func tapRideLocate() {
+        guard groupCameraHasGroup else {
+            groupCameraView = .you
+            rearmCameraFollow()
+            return
+        }
+        cameraFollowMode = true
+        groupCameraTaps &+= 1
+        switchGroupCamera(to: groupCameraView.other)
+    }
+
+    private func switchGroupCamera(to view: LiveRideGroupView) {
+        guard view != groupCameraView else { return }
+        groupCameraView = view
+        if reduceMotion {
+            updateFollowCamera()
+        } else {
+            withAnimation(.easeInOut(duration: 0.6)) { updateFollowCamera() }
+        }
     }
 
     private func rearmCameraFollow() {
@@ -1153,8 +1766,16 @@ struct HomeView: View {
               trackingManager.state != .idle,
               let coordinate = trackingManager.points.last?.coordinate else { return }
 
-        let span = hasFollowCameraPosition ? (mapRegion?.span ?? defaultFollowSpan) : defaultFollowSpan
-        let region = MKCoordinateRegion(center: coordinate, span: span)
+        let region: MKCoordinateRegion
+        if groupCameraOn {
+            // TASK-474: B fits you and the riders within 3 km; A is today's ride zoom on you.
+            region = (groupCameraView == .group
+                ? LiveRideGroupCamera.groupRegion(you: coordinate, riders: groupCameraRiders) : nil)
+                ?? MKCoordinateRegion(center: coordinate, span: defaultFollowSpan)
+        } else {
+            let span = hasFollowCameraPosition ? (mapRegion?.span ?? defaultFollowSpan) : defaultFollowSpan
+            region = MKCoordinateRegion(center: coordinate, span: span)
+        }
         if budget.allowHeavyAnimations {
             position = .region(region)
         } else {
@@ -1187,7 +1808,8 @@ struct HomeView: View {
 
     @ViewBuilder
     private var groupMapFloatingButton: some View {
-        if groupRide.state.isActive {
+        // TASK-468: Android hides its GroupMapButton with Live ride on; the Live chip leads instead.
+        if groupRide.state.isActive && !liveRideOn {
             Button(action: { showGroupSheet = true }) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "person.2.fill")
@@ -1215,6 +1837,64 @@ struct HomeView: View {
             && trackingManager.elapsedDurationInMillis >= 12_000
     }
 
+    private var isPowerSaveActive: Bool {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBattery = UIDevice.current.batteryLevel
+        let battery = rawBattery >= 0 ? Int(rawBattery * 100) : 100
+        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        return LiveSharingManager.isEffectivePowerSave(isOsLowPower: isLowPower, batteryLevel: battery)
+    }
+
+    private var activeMapStatusModel: ActiveRideMapStatusModel {
+        let showBackToBroadcast = liveSharingManager.isLiveSharePrimary
+            && (liveSharingManager.isActive || liveSharingManager.isStarting)
+            && showFullRideHudForPrimaryShare
+        let liveRide = LiveRideManager.shared.state
+        let liveRideLive = liveRideOn && liveRide.isActive
+        return ActiveRideMapStatusModel.resolve(
+            trackingState: trackingManager.state,
+            gpsAccuracyMeters: trackingManager.gpsAccuracyMeters,
+            isGpsLostWarningActive: trackingManager.isGpsLostWarningActive,
+            timeSinceLastGps: trackingManager.timeSinceLastGps,
+            unit: unitSettings.unit,
+            isAutoPaused: trackingManager.isAutoPaused,
+            autoPauseEnabled: AutoPausePreference.isEnabled(),
+            autoTripChainingEnabled: autoTripChainingEnabled,
+            isCurrentRideAutoStarted: trackingManager.isCurrentRideAutoStarted,
+            isOffline: !networkMonitor.isConnected && !groupRide.state.isActive,
+            groupPresenceShown: groupRide.state.isActive,
+            isLiveSharing: liveSharingManager.isActive,
+            activeLiveViewers: liveSharingManager.activeViewers,
+            isPowerSaveActive: isPowerSaveActive,
+            // TASK-468: the Live chip while a Live ride is live; it opens the share sheet. The counts
+            // show as icons with numbers (#68, Ride.jpg) and the chip text is their spoken label.
+            liveRideChipText: liveRideOn ? LiveRideHomeCopy.chipText(liveRide, liveRideEnabled: true) : nil,
+            showBackToBroadcastPill: showBackToBroadcast,
+            liveRidePersona: liveRideLive ? liveRide.activity.persona : nil,
+            liveRideRiders: liveRideLive ? liveRide.ridersCount : nil,
+            liveRideWatchers: liveRideLive ? liveRide.watchersCount : nil
+        )
+    }
+
+    private func handleTapLiveChip() {
+        if liveRideOn && LiveRideManager.shared.state.isActive {
+            showHomeSharing = true
+            return
+        }
+        if liveSharingManager.isLiveSharePrimary && showFullRideHudForPrimaryShare {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                showFullRideHudForPrimaryShare = false
+            }
+        } else {
+            shareLiveShareLink()
+        }
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
+    }
+
     private func handleStopRide() {
         if RideStartAbortPolicy.isShortIndoorTest(
             durationInMillis: trackingManager.elapsedDurationInMillis,
@@ -1231,6 +1911,27 @@ struct HomeView: View {
 
     @ViewBuilder
     private var idleControlsView: some View {
+        if classicLayoutOn && !showsWorld {
+            VStack(spacing: 8) {
+                if let minutes = minutesUntilSunset {
+                    Text(LocalizationHelper.formatted("Sunset in %@ min", String(minutes)))
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(.secondary)
+                }
+                if let proximity = startProximity {
+                    Text(LocalizationHelper.formatted(
+                        "This one takes you past %@.", proximity.levelName
+                    ))
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.secondary)
+                }
+                ClassicStartDock(
+                    selectedPersona: selectedDashboardPersona,
+                    onOpenStartSheet: { showDashboardPersonaPicker = true },
+                    onStartImmediately: startFromDock
+                )
+            }
+        } else {
         ZStack(alignment: .bottom) {
             RadialStartTrackingControl(
                 launchState: $rideStartLaunch,
@@ -1304,10 +2005,24 @@ struct HomeView: View {
                             }
                         }
                     )
+                    if liveRideOn {
+                        // TASK-468: Android's "Share live" chip under the mode strip opens the share sheet.
+                        Button { showHomeSharing = true } label: {
+                            Label(LiveRideStrings.text("liveRideShareLiveSwitch") ?? "", systemImage: "dot.radiowaves.left.and.right")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(.regularMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, -2)
+                    }
                 }
                 .padding(.bottom, 108)
                 .transition(.opacity)
             }
+        }
         }
     }
 
@@ -1372,6 +2087,8 @@ struct HomeView: View {
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
+            let line = activeMetricLine
+            let metric = movementMetric
             ActiveRideHUD(
                 trackingState: trackingManager.state,
                 persona: trackingManager.selectedPersona,
@@ -1382,15 +2099,22 @@ struct HomeView: View {
                 isOffline: !networkMonitor.isConnected && !groupRide.state.isActive,
                 duration: formatDuration(trackingManager.durationInMillis / 1000),
                 elapsedDuration: formatDuration(trackingManager.elapsedDurationInMillis / 1000),
-                speedLabel: movementMetric.label,
-                speedValue: movementMetric.value,
-                speedUnit: movementMetric.unit,
-                speedAccessibilityValue: movementMetric.accessibilityValue,
+                speedLabel: metric.label,
+                speedValue: line.current,
+                speedUnit: line.unit,
+                speedAccessibilityValue: metric.accessibilityValue,
+                avgSpeedValue: line.average,
+                avgSpeedAccessibilityValue: line.averageAccessibility,
+                rideStartTime: trackingManager.rideStartTime,
                 distanceValue: UnitFormatter.distanceValue(meters: trackingManager.totalDistance, unit: unitSettings.unit),
                 distanceUnit: UnitFormatter.distanceUnitLabel(unitSettings.unit),
                 distanceAccessibilityValue: UnitFormatter.distance(meters: trackingManager.totalDistance, unit: unitSettings.unit),
                 showsStationaryHint: shouldShowStationaryHint,
                 activeLiveViewers: liveSharingManager.activeViewers,
+                // TASK-468: with Live ride on, Share opens its sheet instead of the live share drawer.
+                liveRideActive: liveRideOn && LiveRideManager.shared.state.isActive,
+                stopResetToken: stopControlResetToken,
+                onOpenLiveRideSheet: liveRideOn ? { showHomeSharing = true } : nil,
                 onPauseToggle: {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
                         if trackingManager.state == .paused || trackingManager.state == .storageLow {
@@ -1648,15 +2372,52 @@ private struct RideMovementMetric {
 }
 
 private struct TrackMeMapControlModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
         content
             .font(.title2)
-            .foregroundStyle(.primary)
-            .tint(.primary)
+            .foregroundStyle(colorScheme == .dark ? Color.white : Color(hex: 0x0F172A))
+            .tint(colorScheme == .dark ? Color.white : Color(hex: 0x0F172A))
             .frame(width: 48, height: 48)
-            .background(.regularMaterial, in: Circle())
+            .background(
+                colorScheme == .dark ? Color(hex: 0x141C24).opacity(0.92) : Color.white.opacity(0.94),
+                in: Circle()
+            )
+            .overlay(
+                Circle().stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                    lineWidth: 1
+                )
+            )
             .contentShape(Circle())
-            .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16), radius: 4, y: 2)
+    }
+}
+
+/// Clears `item` when `isPresented` turns false. A typed modifier, not an inline `onChange`, so
+/// HomeView's long modifier chain stays within the type checker's limit.
+/// TASK-468 E1: runs `action` once the share sheet closes while something waits for it.
+private struct AfterShareSheetCloses: ViewModifier {
+    let isClosed: Bool
+    let pending: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isClosed) { _, closed in
+            if closed && pending { action() }
+        }
+    }
+}
+
+private struct ClearsOnDismiss<Item>: ViewModifier {
+    let isPresented: Bool
+    @Binding var item: Item?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isPresented) { _, isOpen in
+            if !isOpen { item = nil }
+        }
     }
 }
 
@@ -1845,6 +2606,88 @@ internal struct RideStatAccessibilityDescriptor: Equatable {
     let value: String
 }
 
+/// Reusable Live ride Share / Active pill matching `#artboard-Ride` (56 pt height).
+/// Off: solid green capsule with icon + "Share". On: dark navy-blue capsule with concentric `#29B6F6` ripple rings.
+struct LiveRideSharePill: View {
+    let isLive: Bool
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ripplePhase = false
+
+    var body: some View {
+        Button {
+            guard !isDisabled else { return }
+            Haptics.impact(.light)
+            action()
+        } label: {
+            Group {
+                if isLive {
+                    ZStack {
+                        Capsule()
+                            .stroke(
+                                Color(hex: 0x29B6F6).opacity(reduceMotion ? 0.35 : (ripplePhase ? 0.18 : 0.45)),
+                                lineWidth: 2
+                            )
+                        Capsule()
+                            .fill(Color(hex: 0x10283A))
+                            .padding(3)
+                        Capsule()
+                            .stroke(Color(hex: 0x29B6F6).opacity(0.9), lineWidth: 1.5)
+                            .padding(3)
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x29B6F6))
+                    }
+                    .frame(width: 104, height: 56)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.badge.plus")
+                            .font(.system(size: 15, weight: .bold))
+                        Text(LocalizationHelper.localized("Share"))
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 104, minHeight: 56)
+                    .frame(height: 56)
+                    .background(Color(hex: 0x16A34A), in: Capsule())
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1.0)
+        .accessibilityLabel(LocalizationHelper.localized(isLive ? "Live sharing" : "Share"))
+        .accessibilityHint(LocalizationHelper.localized("Live sharing actions"))
+        .onAppear {
+            startRippleIfNeeded()
+        }
+        .onChange(of: isLive) { _, _ in
+            startRippleIfNeeded()
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            startRippleIfNeeded()
+        }
+    }
+
+    private func startRippleIfNeeded() {
+        guard isLive, !reduceMotion else {
+            ripplePhase = false
+            return
+        }
+        ripplePhase = false
+        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+            ripplePhase = true
+        }
+    }
+}
+
 struct ActiveRideHUD: View {
     let trackingState: TrackingState
     let persona: RidePersona
@@ -1859,11 +2702,17 @@ struct ActiveRideHUD: View {
     let speedValue: String
     let speedUnit: String
     let speedAccessibilityValue: String
+    var avgSpeedValue: String? = nil
+    var avgSpeedAccessibilityValue: String? = nil
+    var rideStartTime: Date? = nil
     let distanceValue: String
     let distanceUnit: String
     let distanceAccessibilityValue: String
     var showsStationaryHint: Bool = false
     var activeLiveViewers: Int = 0
+    var liveRideActive: Bool = false
+    var stopResetToken: Int = 0
+    var onOpenLiveRideSheet: (() -> Void)? = nil
     let onPauseToggle: () -> Void
     let onStop: () -> Void
     let onStartShare: () -> Void
@@ -1872,121 +2721,288 @@ struct ActiveRideHUD: View {
     let onCopyLink: () -> Void
     let onShareAuthRequired: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isTouchLocked: Bool = false
+    @ScaledMetric(relativeTo: .largeTitle) private var heroValueSize: CGFloat = 34
 
     private var isPaused: Bool {
-        trackingState == .paused || trackingState == .storageLow
+        trackingState == .paused || trackingState == .gpsLost || trackingState == .storageLow
+    }
+
+    private var usesPace: Bool {
+        RideHudMetrics.usesPace(persona)
+    }
+
+    private var primaryMetricLabel: String {
+        LocalizationHelper.localized(usesPace ? "Pace" : "Speed")
+    }
+
+    private var averageMetricLabel: String {
+        LocalizationHelper.localized(usesPace ? "Avg Pace" : "Avg Speed")
+    }
+
+    private var resolvedAvgValue: String {
+        if let avgSpeedValue { return avgSpeedValue }
+        return usesPace ? "--" : "0.0"
+    }
+
+    private var resolvedAvgA11yValue: String {
+        if let avgSpeedAccessibilityValue { return avgSpeedAccessibilityValue }
+        return "\(resolvedAvgValue) \(speedUnit)"
+    }
+
+    private var headerLineText: String {
+        let name = LocalizationHelper.localized(persona.displayName)
+        if let startText = RideHudMetrics.formatStartTimeLabel(rideStartTime) {
+            return "\(name) · \(startText)"
+        }
+        return name
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            RideStatusChips(
-                trackingState: trackingState,
-                persona: persona,
-                isAutoPaused: isAutoPaused,
-                isLiveSharing: isLiveSharing,
-                isOffline: isOffline,
-                isTouchLocked: isTouchLocked,
-                onToggleTouchLock: {
+        VStack(spacing: 12) {
+            // Row 1: Single-line "Walk · Started 8:15 AM" on the left; Lock icon on the right (`#artboard-Ride`).
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: persona.systemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+
+                    Text(headerLineText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if onOpenLiveRideSheet == nil {
+                    LiveShareActionDrawer(
+                        isActive: isLiveSharing,
+                        isStarting: isLiveShareStarting,
+                        isAuthenticated: isLiveShareAuthenticated,
+                        activeViewers: activeLiveViewers,
+                        compactSize: 44,
+                        isDisabled: isTouchLocked,
+                        onStart: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStartShare() }
+                        },
+                        onStop: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStopShare() }
+                        },
+                        onShare: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onShareLink() }
+                        },
+                        onCopy: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onCopyLink() }
+                        },
+                        onAuthRequired: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onShareAuthRequired() }
+                        }
+                    )
+                }
+
+                Button {
+                    guard RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) else { return }
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isTouchLocked = true
                     }
-                },
-                onShareLink: onShareLink
-            )
+                } label: {
+                    Image(systemName: isTouchLocked ? "lock.fill" : "lock")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isTouchLocked ? BrandColor.onWarning : .primary.opacity(0.85))
+                        .frame(width: 44, height: 44)
+                        .background {
+                            if isTouchLocked {
+                                Circle().fill(BrandColor.warning)
+                            }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isTouchLocked)
+                .accessibilityLabel(LocalizationHelper.localized(isTouchLocked ? "Locked" : "Lock"))
+            }
+            .zIndex(20)
 
-            VStack(spacing: 6) {
-                RideStatsRow(
-                    isTracking: true,
-                    duration: duration,
-                    elapsedDuration: elapsedDuration,
-                    speedLabel: speedLabel,
-                    speedValue: speedValue,
-                    speedUnit: speedUnit,
-                    speedAccessibilityValue: speedAccessibilityValue,
-                    distanceValue: distanceValue,
-                    distanceUnit: distanceUnit,
-                    distanceAccessibilityValue: distanceAccessibilityValue
+            // Row 2: Duration and Distance, large figures over subtle labels (`#artboard-Ride`).
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(duration)
+                        .font(.system(size: min(heroValueSize, 40), weight: .heavy, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(LocalizationHelper.localized("Duration"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(LocalizationHelper.localized("Duration"))
+                .accessibilityValue("\(duration), \(LocalizationHelper.formatted("Total %@", elapsedDuration))")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(distanceValue)
+                        .font(.system(size: min(heroValueSize, 40), weight: .heavy, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(distanceUnit)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(LocalizationHelper.localized("Distance"))
+                .accessibilityValue(distanceAccessibilityValue)
+            }
+
+            // Row 3: Inline Pace/Avg (Walk/Run) or Speed/Avg (Cycle/Bike/Car/Auto). Never both (§15).
+            // At accessibility text sizes, stack label under value so figures never truncate.
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                secondaryMetricItem(
+                    value: speedValue,
+                    label: "\(primaryMetricLabel) \(speedUnit)",
+                    accessibilityLabel: primaryMetricLabel,
+                    accessibilityValue: speedAccessibilityValue
                 )
+                secondaryMetricItem(
+                    value: resolvedAvgValue,
+                    label: "\(averageMetricLabel) \(speedUnit)",
+                    accessibilityLabel: averageMetricLabel,
+                    accessibilityValue: resolvedAvgA11yValue
+                )
+            }
 
-                Divider()
+            if showsStationaryHint {
+                Text(LocalizationHelper.localized("Waiting for movement — start moving outdoors to record your route."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
+            }
 
-                if showsStationaryHint {
-                    Text(LocalizationHelper.localized("Waiting for movement — start moving outdoors to record your route."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8)
-                }
+            if !isLiveShareAuthenticated {
+                Text(LocalizationHelper.localized("Sign in to share your live location."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
 
-                if !isLiveShareAuthenticated {
-                    Text(LocalizationHelper.localized("Sign in to share your live location."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                }
+            // Row 4: Seamless split Pause/Stop slider + LiveRideSharePill (`#artboard-Ride`).
+            ZStack {
+                HStack(spacing: 10) {
+                    UnifiedPauseStopSlider(
+                        isPaused: isPaused,
+                        isDisabled: isTouchLocked,
+                        stopResetToken: stopResetToken,
+                        onPauseToggle: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onPauseToggle() }
+                        },
+                        onStop: {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) { onStop() }
+                        }
+                    )
 
-                ZStack {
-                    HStack(spacing: 12) {
-                        UnifiedPauseStopSlider(
-                            isPaused: isPaused,
-                            onPauseToggle: {
-                                if !isTouchLocked { onPauseToggle() }
-                            },
-                            onStop: {
-                                if !isTouchLocked { onStop() }
+                    if let onOpenLiveRideSheet {
+                        LiveRideSharePill(
+                            isLive: liveRideActive || isLiveSharing,
+                            isDisabled: isTouchLocked
+                        ) {
+                            if RideHudControlPolicy.isInteractive(isTouchLocked: isTouchLocked) {
+                                onOpenLiveRideSheet()
                             }
-                        )
-
-                        LiveShareActionDrawer(
-                            isActive: isLiveSharing,
-                            isStarting: isLiveShareStarting,
-                            isAuthenticated: isLiveShareAuthenticated,
-                            activeViewers: activeLiveViewers,
-                            onStart: {
-                                if !isTouchLocked { onStartShare() }
-                            },
-                            onStop: {
-                                if !isTouchLocked { onStopShare() }
-                            },
-                            onShare: {
-                                if !isTouchLocked { onShareLink() }
-                            },
-                            onCopy: {
-                                if !isTouchLocked { onCopyLink() }
-                            },
-                            onAuthRequired: {
-                                if !isTouchLocked { onShareAuthRequired() }
-                            }
-                        )
-                    }
-                    .opacity(isTouchLocked ? 0.35 : 1.0)
-                    .disabled(isTouchLocked)
-
-                    if isTouchLocked {
-                        TouchLockGuardView(onUnlock: {
-                            withAnimation(.spring(response: 0.3)) {
-                                isTouchLocked = false
-                            }
-                        })
+                        }
                     }
                 }
-                .frame(height: 54)
+                .opacity(isTouchLocked ? 0.35 : 1.0)
+                .disabled(isTouchLocked)
+
+                if isTouchLocked {
+                    TouchLockGuardView(onUnlock: {
+                        withAnimation(.spring(response: 0.3)) {
+                            isTouchLocked = false
+                        }
+                    })
+                }
             }
-            .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(.white.opacity(0.18), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 8)
+            .frame(height: 56)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            colorScheme == .dark ? Color(hex: 0x161B22) : Color(uiColor: .systemBackground),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08),
+                    lineWidth: 1
+                )
+        }
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14),
+            radius: 16,
+            x: 0,
+            y: 8
+        )
+    }
+
+    @ViewBuilder
+    private func secondaryMetricItem(
+        value: String,
+        label: String,
+        accessibilityLabel: String,
+        accessibilityValue: String
+    ) -> some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(value)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.72)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(value)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
     }
 }
 
+/// Kept for any standalone chip preview; active map status pills now live in `ActiveRideMapStatusColumn`.
 private struct RideStatusChips: View {
     let trackingState: TrackingState
     let persona: RidePersona
@@ -2096,8 +3112,12 @@ private struct RideStatusChips: View {
  */
 private struct TouchLockGuardView: View {
     let onUnlock: () -> Void
-    @State private var progress: CGFloat = 0.0
-    @State private var isPressing: Bool = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lockController: TouchLockHoldController = {
+        var controller = TouchLockHoldController()
+        controller.lock()
+        return controller
+    }()
     @State private var timer: Timer? = nil
 
     var body: some View {
@@ -2113,7 +3133,7 @@ private struct TouchLockGuardView: View {
             GeometryReader { geo in
                 RoundedRectangle(cornerRadius: 27, style: .continuous)
                     .fill(BrandColor.cyanBright.opacity(0.3))
-                    .frame(width: max(0, geo.size.width * progress))
+                    .frame(width: max(0, geo.size.width * CGFloat(lockController.progress)))
             }
             .clipShape(RoundedRectangle(cornerRadius: 27, style: .continuous))
 
@@ -2121,7 +3141,7 @@ private struct TouchLockGuardView: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(BrandColor.cyanBright)
-                Text(isPressing ? LocalizationHelper.localized("Unlocking...") : LocalizationHelper.localized("Hold 1.2s to unlock"))
+                Text(lockController.isHolding ? LocalizationHelper.localized("Unlocking...") : LocalizationHelper.localized("Hold 1.2s to unlock"))
                     .font(.subheadline.bold())
                     .foregroundStyle(Color.primary)
             }
@@ -2131,41 +3151,62 @@ private struct TouchLockGuardView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    if !isPressing {
-                        isPressing = true
-                        startUnlockTimer()
-                    }
+                    guard scenePhase == .active, lockController.beginHold() else { return }
+                    startUnlockTimer()
                 }
                 .onEnded { _ in
                     cancelUnlockTimer()
                 }
         )
+        .onDisappear { cancelUnlockTimer() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { cancelUnlockTimer() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            cancelUnlockTimer()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LocalizationHelper.localized("Unlock controls"))
+        .accessibilityHint(LocalizationHelper.localized("Double-tap to unlock"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            triggerAccessibleUnlock()
+        }
     }
 
     private func startUnlockTimer() {
         let startTime = Date()
-        let duration: TimeInterval = 1.2
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { t in
-            let elapsed = Date().timeIntervalSince(startTime)
-            progress = min(CGFloat(elapsed / duration), 1.0)
-            if elapsed >= duration {
-                t.invalidate()
-                timer = nil
-                isPressing = false
-                progress = 0
-                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                onUnlock()
+            Task { @MainActor in
+                guard timer === t else {
+                    t.invalidate()
+                    return
+                }
+                let elapsed = Date().timeIntervalSince(startTime)
+                if lockController.tick(elapsed: elapsed) {
+                    t.invalidate()
+                    timer = nil
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                    onUnlock()
+                }
             }
         }
+    }
+
+    private func triggerAccessibleUnlock() {
+        timer?.invalidate()
+        timer = nil
+        guard lockController.unlockViaAccessibility() else { return }
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        onUnlock()
     }
 
     private func cancelUnlockTimer() {
         timer?.invalidate()
         timer = nil
-        isPressing = false
         withAnimation(.easeOut(duration: 0.2)) {
-            progress = 0
+            lockController.cancelHold()
         }
     }
 }
@@ -2261,6 +3302,20 @@ private struct CenteredFlowLayout: Layout {
 
 internal enum RideStopSliderPolicy {
     static let completionFraction: CGFloat = 0.75
+    static let thumbFrameWidth: CGFloat = 50
+    static let stopCircleDiameter: CGFloat = 46
+
+    static func layout(availableWidth: CGFloat) -> (redWidth: CGFloat, pauseWidth: CGFloat, maxSlide: CGFloat) {
+        let totalWidth = max(0, availableWidth)
+        let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
+        let pauseWidth = max(56, totalWidth - redWidth)
+        let maxSlide = max(1, redWidth - thumbFrameWidth)
+        return (redWidth, pauseWidth, maxSlide)
+    }
+
+    static func stopDragDistance(availableWidth: CGFloat) -> CGFloat {
+        layout(availableWidth: availableWidth).maxSlide * completionFraction
+    }
 
     static func shouldStop(translation: CGFloat, maxSlide: CGFloat) -> Bool {
         guard maxSlide > 0 else { return false }
@@ -2270,108 +3325,165 @@ internal enum RideStopSliderPolicy {
 
 struct UnifiedPauseStopSlider: View {
     let isPaused: Bool
+    var isDisabled: Bool = false
+    var stopResetToken: Int = 0
     let onPauseToggle: () -> Void
     let onStop: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var dragOffset: CGFloat = 0
-    @State private var isStopping = false
+    @State private var stopState = RideStopControlState()
+    @State private var stopTask: Task<Void, Never>? = nil
+
+    private var controlsEnabled: Bool {
+        stopState.isInteractive(isTouchLocked: isDisabled)
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let halfWidth = proxy.size.width / 2
+            let sizing = RideStopSliderPolicy.layout(availableWidth: proxy.size.width)
+            let totalWidth = max(0, proxy.size.width)
+            let redWidth = sizing.redWidth
+            let pauseWidth = sizing.pauseWidth
 
             ZStack(alignment: .leading) {
-                Capsule().fill(BrandColor.primaryFill)
+                Capsule()
+                    .fill(Color(hex: 0x29B6F6))
 
                 Button {
-                    guard !isStopping else { return }
+                    guard controlsEnabled else { return }
                     Haptics.impact(.medium)
                     onPauseToggle()
                 } label: {
                     Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                        .font(.title3.bold())
-                        .foregroundStyle(BrandColor.onPrimary)
-                        .frame(width: halfWidth, height: 54)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x0A1924))
+                        .frame(width: pauseWidth, height: 56)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(!controlsEnabled)
                 .accessibilityLabel(LocalizationHelper.localized(isPaused ? "Resume tracking" : "Pause tracking"))
 
-                stopThumb(maxSlide: halfWidth)
-                    .frame(width: halfWidth, height: 54)
-                    .offset(x: halfWidth + dragOffset)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    stopTrack(trackWidth: redWidth)
+                        .frame(width: redWidth, height: 56)
+                }
             }
+            .frame(width: totalWidth, height: 56)
             .clipShape(Capsule())
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 54)
+        .frame(height: 56)
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled { cancelPendingStop() }
+        }
+        .onChange(of: stopResetToken) { _, _ in
+            cancelPendingStop()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && stopTask != nil { cancelPendingStop() }
+        }
+        .onDisappear { cancelPendingStop() }
     }
 
-    private func stopThumb(maxSlide: CGFloat) -> some View {
-        ZStack {
-            Capsule().fill(isStopping ? BrandColor.destructiveDeep : BrandColor.destructive)
-            if isStopping {
-                Label(LocalizationHelper.localized("Ride stopped"), systemImage: "stop.fill")
+    private func stopTrack(trackWidth: CGFloat) -> some View {
+        let thumbWidth = RideStopSliderPolicy.thumbFrameWidth
+        let circleSize = RideStopSliderPolicy.stopCircleDiameter
+        let maxSlide = max(1, trackWidth - thumbWidth)
+
+        return ZStack(alignment: .trailing) {
+            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : Color(hex: 0xE53935))
+
+            if stopState.isPendingStop {
+                Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
                     .font(.caption.bold())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                HStack(spacing: 7) {
-                    Image(systemName: "chevron.left.2")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white)
-                    Image(systemName: "stop.fill")
-                        .font(.body.bold())
-                        .foregroundStyle(BrandColor.destructive)
-                        .frame(width: 40, height: 40)
-                        .background(.white, in: Circle())
-                }
-            }
-        }
-        .contentShape(Capsule())
-        .gesture(
-            DragGesture(minimumDistance: 4)
-                .onChanged { value in
-                    guard !isStopping else { return }
-                    dragOffset = min(0, max(-maxSlide, value.translation.width))
-                    if RideStopSliderPolicy.shouldStop(
-                        translation: dragOffset,
-                        maxSlide: maxSlide
-                    ) {
-                        requestStop(maxSlide: maxSlide)
+                // Directional chevron hint sits behind the thumb so the thumb's frame matches
+                // only the 46 pt stop circle, preserving full slide travel (~56 pt at 402 pt, ~45 pt at 375 pt).
+                Image(systemName: "chevron.left.2")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white.opacity(dragOffset < -8 ? 0 : 1))
+                    .padding(.trailing, thumbWidth + 9)
+                    .allowsHitTesting(false)
+
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0xE53935))
+                    .frame(width: circleSize, height: circleSize)
+                    .background(.white, in: Circle())
+                    .frame(width: thumbWidth, height: 56)
+                    .offset(x: dragOffset)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { value in
+                                guard controlsEnabled else { return }
+                                dragOffset = min(0, max(-maxSlide, value.translation.width))
+                                if RideStopSliderPolicy.shouldStop(
+                                    translation: dragOffset,
+                                    maxSlide: maxSlide
+                                ) {
+                                    requestStop(maxSlide: maxSlide)
+                                }
+                            }
+                            .onEnded { _ in
+                                guard controlsEnabled else { return }
+                                withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
+                            }
+                    )
+                    .onTapGesture {
+                        guard controlsEnabled else { return }
+                        Haptics.selection()
+                        withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard controlsEnabled else { return }
+                            withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
+                        }
                     }
-                }
-                .onEnded { _ in
-                    guard !isStopping else { return }
-                    withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
-                }
-        )
-        .onTapGesture {
-            guard !isStopping else { return }
-            Haptics.selection()
-            withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !isStopping else { return }
-                withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
             }
         }
+        .clipShape(Capsule())
+        .disabled(!controlsEnabled)
+        .allowsHitTesting(controlsEnabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(LocalizationHelper.localized("Stop tracking"))
         .accessibilityHint(LocalizationHelper.localized("Slide left to stop the ride"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { requestStop(maxSlide: maxSlide) }
+        .accessibilityAction {
+            guard controlsEnabled else { return }
+            requestStop(maxSlide: maxSlide)
+        }
     }
 
     private func requestStop(maxSlide: CGFloat) {
-        guard !isStopping else { return }
-        isStopping = true
+        guard stopState.beginPendingStop(isTouchLocked: isDisabled) else { return }
         Haptics.notify(.warning)
         withAnimation(.easeOut(duration: 0.15)) { dragOffset = -maxSlide }
-        Task { @MainActor in
+        stopTask?.cancel()
+        stopTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            stopTask = nil
+            guard stopState.completePendingStop(isTouchLocked: isDisabled) else {
+                withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
+                return
+            }
             onStop()
         }
+    }
+
+    private func cancelPendingStop() {
+        stopTask?.cancel()
+        stopTask = nil
+        stopState.cancelPending()
+        withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
     }
 }
 
@@ -2380,6 +3492,8 @@ struct LiveShareActionDrawer: View {
     let isStarting: Bool
     let isAuthenticated: Bool
     var activeViewers: Int = 0
+    var compactSize: CGFloat? = nil
+    var isDisabled: Bool = false
     let onStart: () -> Void
     let onStop: () -> Void
     let onShare: () -> Void
@@ -2393,6 +3507,7 @@ struct LiveShareActionDrawer: View {
 
     var body: some View {
         Button {
+            guard !isDisabled else { return }
             guard isAuthenticated else {
                 onAuthRequired()
                 return
@@ -2418,7 +3533,7 @@ struct LiveShareActionDrawer: View {
                             .dynamicTypeSize(...(controlsV2 ? Self.largestIconTypeSize : .accessibility5))
                     }
                 }
-                .foregroundStyle(controlsV2 ? v2Foreground : BrandColor.navy900)
+                .foregroundStyle(controlsV2 ? v2Foreground : compactIdleForeground)
                 .frame(width: buttonSize, height: buttonSize)
                 .background(controlsV2 ? v2Background : AnyShapeStyle(baseBackground), in: Circle())
                 .contentShape(Circle())
@@ -2444,7 +3559,12 @@ struct LiveShareActionDrawer: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1.0)
         .accessibilityLabel(baseAccessibilityLabel)
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled { isOpen = false }
+        }
         .overlay {
             // TASK-428: a tap anywhere outside the speed-dial closes it, as Android's tap outside
             // and Back do. Between the button and the stack, so a tap on the button closes it too.
@@ -2545,7 +3665,7 @@ struct LiveShareActionDrawer: View {
     static let largestIconTypeSize: DynamicTypeSize = .xxLarge
     /// Twice the longest screen side on any iPhone or iPad, so the catcher reaches every edge.
     static let outsideTapCatcherSize: CGFloat = 4000
-    private var buttonSize: CGFloat { controlsV2 ? Self.v2Size : 54 }
+    private var buttonSize: CGFloat { compactSize ?? (controlsV2 ? Self.v2Size : 54) }
 
     /// State shows as colour: the map-control material while idle, sky blue while sharing.
     private var v2Background: AnyShapeStyle {
@@ -2585,11 +3705,18 @@ struct LiveShareActionDrawer: View {
         return "antenna.radiowaves.left.and.right"
     }
 
+    private var compactIdleForeground: Color {
+        if compactSize != nil && isAuthenticated && !isActive && !isStarting && !isOpen {
+            return .primary
+        }
+        return BrandColor.navy900
+    }
+
     private var baseBackground: Color {
         if !isAuthenticated { return Color(.systemGray3).opacity(0.7) }
         if isActive || isStarting { return BrandColor.cyanBright }
         if isOpen { return Color(.systemGray4) }
-        return Color(.systemGray3)
+        return compactSize != nil ? Color(uiColor: .secondarySystemGroupedBackground) : Color(.systemGray3)
     }
 
     private var baseAccessibilityLabel: String {
@@ -3153,4 +4280,17 @@ struct RadialStartTrackingControl: View {
     private func distance(_ lhs: CGPoint, _ rhs: CGPoint) -> CGFloat {
         hypot(lhs.x - rhs.x, lhs.y - rhs.y)
     }
+}
+
+/// TASK-474: restarts the group camera's 5 s switching when it starts, stops, or a GPS tap
+/// jumps views.
+private struct GroupCameraKey: Equatable {
+    let running: Bool
+    let taps: Int
+}
+
+/// What 2027 Home opens full screen in place of a tab (shvm 26 Dec 15:23).
+private enum WorldFullScreen: String, Identifiable {
+    case history, settings
+    var id: String { rawValue }
 }

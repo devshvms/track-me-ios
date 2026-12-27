@@ -18,6 +18,12 @@ enum GroupEndReason: String, Codable {
 struct GroupEndNotice: Equatable, Codable {
     let reason: GroupEndReason
     let rideStillRecording: Bool
+
+    /// Product 27 Dec 07:05 (item 3): "Your ride is still recording" stops being true when that
+    /// ride ends, so that notice goes with it. Any other notice waits for OK.
+    static func afterRideEnded(_ notice: GroupEndNotice?) -> GroupEndNotice? {
+        notice?.rideStillRecording == true ? nil : notice
+    }
 }
 
 struct GroupSessionState: Equatable, Codable {
@@ -53,6 +59,8 @@ struct GroupSessionState: Equatable, Codable {
     var isClearingStatus = false
     var isStatusUndoAvailable = false
     var alertsMuted = false
+    /// The live share this phone hosts the group for (`GroupSessionStore.Record`).
+    var pairedLiveSessionId: String?
     var isActive: Bool {
         status == .preparing || status == .live || status == .degraded
     }
@@ -170,6 +178,8 @@ enum GroupWire {
         let wrappedToken: String?
         let encryptedMeta: String?
         let joinCode: String?
+        /// TASK-467: the live share a paired Live ride group belongs to; nil for a plain group.
+        var liveSessionId: String? = nil
     }
 
     struct SyncResult: Equatable {
@@ -219,7 +229,8 @@ enum GroupWire {
             expiresAtMillis: try millis(json, "expiresAt"),
             wrappedToken: nonEmpty(json["wrappedToken"] as? String),
             encryptedMeta: nonEmpty(json["meta"] as? String),
-            joinCode: nonEmpty(json["joinCode"] as? String)
+            joinCode: nonEmpty(json["joinCode"] as? String),
+            liveSessionId: nonEmpty(json["liveSessionId"] as? String)
         )
     }
 

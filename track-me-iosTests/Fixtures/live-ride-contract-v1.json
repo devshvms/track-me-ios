@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "canonical": "track-me-ios/track-me-iosTests/Fixtures and track-me-android/app/src/test/resources: the same file in both; change both together",
+  "note": "TASK-467/468 Live ride wire contract. iOS #64 shipped a Live ride that sent a plain track/start and no liveSessionId on join, so Android and iOS riders could not join each other (26 Dec device test). Both apps build these exact bodies from these inputs and read these exact replies. Envelopes are opaque here but match the relay's pattern (v1.<16>.<22+>), so the relay's parsePair accepts this liveRide as is.",
+  "token": "AAECAwQFBgcICQoLDA0ODw",
+  "tokenHash": "5d2611d5a4dd2b40b277dfdb5ecf5b49819150d7d5c62f4eef960cb0c24db20c",
+  "start": {
+    "input": {
+      "durationMinutes": 120,
+      "username": "Rider A",
+      "activity": "cycle",
+      "joinCode": "K7P2QX",
+      "wrappedToken": "v1.AgICAgICAgICAgIC.d3JhcHBlZC10b2tlbi1maXh0dXJlLXg",
+      "meta": "v1.AAAAAAAAAAAAAAAA.bWV0YS1lbnZlbG9wZS1maXh0dXJl",
+      "roster": "v1.AQEBAQEBAQEBAQEB.cm9zdGVyLWVudmVsb3BlLWZpeHR1cmU"
+    },
+    "body": {
+      "durationMinutes": 120,
+      "username": "Rider A",
+      "liveRide": {
+        "activity": "cycle",
+        "tokenHash": "5d2611d5a4dd2b40b277dfdb5ecf5b49819150d7d5c62f4eef960cb0c24db20c",
+        "joinCode": "K7P2QX",
+        "wrappedToken": "v1.AgICAgICAgICAgIC.d3JhcHBlZC10b2tlbi1maXh0dXJlLXg",
+        "meta": "v1.AAAAAAAAAAAAAAAA.bWV0YS1lbnZlbG9wZS1maXh0dXJl",
+        "roster": "v1.AQEBAQEBAQEBAQEB.cm9zdGVyLWVudmVsb3BlLWZpeHR1cmU"
+      }
+    }
+  },
+  "startResponse": {
+    "sessionId": "0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+    "joinCode": "K7P2QX",
+    "shareLink": "https://example.test/live/0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "expiresAt": "2027-01-01T02:00:00.000Z",
+    "notifiedWatchersCount": 0
+  },
+  "resolveResponse": {
+    "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+    "state": "LIVE",
+    "memberCount": 1,
+    "maxMembers": 5,
+    "expiresAt": 1798768800000,
+    "joinCode": "K7P2QX",
+    "meta": "v1.AAAAAAAAAAAAAAAA.bWV0YS1lbnZlbG9wZS1maXh0dXJl",
+    "liveSessionId": "0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+  },
+  "plainResolveResponse": {
+    "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+    "state": "PREPARING",
+    "memberCount": 1,
+    "maxMembers": 5,
+    "expiresAt": 1798768800000,
+    "joinCode": "K7P2QX",
+    "meta": "v1.AAAAAAAAAAAAAAAA.bWV0YS1lbnZlbG9wZS1maXh0dXJl"
+  },
+  "linkSessionId": "0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+  "otherLinkSessionId": "1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
+  "join": {
+    "input": {
+      "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+      "roster": "v1.AwMDAwMDAwMDAwMD.am9pbi1yb3N0ZXItZW52ZWxvcGUteHg",
+      "viaCode": false,
+      "liveSessionId": "0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+    },
+    "body": {
+      "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+      "tokenHash": "5d2611d5a4dd2b40b277dfdb5ecf5b49819150d7d5c62f4eef960cb0c24db20c",
+      "roster": "v1.AwMDAwMDAwMDAwMD.am9pbi1yb3N0ZXItZW52ZWxvcGUteHg",
+      "viaCode": false,
+      "liveSessionId": "0b6a1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+    }
+  },
+  "plainJoin": {
+    "input": {
+      "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+      "roster": "v1.AwMDAwMDAwMDAwMD.am9pbi1yb3N0ZXItZW52ZWxvcGUteHg",
+      "viaCode": true,
+      "liveSessionId": null
+    },
+    "body": {
+      "groupId": "7f3e2d1c-0b9a-4876-9543-210fedcba987",
+      "tokenHash": "5d2611d5a4dd2b40b277dfdb5ecf5b49819150d7d5c62f4eef960cb0c24db20c",
+      "roster": "v1.AwMDAwMDAwMDAwMD.am9pbi1yb3N0ZXItZW52ZWxvcGUteHg",
+      "viaCode": true
+    }
+  }
+}

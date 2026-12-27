@@ -469,6 +469,8 @@ enum WeeklyRecapScheduler {
             ledger: ledger,
             calendar: calendar
         )
+        // TASK-465 (§13): last, so the weekly notice above has first claim on the week's budget.
+        await RecapReminderScheduler.refresh(now: now, calendar: calendar, ledger: ledger)
     }
 
     /// Cancels a pending recap notification — called when the rider has seen the recap in the app.

@@ -6,37 +6,37 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erlaube TrackMe, deine Karten in Fotos zu speichern."
+            "value" : "TrackMe speichert deine Karten zum Teilen und deine Rückblick-Videos in Fotos."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permite que TrackMe guarde tus tarjetas en Fotos."
+            "value" : "TrackMe guarda en Fotos tus tarjetas para compartir y tus videos resumen."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Autorisez TrackMe à enregistrer vos cartes dans Photos."
+            "value" : "TrackMe enregistre vos cartes de partage et vos vidéos récap dans Photos."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TrackMe को आपके शेयर कार्ड फ़ोटो में सेव करने दें।"
+            "value" : "TrackMe आपके शेयर कार्ड और रीकैप वीडियो फ़ोटो में सेव करता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TrackMe が共有カードを写真に保存できるようにします。"
+            "value" : "TrackMeは共有カードとリキャップ動画を「写真」に保存します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许 TrackMe 将分享卡片保存到照片。"
+            "value" : "TrackMe 会将你的分享卡片和回顾视频存储到“照片”。"
           }
         }
       }

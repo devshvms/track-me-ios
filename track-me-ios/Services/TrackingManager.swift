@@ -133,6 +133,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
     var state: TrackingState = .idle
     var currentRideId: UUID?
     var points: [CLLocation] = []
+    var gpsAccuracyMeters: Double? = nil
+    var rideStartTime: Date? = nil
     var currentSpeed: Double = 0.0
     var totalDistance: Double = 0.0
     var maxSpeedMps: Double = 0.0
@@ -575,6 +577,27 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         return didStart
     }
 
+    /// TASK-468: what a Live ride join checks before it reserves a seat (`LiveRideJoinCoordinator`).
+    var locationAuthorization: LocationAuth { mappedAuth }
+    var hasFullAccuracyLocation: Bool { locationManager.accuracyAuthorization == .fullAccuracy }
+
+    /// TASK-468: starts the recorder for a joined Live ride. The join asked for location first, so
+    /// this never prompts for it; it reports whether recording started, so a failed start leaves
+    /// the session (Android releases the seat when its recorder service doesn't start).
+    @discardableResult
+    func startTrackingForLiveRide(persona: RidePersona) -> Bool {
+        guard state == .idle, currentRideId == nil else { return false }
+        guard mappedAuth == .whenInUse || mappedAuth == .always else { return false }
+        selectedPersona = persona
+        beginTracking()
+        requestAlwaysUpgradeIfAppropriate()
+        let didStart = state != .idle && currentRideId != nil
+        if !didStart {
+            selectedPersona = .auto
+        }
+        return didStart
+    }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         enforceStandbyExpiryIfNeeded()
         if isOnboardingFinished(),
@@ -693,6 +716,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
         locationManager.activityType = Self.activityType(for: selectedPersona)
         let rideStartTime = Date()
+        self.rideStartTime = rideStartTime
+        self.gpsAccuracyMeters = nil
         lastGpsPauseTelemetryDate = .distantPast
         let newRide = Ride(
             startTime: rideStartTime,
@@ -1038,6 +1063,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         )
         lastV2DisplayCoordinate = last.coordinate
         locationManager.activityType = Self.activityType(for: selectedPersona)
+        rideStartTime = ride.startTime
+        gpsAccuracyMeters = (last.accuracy.isFinite && last.accuracy >= 0) ? last.accuracy : nil
         lastGpsTimestamp = last.timestamp
         timeSinceLastGps = Date().timeIntervalSince(last.timestamp)
         currentSpeed = 0.0
@@ -1109,6 +1136,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         }
         let finalDistanceMeters = totalDistance
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
+        rideStartTime = nil
+        gpsAccuracyMeters = nil
         elapsedDurationInMillis = 0
         if discard {
             points.removeAll(keepingCapacity: false)
@@ -1282,6 +1312,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         liveShareIntervalTracker.clear()
         DataRepository.shared.deleteRide(rideId: id)
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         GroupRideManager.shared.refreshLocationSource()
         points.removeAll(keepingCapacity: false)
         currentSpeed = 0
@@ -1296,6 +1327,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         selectedPersona = .auto
         locationManager.activityType = LocationSessionConfig.recordingRide.activityType
         isAutoPaused = false
+        gpsAccuracyMeters = nil
+        rideStartTime = nil
         timeSinceLastGps = 0
         lastGpsTimestamp = nil
 
@@ -1343,6 +1376,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             DataRepository.shared.deleteRide(rideId: id)
         }
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
         points.removeAll(keepingCapacity: false)
         currentSpeed = 0
         totalDistance = 0
@@ -1357,6 +1391,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         selectedPersona = .auto
         locationManager.activityType = LocationSessionConfig.recordingRide.activityType
         isAutoPaused = false
+        gpsAccuracyMeters = nil
+        rideStartTime = nil
         timeSinceLastGps = 0
         lastGpsTimestamp = nil
         GroupRideManager.shared.refreshLocationSource()
@@ -1563,6 +1599,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
             if let newestAdmitted {
                 lastGpsTimestamp = newestAdmitted.timestamp
+                let acc = newestAdmitted.horizontalAccuracy
+                gpsAccuracyMeters = (acc.isFinite && acc >= 0) ? acc : nil
                 let isStationary = isAutoPaused || motionSensor.isDeviceStationary()
                 if HandsFreeReliabilityPolicy.shouldSuppressGpsLost(
                     isGpsThrottled: isGpsThrottled,
@@ -1670,6 +1708,8 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
             }
 
             points.append(smoothedLocation)
+            let v1Acc = smoothedLocation.horizontalAccuracy
+            gpsAccuracyMeters = (v1Acc.isFinite && v1Acc >= 0) ? v1Acc : nil
             emitRideFirstFixIfNeeded(accuracyMeters: smoothedLocation.horizontalAccuracy)
 
 
@@ -1982,6 +2022,9 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
 
         let finalDistanceMeters = totalDistance
         currentRideId = nil
+        GroupRideManager.shared.rideEnded()
+        rideStartTime = nil
+        gpsAccuracyMeters = nil
         elapsedDurationInMillis = 0
         points.removeAll(keepingCapacity: false)
         totalDistance = 0

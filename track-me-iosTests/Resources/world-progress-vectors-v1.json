@@ -1,0 +1,449 @@
+{
+ "version": 1,
+ "rules": "checkpointsDone counts minutes <= m (Marina at 0 counts). next = first checkpoint with minutes > m. Cairns every 60 min only inside segments longer than 180 min. A crossing from a to b lists checkpoints with a < minutes <= b, in order. Fractional minutes are allowed.",
+ "progress": [
+  {
+   "minutes": 0,
+   "checkpointsDone": 1,
+   "of": 23,
+   "lastDone": "marina",
+   "next": "lighthouse",
+   "minutesToNext": 10,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 5,
+   "checkpointsDone": 1,
+   "of": 23,
+   "lastDone": "marina",
+   "next": "lighthouse",
+   "minutesToNext": 5,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 9.5,
+   "checkpointsDone": 1,
+   "of": 23,
+   "lastDone": "marina",
+   "next": "lighthouse",
+   "minutesToNext": 0.5,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 10,
+   "checkpointsDone": 2,
+   "of": 23,
+   "lastDone": "lighthouse",
+   "next": "park",
+   "minutesToNext": 20,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 29,
+   "checkpointsDone": 2,
+   "of": 23,
+   "lastDone": "lighthouse",
+   "next": "park",
+   "minutesToNext": 1,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 30,
+   "checkpointsDone": 3,
+   "of": 23,
+   "lastDone": "park",
+   "next": "oldtown",
+   "minutesToNext": 30,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 41,
+   "checkpointsDone": 3,
+   "of": 23,
+   "lastDone": "park",
+   "next": "oldtown",
+   "minutesToNext": 19,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 59,
+   "checkpointsDone": 3,
+   "of": 23,
+   "lastDone": "park",
+   "next": "oldtown",
+   "minutesToNext": 1,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 60,
+   "checkpointsDone": 4,
+   "of": 23,
+   "lastDone": "oldtown",
+   "next": "gate",
+   "minutesToNext": 60,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 119,
+   "checkpointsDone": 4,
+   "of": 23,
+   "lastDone": "oldtown",
+   "next": "gate",
+   "minutesToNext": 1,
+   "level": 1,
+   "region": "coast",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 120,
+   "checkpointsDone": 5,
+   "of": 23,
+   "lastDone": "gate",
+   "next": "sunflower",
+   "minutesToNext": 60,
+   "level": 2,
+   "region": "plains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 121,
+   "checkpointsDone": 5,
+   "of": 23,
+   "lastDone": "gate",
+   "next": "sunflower",
+   "minutesToNext": 59,
+   "level": 2,
+   "region": "plains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 179,
+   "checkpointsDone": 5,
+   "of": 23,
+   "lastDone": "gate",
+   "next": "sunflower",
+   "minutesToNext": 1,
+   "level": 2,
+   "region": "plains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 180,
+   "checkpointsDone": 6,
+   "of": 23,
+   "lastDone": "sunflower",
+   "next": "windmill",
+   "minutesToNext": 90,
+   "level": 2,
+   "region": "plains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 590,
+   "checkpointsDone": 8,
+   "of": 23,
+   "lastDone": "orchard",
+   "next": "bridge",
+   "minutesToNext": 10,
+   "level": 2,
+   "region": "plains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 600,
+   "checkpointsDone": 9,
+   "of": 23,
+   "lastDone": "bridge",
+   "next": "millpond",
+   "minutesToNext": 180,
+   "level": 3,
+   "region": "valley",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 700,
+   "checkpointsDone": 9,
+   "of": 23,
+   "lastDone": "bridge",
+   "next": "millpond",
+   "minutesToNext": 80,
+   "level": 3,
+   "region": "valley",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 1799,
+   "checkpointsDone": 12,
+   "of": 23,
+   "lastDone": "waterfall",
+   "next": "fort",
+   "minutesToNext": 1,
+   "level": 3,
+   "region": "valley",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 1800,
+   "checkpointsDone": 13,
+   "of": 23,
+   "lastDone": "fort",
+   "next": "canyon",
+   "minutesToNext": 480,
+   "level": 4,
+   "region": "desert",
+   "nextCairnAt": 1860,
+   "minutesToCairn": 60,
+   "launchReady": false
+  },
+  {
+   "minutes": 2280,
+   "checkpointsDone": 14,
+   "of": 23,
+   "lastDone": "canyon",
+   "next": "desertgate",
+   "minutesToNext": 600,
+   "level": 4,
+   "region": "desert",
+   "nextCairnAt": 2340,
+   "minutesToCairn": 60,
+   "launchReady": false
+  },
+  {
+   "minutes": 2600,
+   "checkpointsDone": 14,
+   "of": 23,
+   "lastDone": "canyon",
+   "next": "desertgate",
+   "minutesToNext": 280,
+   "level": 4,
+   "region": "desert",
+   "nextCairnAt": 2640,
+   "minutesToCairn": 40,
+   "launchReady": false
+  },
+  {
+   "minutes": 4499,
+   "checkpointsDone": 17,
+   "of": 23,
+   "lastDone": "dryfalls",
+   "next": "camp",
+   "minutesToNext": 1,
+   "level": 4,
+   "region": "desert",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 4500,
+   "checkpointsDone": 18,
+   "of": 23,
+   "lastDone": "camp",
+   "next": "switchback",
+   "minutesToNext": 780,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": 4560,
+   "minutesToCairn": 60,
+   "launchReady": false
+  },
+  {
+   "minutes": 5280,
+   "checkpointsDone": 19,
+   "of": 23,
+   "lastDone": "switchback",
+   "next": "eagle",
+   "minutesToNext": 900,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": 5340,
+   "minutesToCairn": 60,
+   "launchReady": false
+  },
+  {
+   "minutes": 5680,
+   "checkpointsDone": 19,
+   "of": 23,
+   "lastDone": "switchback",
+   "next": "eagle",
+   "minutesToNext": 500,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": 5700,
+   "minutesToCairn": 20,
+   "launchReady": false
+  },
+  {
+   "minutes": 6179,
+   "checkpointsDone": 19,
+   "of": 23,
+   "lastDone": "switchback",
+   "next": "eagle",
+   "minutesToNext": 1,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 6180,
+   "checkpointsDone": 20,
+   "of": 23,
+   "lastDone": "eagle",
+   "next": "glacier",
+   "minutesToNext": 900,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": 6240,
+   "minutesToCairn": 60,
+   "launchReady": false
+  },
+  {
+   "minutes": 8999,
+   "checkpointsDone": 22,
+   "of": 23,
+   "lastDone": "ridge",
+   "next": "summit",
+   "minutesToNext": 1,
+   "level": 5,
+   "region": "mountains",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": false
+  },
+  {
+   "minutes": 9000,
+   "checkpointsDone": 23,
+   "of": 23,
+   "lastDone": "summit",
+   "next": null,
+   "minutesToNext": null,
+   "level": 6,
+   "region": "summit",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": true
+  },
+  {
+   "minutes": 9600,
+   "checkpointsDone": 23,
+   "of": 23,
+   "lastDone": "summit",
+   "next": null,
+   "minutesToNext": null,
+   "level": 6,
+   "region": "summit",
+   "nextCairnAt": null,
+   "minutesToCairn": null,
+   "launchReady": true
+  }
+ ],
+ "crossings": [
+  {
+   "from": 0,
+   "to": 25,
+   "crossed": [
+    "lighthouse"
+   ]
+  },
+  {
+   "from": 23,
+   "to": 41,
+   "crossed": [
+    "park"
+   ]
+  },
+  {
+   "from": 41,
+   "to": 41,
+   "crossed": []
+  },
+  {
+   "from": 590,
+   "to": 650,
+   "crossed": [
+    "bridge"
+   ]
+  },
+  {
+   "from": 100,
+   "to": 700,
+   "crossed": [
+    "gate",
+    "sunflower",
+    "windmill",
+    "orchard",
+    "bridge"
+   ]
+  },
+  {
+   "from": 4400,
+   "to": 4600,
+   "crossed": [
+    "camp"
+   ]
+  },
+  {
+   "from": 8990,
+   "to": 9050,
+   "crossed": [
+    "summit"
+   ]
+  }
+ ]
+}

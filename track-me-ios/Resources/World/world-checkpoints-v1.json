@@ -1,0 +1,203 @@
+{
+ "version": 1,
+ "note": "TrackMe World 1.9.8. Minutes are moving minutes from any trip mode. Level thresholds are today's (0/120/600/1800/4500/9000). Marina (0) counts as done from day 0 (endowed progress). The Launch Station is not a checkpoint: it unlocks at the Summit.",
+ "levels": [
+  {
+   "level": 1,
+   "minMinutes": 0,
+   "region": "coast",
+   "nameKey": "gamificationLevel1"
+  },
+  {
+   "level": 2,
+   "minMinutes": 120,
+   "region": "plains",
+   "nameKey": "gamificationLevel2"
+  },
+  {
+   "level": 3,
+   "minMinutes": 600,
+   "region": "valley",
+   "nameKey": "gamificationLevel3"
+  },
+  {
+   "level": 4,
+   "minMinutes": 1800,
+   "region": "desert",
+   "nameKey": "gamificationLevel4"
+  },
+  {
+   "level": 5,
+   "minMinutes": 4500,
+   "region": "mountains",
+   "nameKey": "gamificationLevel5"
+  },
+  {
+   "level": 6,
+   "minMinutes": 9000,
+   "region": "summit",
+   "nameKey": "gamificationLevel6"
+  }
+ ],
+ "checkpoints": [
+  {
+   "id": "marina",
+   "index": 0,
+   "minutes": 0,
+   "region": "coast",
+   "gateLevel": 1
+  },
+  {
+   "id": "lighthouse",
+   "index": 1,
+   "minutes": 10,
+   "region": "coast"
+  },
+  {
+   "id": "park",
+   "index": 2,
+   "minutes": 30,
+   "region": "coast"
+  },
+  {
+   "id": "oldtown",
+   "index": 3,
+   "minutes": 60,
+   "region": "coast"
+  },
+  {
+   "id": "gate",
+   "index": 4,
+   "minutes": 120,
+   "region": "plains",
+   "gateLevel": 2
+  },
+  {
+   "id": "sunflower",
+   "index": 5,
+   "minutes": 180,
+   "region": "plains"
+  },
+  {
+   "id": "windmill",
+   "index": 6,
+   "minutes": 270,
+   "region": "plains"
+  },
+  {
+   "id": "orchard",
+   "index": 7,
+   "minutes": 390,
+   "region": "plains"
+  },
+  {
+   "id": "bridge",
+   "index": 8,
+   "minutes": 600,
+   "region": "valley",
+   "gateLevel": 3
+  },
+  {
+   "id": "millpond",
+   "index": 9,
+   "minutes": 780,
+   "region": "valley"
+  },
+  {
+   "id": "pines",
+   "index": 10,
+   "minutes": 1020,
+   "region": "valley"
+  },
+  {
+   "id": "waterfall",
+   "index": 11,
+   "minutes": 1380,
+   "region": "valley"
+  },
+  {
+   "id": "fort",
+   "index": 12,
+   "minutes": 1800,
+   "region": "desert",
+   "gateLevel": 4
+  },
+  {
+   "id": "canyon",
+   "index": 13,
+   "minutes": 2280,
+   "region": "desert"
+  },
+  {
+   "id": "desertgate",
+   "index": 14,
+   "minutes": 2880,
+   "region": "desert"
+  },
+  {
+   "id": "mesa",
+   "index": 15,
+   "minutes": 3480,
+   "region": "desert"
+  },
+  {
+   "id": "dryfalls",
+   "index": 16,
+   "minutes": 3960,
+   "region": "desert"
+  },
+  {
+   "id": "camp",
+   "index": 17,
+   "minutes": 4500,
+   "region": "mountains",
+   "gateLevel": 5
+  },
+  {
+   "id": "switchback",
+   "index": 18,
+   "minutes": 5280,
+   "region": "mountains"
+  },
+  {
+   "id": "eagle",
+   "index": 19,
+   "minutes": 6180,
+   "region": "mountains"
+  },
+  {
+   "id": "glacier",
+   "index": 20,
+   "minutes": 7080,
+   "region": "mountains"
+  },
+  {
+   "id": "ridge",
+   "index": 21,
+   "minutes": 7980,
+   "region": "mountains"
+  },
+  {
+   "id": "summit",
+   "index": 22,
+   "minutes": 9000,
+   "region": "summit",
+   "gateLevel": 6
+  }
+ ],
+ "launchStation": {
+  "id": "launch",
+  "unlocksAtMinutes": 9000
+ },
+ "cairns": {
+  "everyMinutes": 60,
+  "onlyOnSegmentsLongerThan": 180
+ },
+ "weeklyGoal": {
+  "default": 3,
+  "min": 1,
+  "max": 7,
+  "weekStarts": "monday-00:00-local",
+  "counts": "qualifying trips (same rule as the activation cohort)"
+ }
+}
