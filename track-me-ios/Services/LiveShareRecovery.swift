@@ -16,6 +16,8 @@ nonisolated struct PersistedLiveShareSession: Codable, Equatable, Sendable {
     var notifyWatchersOnEnd: Bool
     var notifiedWatchersCount: Int
     var sharedWatcherNames: [String]
+    /// "Let friends join" for this share (TASK-468). A record without it comes back watch only.
+    var allowsJoining: Bool? = nil
 }
 
 /// A stop the server has not confirmed yet, with what its request body needs.

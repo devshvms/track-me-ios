@@ -39,6 +39,11 @@ class LiveSharingManager {
     var notifyWatchersOnEnd: Bool = true {
         didSet { if oldValue != notifyWatchersOnEnd { persistActiveSession() } }
     }
+    /// The Live ride's "Let friends join" (`LiveRideManager.allowsJoining`), kept with the share so
+    /// a host who turned it off still hands out a watch-only link after a kill.
+    var allowsJoining: Bool = true {
+        didSet { if oldValue != allowsJoining { persistActiveSession() } }
+    }
     var activeViewers: Int = 0
     var notifiedWatchersCount: Int = 0
     var sharedWatcherNames: [String] = []
@@ -279,7 +284,8 @@ class LiveSharingManager {
             sessionId: sessionId, shareLink: shareLink, expiresAt: expiresAt,
             startedAt: sessionStartTime ?? Date(), isRideLinked: isRideLinked,
             isLiveSharePrimary: isLiveSharePrimary, notifyWatchersOnEnd: notifyWatchersOnEnd,
-            notifiedWatchersCount: notifiedWatchersCount, sharedWatcherNames: sharedWatcherNames))
+            notifiedWatchersCount: notifiedWatchersCount, sharedWatcherNames: sharedWatcherNames,
+            allowsJoining: allowsJoining))
     }
 
     /// TASK-468 item 2, once per launch: after ride recovery, and before the group restores so the
@@ -315,6 +321,7 @@ class LiveSharingManager {
         isRideLinked = stored.isRideLinked
         isLiveSharePrimary = stored.isLiveSharePrimary
         notifyWatchersOnEnd = stored.notifyWatchersOnEnd
+        allowsJoining = stored.allowsJoining ?? false
         notifiedWatchersCount = stored.notifiedWatchersCount
         sharedWatcherNames = stored.sharedWatcherNames
         activeViewers = 0
@@ -638,7 +645,8 @@ class LiveSharingManager {
                           sessionId: sessionId, activeViewers: activeViewers,
                           expiresAtMillis: expiresAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0,
                           notifiedWatchersCount: notifiedWatchersCount,
-                          sharedWatcherNames: sharedWatcherNames)
+                          sharedWatcherNames: sharedWatcherNames,
+                          allowsJoining: allowsJoining)
     }
 
     /// Tells the group this phone hosts with the share that the share stopped, so it ends here
@@ -683,6 +691,7 @@ class LiveSharingManager {
             self.isStarting = false
             self.isLiveSharePrimary = false
             self.notifyWatchersOnEnd = true
+            self.allowsJoining = true
             self.activeViewers = 0
             self.notifiedWatchersCount = 0
             self.sharedWatcherNames = []
@@ -736,6 +745,7 @@ class LiveSharingManager {
             self.isStarting = false
             self.isLiveSharePrimary = false
             self.notifyWatchersOnEnd = true
+            self.allowsJoining = true
             self.activeViewers = 0
             self.notifiedWatchersCount = 0
             self.sharedWatcherNames = []

@@ -208,6 +208,35 @@ final class LiveShareRecoveryTests: XCTestCase {
         await sharing.stopQueue.settle()
     }
 
+    func testLetFriendsJoinIsKeptWithTheShareAndAnOlderRecordComesBackWatchOnly() async {
+        let store = InMemoryLiveShareSessionStore()
+        var withChoice = stored()
+        withChoice.allowsJoining = true
+        store.active = withChoice
+        let sharing = manager(store, Relay([200]))
+        sharing.restoreAfterLaunch(rideResumed: true, now: now)
+        XCTAssertTrue(sharing.allowsJoining)
+        XCTAssertTrue(sharing.liveRideSnapshot.allowsJoining)
+        sharing.allowsJoining = false
+        XCTAssertEqual(store.active?.allowsJoining, false, "a change while live is kept")
+        sharing.stopSession()
+        await sharing.stopQueue.settle()
+
+        let older = InMemoryLiveShareSessionStore()
+        older.active = stored("sess_2")
+        XCTAssertNil(older.active?.allowsJoining)
+        let relaunched = manager(older, Relay([200]))
+        relaunched.restoreAfterLaunch(rideResumed: true, now: now)
+        XCTAssertFalse(relaunched.allowsJoining, "unknown choice: watch only (fails closed)")
+        relaunched.stopSession()
+        await relaunched.stopQueue.settle()
+
+        let encoded = try? JSONEncoder().encode(stored())
+        let decoded = encoded.flatMap { try? JSONDecoder().decode(PersistedLiveShareSession.self, from: $0) }
+        XCTAssertNotNil(decoded)
+        XCTAssertNil(decoded?.allowsJoining, "records saved before this change still read")
+    }
+
     func testAShareWhoseRideDidNotComeBackIsStoppedQuietly() async {
         let store = InMemoryLiveShareSessionStore()
         store.active = stored()

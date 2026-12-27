@@ -237,4 +237,54 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertEqual(backend.calls, [])
         XCTAssertEqual(names(), [])
     }
+
+    // MARK: "Let friends join" after a relaunch (Codex, #78)
+
+    private let token = "AbCdEfGhIjKlMnOpQrStUv"
+
+    private func restoredHostRelays(allowsJoining: Bool) {
+        share = LiveShareSnapshot(isActive: true, sessionId: "sess_1", activeViewers: 1, allowsJoining: allowsJoining)
+        group = liveGroup(riders: 1, leader: true)
+        group.inviteToken = token
+    }
+
+    func testAHostWhoTurnedJoiningOffStillSharesWatchOnlyAfterARelaunch() throws {
+        restoredHostRelays(allowsJoining: false)
+        let manager = makeManager()
+        XCTAssertEqual(manager.state.role, .host)
+        XCTAssertFalse(manager.allowsJoining, "the opt-out survives the kill")
+        let link = try XCTUnwrap(manager.linkToShare)
+        XCTAssertEqual(link, "https://trackme.shvms.in/live/sess_1", "no join token in what is copied or shared")
+        XCTAssertTrue(LiveRideLink.isWatchOnly(link), "so the message is the watch-only one")
+        let message = LiveRideSheetStrings.shareMessage(.cycle, link: link, localeCode: "en")
+        XCTAssertTrue(message.contains(link))
+        XCTAssertFalse(message.contains(token))
+    }
+
+    func testAHostWhoLeftJoiningOnKeepsTheJoinLinkAndATogglePersists() throws {
+        restoredHostRelays(allowsJoining: true)
+        let manager = makeManager()
+        var kept: [Bool] = []
+        manager.onAllowsJoiningChanged = { kept.append($0) }
+        XCTAssertTrue(manager.allowsJoining)
+        XCTAssertEqual(manager.linkToShare, "https://trackme.shvms.in/live/sess_1#\(token)")
+
+        manager.allowsJoining = false
+        XCTAssertEqual(kept, [false], "kept with the share, for the next relaunch")
+        manager.relaysChanged()
+        XCTAssertFalse(manager.allowsJoining, "an already restored session isn't overwritten by the relays")
+    }
+
+    func testStoppingARestoredHostTurnsJoiningBackOnForTheNextRide() async {
+        restoredHostRelays(allowsJoining: false)
+        let manager = makeManager()
+        await manager.stopOrLeave()
+        manager.relaysChanged()
+        XCTAssertTrue(manager.allowsJoining, "the share still winding down doesn't bring the opt-out back")
+        share = LiveShareSnapshot()
+        group = GroupSessionState()
+        manager.relaysChanged()
+        XCTAssertTrue(manager.allowsJoining)
+        XCTAssertEqual(manager.state, LiveRideState())
+    }
 }

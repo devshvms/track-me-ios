@@ -36,6 +36,8 @@ nonisolated struct LiveShareSnapshot: Equatable, Sendable {
     var expiresAtMillis: Int64 = 0
     var notifiedWatchersCount = 0
     var sharedWatcherNames: [String] = []
+    /// "Let friends join" as kept with the share, read when a relaunch restores the host.
+    var allowsJoining = true
 }
 
 enum LiveRideMerge {
