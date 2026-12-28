@@ -147,6 +147,8 @@ enum WorldEvent: Equatable {
     case contextRestored
     /// The host switches to the 2.5D fallback.
     case error(code: String)
+    /// The page drew a frame after the host asked (`WorldBridge.confirmFrameSource`): it is alive.
+    case hostFrame
 
     /// Decodes a `WKScriptMessage.body`: a dictionary, or a JSON string of one.
     /// Returns nil for anything malformed or for a type this build doesn't know, so a newer
@@ -184,6 +186,8 @@ enum WorldEvent: Equatable {
             return .contextRestored
         case "error":
             return .error(code: object["code"] as? String ?? "unknown")
+        case "hostFrame":
+            return .hostFrame
         default:
             return nil
         }
@@ -210,4 +214,10 @@ enum WorldBridge {
     static let hostShimSource = """
     window.\(hostObjectName) = Object.freeze({ postMessage: function (s) { window.webkit.messageHandlers.\(messageHandlerName).postMessage(s); } });
     """
+
+    /// Asks the page to prove it can still draw: it answers `hostFrame` after two animation
+    /// frames. A web content process that died or froze while the phone slept never answers.
+    /// The same call as Android's `WorldBridge.confirmFrame()`.
+    static let confirmFrameSource =
+        "requestAnimationFrame(() => requestAnimationFrame(() => \(hostObjectName).postMessage('{\"type\":\"hostFrame\"}')))"
 }
