@@ -267,6 +267,29 @@ final class ClassicRecapAvailabilityTests: XCTestCase {
         XCTAssertNil(request.pendingPeriod)
     }
 
+    /// Product 28 Dec (build 142, as Android #121): Home's one recap card shows only while that
+    /// recap is new; opened or closed with its X, it stays away, and the next recap shows again.
+    func testHomeShowsARecapUntilOpenedOrClosedAndThenTheNextOne() throws {
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let dec10 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12)))
+        let jan10 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 12)))
+
+        // In December, the month recap is November's: its key is the window start, as Android's.
+        let november = ClassicRecapAvailability.homeCardKey(period: .month, now: dec10, timeZone: utc)
+        XCTAssertEqual(november, "month:1793491200000")
+        XCTAssertEqual(ClassicRecapAvailability.visibleOnHome(.month, closedKey: nil, now: dec10, timeZone: utc), .month)
+        XCTAssertNil(ClassicRecapAvailability.visibleOnHome(.month, closedKey: november, now: dec10, timeZone: utc))
+
+        // In January, December's month recap and the year recap are other recaps: they show.
+        XCTAssertEqual(ClassicRecapAvailability.homeCardKey(period: .month, now: jan10, timeZone: utc), "month:1796083200000")
+        XCTAssertEqual(ClassicRecapAvailability.visibleOnHome(.month, closedKey: november, now: jan10, timeZone: utc), .month)
+        XCTAssertEqual(ClassicRecapAvailability.homeCardKey(period: .year, now: jan10, timeZone: utc), "year:1767225600000")
+        XCTAssertEqual(ClassicRecapAvailability.visibleOnHome(.year, closedKey: november, now: jan10, timeZone: utc), .year)
+        XCTAssertNil(ClassicRecapAvailability.visibleOnHome(nil, closedKey: nil, now: jan10, timeZone: utc))
+    }
+
     func testNextRefreshBoundaryMatchesMondayMonthAndYearRollovers() {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!

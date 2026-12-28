@@ -214,17 +214,6 @@ struct HistoryView: View {
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
 
                 List {
-                    if RecapHistoryEntry.showsCard(flagOn: recapEnabled, selecting: selecting,
-                                                   hasTrips: !filteredSummaries.isEmpty) {
-                        Section {
-                            RecapHistoryCard {
-                                TelemetryManager.shared.trackRecap(
-                                    RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
-                                recapPeriod = RecapHistoryEntry.openingPeriod
-                                showRecap = true
-                            }
-                        }
-                    }
                     ForEach(DateBucket.allCases, id: \.self) { bucket in
                         if let bucketSummaries = groupedSummaries[bucket], !bucketSummaries.isEmpty {
                             Section {
@@ -296,6 +285,22 @@ struct HistoryView: View {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button(action: onBack) { Image(systemName: "chevron.backward") }
                             .accessibilityLabel(LocalizationHelper.localized("Back"))
+                    }
+                }
+                // Past recaps: a film icon, no banner in the list (Product 28 Dec, as Android #121).
+                if RecapHistoryEntry.showsCard(flagOn: recapEnabled, selecting: selecting,
+                                               hasTrips: !filteredSummaries.isEmpty) {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            TelemetryManager.shared.trackRecap(
+                                RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
+                            recapPeriod = RecapHistoryEntry.openingPeriod
+                            showRecap = true
+                        } label: {
+                            Image(systemName: "film")
+                        }
+                        .accessibilityLabel(RecapStrings.text("recapVideoTitle") ?? "Recap video")
+                        .accessibilityIdentifier("history_recap_button")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {

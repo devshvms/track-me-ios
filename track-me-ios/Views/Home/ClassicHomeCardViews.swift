@@ -345,59 +345,81 @@ struct ClassicRecapCard: View {
     var title: String? = nil
     var subtitle: String? = nil
     let onOpenRecap: () -> Void
+    /// The X: Home shows this recap no more (Product 28 Dec, as Android #121). Nil hides it.
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Button(action: onOpenRecap) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color(hex: 0x29B6F6), lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .overlay {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x29B6F6))
+        // Two buttons side by side over one card: the X can't sit inside the open button.
+        HStack(spacing: 4) {
+            Button(action: onOpenRecap) {
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color(hex: 0x29B6F6), lineWidth: 2)
+                        .frame(width: 26, height: 26)
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color(hex: 0x29B6F6))
+                        }
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title ?? LocalizationHelper.localized("Recap ready"))
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(subtitle ?? LocalizationHelper.localized("Preview and share your trips as a short video"))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title ?? LocalizationHelper.localized("Recap ready"))
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle ?? LocalizationHelper.localized("Preview and share your trips as a short video"))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(LocalizationHelper.localized("classicRecapWatch"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: 0x0A1924))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color(hex: 0x29B6F6), in: Capsule())
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(LocalizationHelper.localized("classicRecapWatch"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(hex: 0x0A1924))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color(hex: 0x29B6F6), in: Capsule())
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .padding(.leading, 16)
+                .padding(.trailing, onClose == nil ? 16 : 0)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(
-                Color(hex: 0x0F172A),
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
-            .overlay {
-                if colorScheme == .dark {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            .buttonStyle(.plain)
+
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .accessibilityLabel(LocalizationHelper.localized("Close"))
+                .accessibilityIdentifier("home_classic_recap_close")
             }
         }
-        .buttonStyle(.plain)
+        .background(
+            Color(hex: 0x0F172A),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+        .overlay {
+            if colorScheme == .dark {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
