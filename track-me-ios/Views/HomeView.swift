@@ -220,10 +220,13 @@ struct HomeView: View {
 
     private func refreshClassicRecapReady() {
         let rxRecapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
-        classicRecapPeriod = ClassicRecapAvailability.readyPeriod(
-            classicLayoutOn: classicLayoutOn,
-            rxRecapEnabled: rxRecapEnabled,
-            context: modelContext
+        classicRecapPeriod = ClassicRecapAvailability.visibleOnHome(
+            ClassicRecapAvailability.readyPeriod(
+                classicLayoutOn: classicLayoutOn,
+                rxRecapEnabled: rxRecapEnabled,
+                context: modelContext
+            ),
+            closedKey: RecapPreferences().homeCardClosed
         )
         classicRecapBoundaryTask?.cancel()
         classicRecapBoundaryTask = nil
@@ -314,6 +317,14 @@ struct HomeView: View {
             .padding(.vertical, 6)
             .background(WorldHudStyle.glass, in: Capsule())
         }
+    }
+
+    /// Opened or closed with its X: Home shows this recap no more (Product 28 Dec, as Android #121).
+    private func closeClassicRecap() {
+        guard let period = classicRecapPeriod,
+              let key = ClassicRecapAvailability.homeCardKey(period: period) else { return }
+        RecapPreferences().closeHomeCard(key)
+        classicRecapPeriod = nil
     }
 
     @ViewBuilder
@@ -1237,9 +1248,11 @@ struct HomeView: View {
             },
             onOpenRecap: classicRecapPeriod.map { period in
                 {
+                    closeClassicRecap()
                     RecapOpenRequest.shared.open(period.toRecapPeriod, source: .history)
                 }
-            }
+            },
+            onCloseRecap: closeClassicRecap
         )
     }
 

@@ -39,6 +39,7 @@ struct HomeDashboardDeck: View {
     var topBarClearance: CGFloat = 0
     var onSelectWeekGoal: ((Int) -> Void)? = nil
     var onOpenRecap: (() -> Void)? = nil
+    var onCloseRecap: (() -> Void)? = nil
 
     private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
 
@@ -293,7 +294,7 @@ struct HomeDashboardDeck: View {
             }
         case .recap:
             if let onOpenRecap, classicRecapReady {
-                ClassicRecapCard(onOpenRecap: onOpenRecap)
+                ClassicRecapCard(onOpenRecap: onOpenRecap, onClose: onCloseRecap)
             }
         case .liveRide:
             ClassicLiveRideCard(

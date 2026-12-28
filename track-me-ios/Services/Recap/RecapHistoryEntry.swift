@@ -1,11 +1,12 @@
 import Foundation
 
-/// The recap card at the top of History (SCOPE_1.9.8 §13, Entry points), as on Android #87.
+/// History's recap entry (SCOPE_1.9.8 §13, Entry points): since build 142 a film icon in its top bar,
+/// not a card in the list (Product 28 Dec, as Android #121).
 nonisolated enum RecapHistoryEntry {
     /// History opens the recap on Month, as Android does. The sheet's picker changes it.
     static let openingPeriod: RecapPeriod = .month
 
-    /// Shown with `rx_recap` on, outside selection mode, above a list that has trips.
+    /// Shown with `rx_recap` on, outside selection mode, when the list has trips.
     static func showsCard(flagOn: Bool, selecting: Bool, hasTrips: Bool) -> Bool {
         flagOn && !selecting && hasTrips
     }

@@ -247,6 +247,17 @@ final class RecapReminderTests: XCTestCase {
         return d
     }
 
+    func testTheClosedHomeRecapCardIsKeptAndChangesNothingElse() {
+        let defaults = freshDefaults()
+        let prefs = RecapPreferences(defaults: defaults)
+        XCTAssertNil(prefs.homeCardClosed)
+        prefs.closeHomeCard("month:1793491200000")
+        XCTAssertEqual(RecapPreferences(defaults: defaults).homeCardClosed, "month:1793491200000", "kept across launches")
+        XCTAssertEqual(defaults.string(forKey: "recap_home_card_closed"), "month:1793491200000")
+        XCTAssertTrue(prefs.remindersEnabled, "the reminder switch is untouched")
+        XCTAssertNil(prefs.lastReadyKey(.month))
+    }
+
     func testRemindersAreOnUntilTurnedOff() {
         let prefs = RecapPreferences(defaults: freshDefaults())
         XCTAssertTrue(prefs.remindersEnabled)
