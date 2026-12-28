@@ -27,7 +27,8 @@ enum WorldHostPhase: Equatable {
     case ready(tier: WorldTier)
     /// Context lost; the world is trying to restore it.
     case restoring(tier: WorldTier)
-    /// 2.5D fallback. Sticky for the life of the host, so the screen never flips back and forth.
+    /// 2.5D fallback. Sticky while the app stays in front, so the screen never flips back and
+    /// forth; the next return to the front tries the 3D world again (build 142, as Android #118).
     case fallback(WorldFallbackReason)
 }
 
@@ -43,6 +44,11 @@ struct WorldHostDeadlines: Equatable {
     var restore: TimeInterval = 3
     /// How long the snapshot for the next first paint may hold back `pause`.
     var pauseSnapshot: TimeInterval = 1
+    /// Back in front, how long the page has to answer `hostFrame` before the web view is rebuilt
+    /// (Product 28 Dec: the World must be back within 5 s of waking the phone). Android's is 2 s.
+    var wakeFrame: TimeInterval = 2
+    /// Fresh web views tried after a host-side failure before the fallback shows (Android: 2).
+    var maxRebuilds = 2
 }
 
 struct WorldHostState: Equatable {
@@ -78,7 +84,7 @@ struct WorldHostState: Equatable {
             if case .restoring(let tier) = phase { phase = .ready(tier: tier) }
         case .error(let code):
             phase = .fallback(.worldError(code: code))
-        case .checkpointTap, .crossed:
+        case .checkpointTap, .crossed, .hostFrame:
             break
         }
     }
@@ -97,6 +103,11 @@ struct WorldHostState: Equatable {
     mutating func fail(_ reason: WorldFallbackReason) {
         guard !isShowingFallback else { return }
         phase = .fallback(reason)
+    }
+
+    /// A fresh web view replaces the old one: the new page loads and must say `ready` again.
+    mutating func rebuild() {
+        phase = .loading
     }
 }
 

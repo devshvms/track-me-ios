@@ -28,6 +28,8 @@ struct WorldHostView<Fallback: View>: View {
             if !controller.state.isShowingFallback {
                 // Loads underneath and crossfades in only once `ready` says `init` arrived.
                 WorldWebView(controller: controller)
+                    // A rebuilt web view (World after sleep, build 142) replaces the old one.
+                    .id(controller.generation)
                     .ignoresSafeArea()
                     .opacity(controller.showsLiveWorld ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: controller.showsLiveWorld)

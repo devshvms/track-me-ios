@@ -188,6 +188,98 @@ final class WorldHostControllerTests: XCTestCase {
         controller.tearDown()
     }
 
+    // MARK: Build 142: the World after sleep (Product 28 Dec; Android #118/#120)
+
+    func testKilledWebContentProcessGetsAFreshWebViewWithHomesStateNotTheFallback() throws {
+        let page = try writePage(Self.livePage)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient,
+                                             frameCache: frameCache())
+        var hudEvents: [WorldEvent] = []
+        controller.onWorldEvent = { hudEvents.append($0) }
+        controller.send(.setProgress(minutes: 120, glowFromMinutes: nil))
+        let first = controller.makeWebView()
+        waitUntil { controller.state.phase == .ready(tier: .medium) && hudEvents.count == 1 }
+
+        controller.webViewWebContentProcessDidTerminate(first)
+        XCTAssertEqual(controller.generation, 1)
+        XCTAssertEqual(controller.state.phase, .loading)
+        let second = try XCTUnwrap(controller.webView)
+        XCTAssertFalse(second === first)
+        controller.webViewWebContentProcessDidTerminate(first)   // the old view reporting late counts for nothing
+        XCTAssertEqual(controller.generation, 1)
+
+        waitUntil { controller.state.phase == .ready(tier: .medium) && hudEvents.count == 2 }
+        XCTAssertEqual(controller.state.phase, .ready(tier: .medium))
+        // The rebuilt page got Home's progress again after init.
+        XCTAssertEqual(hudEvents, [.checkpointTap(id: "progress-120"), .checkpointTap(id: "progress-120")])
+        controller.tearDown()
+    }
+
+    func testFallbackOnlyAfterTheRebuildBudgetAndTheNextReturnToTheFrontTriesAgain() throws {
+        let page = try writePage(Self.livePage)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.patient,
+                                             frameCache: frameCache())
+        _ = controller.makeWebView()
+        for _ in 0..<2 { controller.webViewWebContentProcessDidTerminate(try XCTUnwrap(controller.webView)) }
+        XCTAssertEqual(controller.generation, 2)
+        XCTAssertEqual(controller.state.phase, .loading)
+        controller.webViewWebContentProcessDidTerminate(try XCTUnwrap(controller.webView))
+        XCTAssertEqual(controller.state.phase, .fallback(.webContentTerminated))
+        XCTAssertEqual(controller.generation, 2)
+
+        controller.setVisible(sceneActive: false, onScreen: true)   // locked
+        controller.setVisible(sceneActive: true, onScreen: true)    // back
+        XCTAssertEqual(controller.generation, 3)
+        waitUntil { controller.state.phase == .ready(tier: .medium) }
+        XCTAssertEqual(controller.state.phase, .ready(tier: .medium))
+        controller.tearDown()
+    }
+
+    func testBackInFrontAPageThatCannotDrawIsRebuilt() throws {
+        // The page never runs animation frames, as one whose process froze while the phone slept.
+        let page = try writePage("window.requestAnimationFrame = function () { return 0; };\n" + Self.livePage)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.wakeQuick,
+                                             frameCache: frameCache())
+        let first = controller.makeWebView()
+        waitUntil { controller.state.phase == .ready(tier: .medium) }
+
+        controller.setVisible(sceneActive: false, onScreen: true)
+        controller.setVisible(sceneActive: true, onScreen: true)
+        waitUntil { controller.generation == 1 && controller.state.phase == .ready(tier: .medium) }
+        XCTAssertEqual(controller.generation, 1)
+        XCTAssertFalse(controller.webView === first)
+        XCTAssertEqual(controller.state.phase, .ready(tier: .medium))
+        controller.tearDown()
+    }
+
+    func testBackInFrontAPageThatDrawsKeepsItsWebView() throws {
+        let page = try writePage(Self.livePage)
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.wakeQuick,
+                                             frameCache: frameCache())
+        let webView = controller.makeWebView()
+        // Animation frames run only in a window, as on the phone.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        webView.frame = window.bounds
+        window.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        waitUntil { controller.state.phase == .ready(tier: .medium) }
+
+        controller.setVisible(sceneActive: false, onScreen: true)
+        controller.setVisible(sceneActive: true, onScreen: true)
+        let end = Date().addingTimeInterval(Self.wakeQuick.wakeFrame * 3)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(controller.generation, 0)
+        XCTAssertTrue(controller.webView === webView)
+        XCTAssertEqual(controller.state.phase, .ready(tier: .medium))
+        controller.tearDown()
+    }
+
+    func testHostFrameDecodes() {
+        XCTAssertEqual(WorldEvent.decode(#"{"type":"hostFrame"}"#), .hostFrame)
+        XCTAssertEqual(WorldEvent.decode(["type": "hostFrame"]), .hostFrame)
+    }
+
     // MARK: Helpers
 
     private static let options = WorldInitOptions(
@@ -208,6 +300,18 @@ final class WorldHostControllerTests: XCTestCase {
     /// The first WKWebView launches a web content process, which took over 10 s on a loaded
     /// Mac: tests that aren't about a deadline wait this long, so a slow machine can't fail them.
     private static let patient = WorldHostDeadlines(load: 45, ready: 45, restore: 3)
+    private static let wakeQuick = WorldHostDeadlines(load: 45, ready: 45, restore: 3, pauseSnapshot: 0.3, wakeFrame: 0.6)
+
+    /// A world that says `ready` on `init`, echoes progress as a HUD event, and pauses, resumes and
+    /// snapshots like the real one.
+    private static let livePage = """
+    window.TrackMeWorld = {
+      init() { TrackMeHost.postMessage(JSON.stringify({type: 'ready', firstFrameMs: 10, tier: 'medium'})); },
+      setProgress(o) { TrackMeHost.postMessage(JSON.stringify({type: 'checkpointTap', id: 'progress-' + o.minutes})); },
+      setSeason() {}, setTime() {}, pause() {}, resume() {},
+      snapshot() { return Promise.resolve(null); }
+    };
+    """
 
     /// Waits past every `patient` deadline; returns as soon as the condition holds.
     private func waitUntil(timeout: TimeInterval = 60, _ condition: () -> Bool) {
