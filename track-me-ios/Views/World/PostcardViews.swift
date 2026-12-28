@@ -13,21 +13,9 @@ enum PostcardPalette {
     static let shareBlue = Color(red: 0.161, green: 0.714, blue: 0.965)  // #29B6F6
 }
 
-/// The season's bundled fallback frame, used when a postcard's picture hasn't been drawn yet or
-/// the live world isn't available (fallback, Low Power, Reduce Motion).
-enum PostcardFallbackPicture {
-    static func load(now: Date = .now, region: String? = Locale.current.region?.identifier) async -> UIImage? {
-        guard let url = WorldFallbackFrame.url(now: now, region: region) else { return nil }
-        return await Task.detached(priority: .userInitiated) {
-            UIImage(contentsOfFile: url.path)?.preparingForDisplay()
-        }.value
-    }
-}
-
 struct PostcardAlbumSection: View {
     let states: [PostcardState]
     let store: PostcardStore
-    let fallback: UIImage?
     var refreshToken: Int = 0
     let onSelect: (PostcardState) -> Void
 
@@ -54,7 +42,7 @@ struct PostcardAlbumSection: View {
                 ForEach(Array(stride(from: 0, to: states.count, by: 3)), id: \.self) { start in
                     HStack(alignment: .top, spacing: 10) {
                         ForEach(states[start..<min(start + 3, states.count)]) { state in
-                            PostcardTile(state: state, total: states.count, store: store, fallback: fallback,
+                            PostcardTile(state: state, total: states.count, store: store,
                                          refreshToken: refreshToken) {
                                 onSelect(state)
                             }
@@ -87,7 +75,6 @@ private struct PostcardTile: View {
     let state: PostcardState
     let total: Int
     let store: PostcardStore
-    let fallback: UIImage?
     let refreshToken: Int
     let onTap: () -> Void
 
@@ -114,7 +101,7 @@ private struct PostcardTile: View {
                     .fill(PostcardPalette.sky)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        if let image = picture ?? fallback {
+                        if let image = picture {
                             Image(uiImage: image).resizable().scaledToFill()
                         }
                     }
@@ -165,7 +152,7 @@ private struct PostcardTile: View {
         .task(id: "\(state.id)-\(refreshToken)") {
             let id = state.id
             let store = store
-            picture = await Task.detached(priority: .utility) { store.picture(id) }.value
+            picture = await Task.detached(priority: .utility) { store.pictureOrBundled(id) }.value
         }
     }
 
@@ -223,7 +210,6 @@ struct PostcardDetailView: View {
     let state: PostcardState
     let total: Int
     let store: PostcardStore
-    let fallback: UIImage?
     /// The latest trip's activity, for "You passed Plains Gate on your walk." on a new postcard.
     var persona: RidePersona?
     var track: (HomeViewTelemetryEvent) -> Void = { TelemetryManager.shared.trackHomeView($0) }
@@ -339,7 +325,7 @@ struct PostcardDetailView: View {
             if openedAsNew == nil { openedAsNew = !state.seen }
             track(HomeViewTelemetry.postcardViewed(checkpointIndex: state.index))
             store.markSeen(state.id)
-            let picture = store.picture(state.id) ?? fallback
+            let picture = store.pictureOrBundled(state.id)
             rendered = PostcardRenderer.render(
                 picture: picture,
                 title: Postcards.name(state.id),
