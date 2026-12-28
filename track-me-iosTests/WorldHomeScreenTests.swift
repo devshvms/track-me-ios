@@ -91,6 +91,29 @@ final class WorldHomeScreenTests: XCTestCase {
     }
 
 
+    /// Product 28 Dec 08:06: 2027 Home gets the recap card, as Android's and `Gamified.jpg`: Classic's
+    /// words, an X, and none unless Home passes one (only while the recap is new).
+    func testTheRecapCardHasClassicsWordsAndAnXAndShowsOnlyWhenGiven() throws {
+        let card = WorldTopCard.recap(localeCode: "en")
+        XCTAssertEqual(card.title, LocalizationHelper.localized("Recap ready", localeCode: "en"))
+        XCTAssertEqual(card.detail, "Preview and share your trips as a short video")
+        XCTAssertEqual(card.actionTitle, LocalizationHelper.localized("classicRecapWatch", localeCode: "en"))
+        XCTAssertEqual(card.closeLabel, "Close")
+        XCTAssertEqual(card.accessibilityLabel, "\(card.title), \(card.detail)")
+        for code in ["es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let local = WorldTopCard.recap(localeCode: code)
+            XCTAssertNotEqual(local.detail, card.detail, "detail in \(code)")
+            XCTAssertNotEqual(local.closeLabel, "Close", "Close in \(code)")
+        }
+
+        let catalog = try WorldCatalog.bundled()
+        let week = WorldWeekNumbers(trips: 0, distanceMeters: 0, activeMillis: 0)
+        XCTAssertNil(WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: nil, unit: .metric,
+                                         catalog: catalog).topCard)
+        XCTAssertEqual(WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: nil, unit: .metric,
+                                           catalog: catalog, topCard: card).topCard, card)
+    }
+
     func testLastTripPostcardShowsOnlyOnceItsKickerStringExists() throws {
         let catalog = try WorldCatalog.bundled()
         var calendar = Calendar(identifier: .gregorian)

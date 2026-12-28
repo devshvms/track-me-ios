@@ -215,7 +215,9 @@ struct HomeView: View {
             },
             unit: UnitSettings.shared.unit,
             catalog: catalog,
-            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker"),
+            // The same recap card as Classic, only while that recap is new (Product 28 Dec 08:06).
+            topCard: classicRecapPeriod.map { _ in .recap() }
         )
     }
 
@@ -249,6 +251,8 @@ struct HomeView: View {
     }
 
     @State private var worldScreen: WorldFullScreen?
+    /// The recap the 2027 recap card opens in full-screen History.
+    @State private var worldRecapPeriod: RecapPeriod?
 
     /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
     private func startFromDock() {
@@ -320,6 +324,17 @@ struct HomeView: View {
         }
     }
 
+    /// 2027's recap card: History opens full screen (2027 has no tab bar) with the recap sheet on
+    /// that period, and the card closes for that recap, as Classic's does when opened.
+    private func openWorldRecap() {
+        guard let period = classicRecapPeriod?.toRecapPeriod,
+              FeatureFlagsManager.shared.isEnabled(.rxRecap) else { return }
+        closeClassicRecap()
+        TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: .history))
+        worldRecapPeriod = period
+        worldScreen = .history
+    }
+
     /// Both Homes' This week sheet: each − or + saves the goal and sends `weekly_goal_set`.
     private func selectWeekGoal(_ nextGoal: Int) {
         let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
@@ -347,7 +362,9 @@ struct HomeView: View {
                 actions: WorldHudActions.home(openProgress: openLevelBadge,
                                               openHistory: { worldScreen = .history },
                                               openSettings: { worldScreen = .settings },
-                                              openWeek: { showWorldWeekSheet = true }),
+                                              openWeek: { showWorldWeekSheet = true },
+                                              openTopCard: openWorldRecap,
+                                              closeTopCard: closeClassicRecap),
                 postcardTargets: worldPostcardTargets,
                 hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
                 liveInvite: liveRideOn ? trustedWatchers.inboxInvite : nil,
@@ -897,7 +914,9 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $worldScreen) { screen in
             switch screen {
-            case .history: HistoryView(onBack: { worldScreen = nil })
+            case .history:
+                HistoryView(onBack: { worldScreen = nil; worldRecapPeriod = nil },
+                            openRecapOnAppear: worldRecapPeriod)
             case .settings: SettingsView(onBack: { worldScreen = nil })
             }
         }
