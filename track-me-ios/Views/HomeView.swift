@@ -118,7 +118,6 @@ struct HomeView: View {
     @State private var worldPostcards: [PostcardState] = []
     @State private var worldPostcardTargets: [String] = []
     @State private var openWorldPostcard: PostcardState?
-    @State private var worldPostcardFallback: UIImage?
     @State private var openAlbumAfterPostcard = false
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
@@ -351,10 +350,7 @@ struct HomeView: View {
             showGamificationCollection = true
             return
         }
-        Task {
-            if worldPostcardFallback == nil { worldPostcardFallback = await PostcardFallbackPicture.load() }
-            openWorldPostcard = newest
-        }
+        openWorldPostcard = newest
     }
 
     private func refreshWorldPostcards() {
@@ -366,9 +362,12 @@ struct HomeView: View {
             return
         }
         let store = PostcardStore()
+        let progressMinutes = PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis)
+        // Only the newest already-unlocked postcard starts as New (as Android #118).
+        store.seedSeenIfNeeded(checkpoints: checkpoints, progressMinutes: progressMinutes)
         let states = Postcards.derive(
             checkpoints: checkpoints,
-            progressMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+            progressMinutes: progressMinutes,
             seenIds: store.seenIds(),
             unlockDates: store.unlockDates()
         )
@@ -893,7 +892,6 @@ struct HomeView: View {
                 state: postcard,
                 total: worldPostcards.count,
                 store: PostcardStore(),
-                fallback: worldPostcardFallback,
                 persona: dashboard.summary?.latestActivity?.persona,
                 onSeeAll: {
                     openAlbumAfterPostcard = true

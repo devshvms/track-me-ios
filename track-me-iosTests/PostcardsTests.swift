@@ -95,6 +95,46 @@ final class PostcardsTests: XCTestCase {
         XCTAssertNil(again[22].unlockDate)
     }
 
+    // MARK: Build 142 (Product 28 Dec; parity with Android #118)
+
+    func testOnlyTheNewestAlreadyUnlockedPostcardStartsNewAndSeedingRunsOnce() {
+        let store = PostcardStore(defaults: defaults, directory: directory)
+        let fifth = catalog.checkpoints[4].minutes
+        XCTAssertTrue(store.seedSeenIfNeeded(checkpoints: catalog.checkpoints, progressMinutes: fifth))
+        let states = Postcards.derive(checkpoints: catalog.checkpoints, progressMinutes: fifth,
+                                      seenIds: store.seenIds())
+        XCTAssertEqual(Postcards.unseenUnlocked(states).map(\.id), [catalog.checkpoints[4].id])
+
+        // Once only: a postcard unlocked later is New, and so stays the one before it if unopened.
+        let seventh = catalog.checkpoints[6].minutes
+        XCTAssertFalse(store.seedSeenIfNeeded(checkpoints: catalog.checkpoints, progressMinutes: seventh))
+        let later = Postcards.derive(checkpoints: catalog.checkpoints, progressMinutes: seventh,
+                                     seenIds: store.seenIds())
+        XCTAssertEqual(Postcards.unseenUnlocked(later).map(\.id), catalog.checkpoints[4...6].map(\.id))
+    }
+
+    func testSeedingAtDayZeroMarksNothing() {
+        let store = PostcardStore(defaults: defaults, directory: directory)
+        XCTAssertFalse(store.seedSeenIfNeeded(checkpoints: catalog.checkpoints, progressMinutes: 0))
+        XCTAssertTrue(store.seenIds().isEmpty)
+        XCTAssertTrue(defaults.bool(forKey: PostcardStore.seenSeededKey))
+    }
+
+    func testEveryCheckpointHasItsOwnBundledPictureAndNoOtherPlaceIsUsed() throws {
+        let bundle = Bundle(for: WorldHostController.self)
+        for checkpoint in catalog.checkpoints {
+            let picture = try XCTUnwrap(PostcardStore.bundledPicture(checkpoint.id, bundle: bundle), checkpoint.id)
+            XCTAssertGreaterThan(picture.size.width, 0, checkpoint.id)
+        }
+        for bad in ["", "../gate", "nowhere", "spring-day/../gate"] {
+            XCTAssertNil(PostcardStore.bundledPicture(bad, bundle: bundle), bad)
+        }
+        // Not drawn by the live world yet: the bundled picture, not the city's frame.
+        let store = PostcardStore(defaults: defaults, directory: directory)
+        XCTAssertFalse(store.hasPicture("gate"))
+        XCTAssertNotNil(store.pictureOrBundled("gate"))
+    }
+
     func testPicturesSaveOnlyRealImagesAndStayInTheirOwnFolder() throws {
         let store = PostcardStore(defaults: defaults, directory: directory)
         XCTAssertFalse(store.savePicture(dataURL: "data:text/plain;base64,aGVsbG8=", for: "gate"))
