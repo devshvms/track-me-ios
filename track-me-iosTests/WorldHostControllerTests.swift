@@ -254,7 +254,7 @@ final class WorldHostControllerTests: XCTestCase {
 
     func testBackInFrontAPageThatDrawsKeepsItsWebView() throws {
         let page = try writePage(Self.livePage)
-        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.wakeQuick,
+        let controller = WorldHostController(initOptions: Self.options, pageURL: page, deadlines: Self.wakeTolerant,
                                              frameCache: frameCache())
         let webView = controller.makeWebView()
         // Animation frames run only in a window, as on the phone.
@@ -267,7 +267,8 @@ final class WorldHostControllerTests: XCTestCase {
 
         controller.setVisible(sceneActive: false, onScreen: true)
         controller.setVisible(sceneActive: true, onScreen: true)
-        let end = Date().addingTimeInterval(Self.wakeQuick.wakeFrame * 3)
+        // Past the whole wake deadline: only the page's own frame can have stopped the rebuild.
+        let end = Date().addingTimeInterval(Self.wakeTolerant.wakeFrame * 1.25)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(controller.generation, 0)
         XCTAssertTrue(controller.webView === webView)
@@ -301,6 +302,9 @@ final class WorldHostControllerTests: XCTestCase {
     /// Mac: tests that aren't about a deadline wait this long, so a slow machine can't fail them.
     private static let patient = WorldHostDeadlines(load: 45, ready: 45, restore: 3)
     private static let wakeQuick = WorldHostDeadlines(load: 45, ready: 45, restore: 3, pauseSnapshot: 0.3, wakeFrame: 0.6)
+    /// For a page that does draw: CI's simulator can hold a web view's frames back for over a second
+    /// after it returns to the front (TestFlight run 38 failed on 0.6 s), so this test allows 4 s.
+    private static let wakeTolerant = WorldHostDeadlines(load: 45, ready: 45, restore: 3, pauseSnapshot: 0.3, wakeFrame: 4)
 
     /// A world that says `ready` on `init`, echoes progress as a HUD event, and pauses, resumes and
     /// snapshots like the real one.
