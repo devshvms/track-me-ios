@@ -71,6 +71,27 @@ struct ClassicHomeCards: Equatable {
         return formatter.string(from: date)
     }
 
+    /// "Mon, Dec 21 – Sun, Dec 27": the week's dates, with the year only when it isn't this one.
+    /// The This week card and the This week sheet both show it.
+    static func weekDateRange(weekStart: Date, localeCode: String? = nil, referenceYear: Int? = nil,
+                              calendar baseCalendar: Calendar = .current) -> String {
+        let locale = Locale(identifier: localeCode ?? LocalizationHelper.selectedLanguageCode)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = baseCalendar.timeZone
+        let weekEnd = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
+        let refYear = referenceYear ?? calendar.component(.year, from: weekStart)
+        let includeYear = calendar.component(.year, from: weekStart) != refYear
+            || calendar.component(.year, from: weekEnd) != refYear
+
+        let range = DateIntervalFormatter()
+        range.locale = locale
+        range.calendar = calendar
+        range.timeZone = calendar.timeZone
+        range.dateTemplate = includeYear ? "yEEEMMMd" : "EEEdMMM"
+        return range.string(from: weekStart, to: weekEnd)
+    }
+
     static func make(
         gamificationMillis: Int64,
         week: WorldWeekNumbers,
@@ -117,23 +138,10 @@ struct ClassicHomeCards: Equatable {
             fraction: content.levelFraction
         )
 
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = locale
-        calendar.timeZone = baseCalendar.timeZone
-        let weekEnd = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
-        let refYear = referenceYear ?? calendar.component(.year, from: weekStart)
-        let includeYear = calendar.component(.year, from: weekStart) != refYear
-            || calendar.component(.year, from: weekEnd) != refYear
-
-        let range = DateIntervalFormatter()
-        range.locale = locale
-        range.calendar = calendar
-        range.timeZone = calendar.timeZone
-        range.dateTemplate = includeYear ? "yEEEMMMd" : "EEEdMMM"
-
         let safeTrips = max(0, week.trips)
         let thisWeek = ThisWeek(
-            dateRange: range.string(from: weekStart, to: weekEnd),
+            dateRange: weekDateRange(weekStart: weekStart, localeCode: code, referenceYear: referenceYear,
+                                     calendar: baseCalendar),
             ringText: content.weekRingText,
             ringFraction: content.weekGoal > 0 ? min(Double(content.weekDone) / Double(content.weekGoal), 1) : 0,
             trips: number(safeTrips),
@@ -144,6 +152,9 @@ struct ClassicHomeCards: Equatable {
             distanceUnit: UnitFormatter.distanceUnitLabel(unit)
         )
 
+        var weekCalendar = Calendar(identifier: .gregorian)
+        weekCalendar.timeZone = baseCalendar.timeZone
+        let refYear = referenceYear ?? weekCalendar.component(.year, from: weekStart)
         let formattedLastTripDate = lastTripStartedAt.map {
             formatTripDate($0, localeCode: code, referenceYear: refYear, calendar: baseCalendar)
         }

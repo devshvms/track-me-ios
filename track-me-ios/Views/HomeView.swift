@@ -122,6 +122,7 @@ struct HomeView: View {
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
     @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
+    @State private var showWorldWeekSheet = false
     @State private var classicLayoutOn: Bool = ClassicHomeLayout.isOn(
         homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
         forced: HomeViewStore().forced
@@ -319,6 +320,13 @@ struct HomeView: View {
         }
     }
 
+    /// Both Homes' This week sheet: each − or + saves the goal and sends `weekly_goal_set`.
+    private func selectWeekGoal(_ nextGoal: Int) {
+        let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
+        classicWeekGoal = saved
+        TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
+    }
+
     /// Opened or closed with its X: Home shows this recap no more (Product 28 Dec, as Android #121).
     private func closeClassicRecap() {
         guard let period = classicRecapPeriod,
@@ -338,7 +346,8 @@ struct HomeView: View {
                 // Settings open full screen with a back arrow instead of switching tabs.
                 actions: WorldHudActions.home(openProgress: openLevelBadge,
                                               openHistory: { worldScreen = .history },
-                                              openSettings: { worldScreen = .settings }),
+                                              openSettings: { worldScreen = .settings },
+                                              openWeek: { showWorldWeekSheet = true }),
                 postcardTargets: worldPostcardTargets,
                 hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
                 liveInvite: liveRideOn ? trustedWatchers.inboxInvite : nil,
@@ -348,6 +357,16 @@ struct HomeView: View {
                 startControl: { worldStartButton }
             )
             .transition(.opacity)
+            // The world is always dark, so its This week sheet is too (as Android #122).
+            .weekSummarySheet(
+                isPresented: $showWorldWeekSheet,
+                dark: true,
+                model: {
+                    WeekSheetModel.make(currentWeek: dashboard.summary?.currentWeek, goal: classicWeekGoal,
+                                        unit: unitSettings.unit)
+                },
+                onSelectGoal: selectWeekGoal
+            )
             .onAppear(perform: refreshWorldPostcards)
             .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
                 refreshWorldPostcards()
@@ -1241,11 +1260,7 @@ struct HomeView: View {
             // The switch's bottom edge: 8 pt from the top plus its 44 pt height (38 pt segments,
             // 3 pt padding each side), so Classic's first card sits 12 pt under it (Product 27 Dec).
             topBarClearance: showsHomeToggle ? (showsTryHint ? 52 + 38 : 52) : 0,
-            onSelectWeekGoal: { nextGoal in
-                let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
-                classicWeekGoal = saved
-                TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
-            },
+            onSelectWeekGoal: selectWeekGoal,
             onOpenRecap: classicRecapPeriod.map { period in
                 {
                     closeClassicRecap()
