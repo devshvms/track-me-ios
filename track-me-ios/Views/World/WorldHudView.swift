@@ -17,12 +17,13 @@ struct WorldHudActions {
 }
 
 extension WorldHudActions {
-    /// Home's wiring, as Android #84's: the level badge opens the progress collection, the gear
-    /// Settings, and both postcards (Last trip, This week) History. No visible button is left
-    /// without a destination.
+    /// Home's wiring, as Android's: the level badge opens the progress collection, the gear
+    /// Settings, Last trip History, and This week the This week sheet (build 142, as Android #122).
+    /// No visible button is left without a destination.
     static func home(openProgress: @escaping () -> Void, openHistory: @escaping () -> Void,
-                     openSettings: @escaping () -> Void, openTopCard: @escaping () -> Void = {}) -> WorldHudActions {
-        WorldHudActions(openProgress: openProgress, openWeek: openHistory, openSettings: openSettings,
+                     openSettings: @escaping () -> Void, openWeek: @escaping () -> Void,
+                     openTopCard: @escaping () -> Void = {}) -> WorldHudActions {
+        WorldHudActions(openProgress: openProgress, openWeek: openWeek, openSettings: openSettings,
                         openHistory: openHistory, openTopCard: openTopCard)
     }
 }
