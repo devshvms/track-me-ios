@@ -372,7 +372,9 @@ struct HomeView: View {
             unlockDates: store.unlockDates()
         )
         worldPostcards = states
-        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.map(\.id)
+        // The bundled pictures cover every place: the live World frames only the newest one, so a
+        // returning rider's first World isn't a burst of snapshots (as Android #118).
+        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.suffix(1).map(\.id)
     }
 
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.

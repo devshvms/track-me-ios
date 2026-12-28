@@ -60,6 +60,13 @@ enum WorldHudStyle {
     }
 }
 
+/// "3D is paused while power saving is on · Show 3D" (Product 28 Dec, as Android #118): Low Power
+/// Mode or Reduce Motion keeps the still World, and the rider may turn the 3D World on here.
+struct WorldPausedNotice: Equatable {
+    var line: String
+    var action: String
+}
+
 struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View {
     let content: WorldHudContent
     var lastTrip: WorldTripPostcard?
@@ -74,6 +81,8 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
     /// (the host passes nil otherwise). GamifiedLive.jpg.
     var liveInvite: WatcherInboxInvite?
     var onWatchLiveInvite: (WatcherInboxInvite) -> Void
+    var pausedNotice: WorldPausedNotice?
+    var onShow3D: () -> Void
     let toggle: () -> Toggle
     let activityChip: () -> ActivityChip
     let startControl: () -> StartControl
@@ -86,10 +95,14 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
          hasNewPostcard: Bool = false,
          liveInvite: WatcherInboxInvite? = nil,
          onWatchLiveInvite: @escaping (WatcherInboxInvite) -> Void = { _ in },
+         pausedNotice: WorldPausedNotice? = nil,
+         onShow3D: @escaping () -> Void = {},
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
         self.content = content
+        self.pausedNotice = pausedNotice
+        self.onShow3D = onShow3D
         self.lastTrip = lastTrip
         self.weekLines = weekLines
         self.topCard = topCard
@@ -109,6 +122,7 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
                 .accessibilityLabel(content.accessibilitySummary)
                 .accessibilitySortPriority(100)
             topRow
+            if let pausedNotice { pausedNoticeView(pausedNotice) }
             // 12 pt under the top row, the stack's spacing. The HUD's dark scheme darkens the card.
             if let liveInvite {
                 LiveRideInviteCard(invite: liveInvite) { onWatchLiveInvite(liveInvite) }
@@ -173,6 +187,31 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
                 .accessibilityLabel(content.labels.settings)
             }
         }
+    }
+
+    private func pausedNoticeView(_ notice: WorldPausedNotice) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: notice.line)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onShow3D) {
+                Text(verbatim: notice.action)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(WorldHudStyle.cyan)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world_show_3d")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(WorldHudStyle.glass))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("world_paused_notice")
     }
 
     private func topCardView(_ card: WorldTopCard) -> some View {
