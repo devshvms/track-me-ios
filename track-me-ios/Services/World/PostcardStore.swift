@@ -126,10 +126,13 @@ struct PostcardStore {
     /// The checkpoint's pre-rendered picture (track-me-web `world/fallback/checkpoints/`, Web #35;
     /// the same files as Android's). The app bundles resources flat, so look in both places.
     static func bundledPicture(_ id: String, bundle: Bundle = .main) -> UIImage? {
+        bundledPictureURL(id, bundle: bundle).flatMap { UIImage(contentsOfFile: $0.path) }
+    }
+
+    static func bundledPictureURL(_ id: String, bundle: Bundle = .main) -> URL? {
         guard !id.isEmpty, !id.contains("/"), !id.contains("..") else { return nil }
-        guard let url = bundle.url(forResource: id, withExtension: "webp", subdirectory: "checkpoints")
-            ?? bundle.url(forResource: id, withExtension: "webp") else { return nil }
-        return UIImage(contentsOfFile: url.path)
+        return bundle.url(forResource: id, withExtension: "webp", subdirectory: "checkpoints")
+            ?? bundle.url(forResource: id, withExtension: "webp")
     }
 
     func picture(_ id: String) -> UIImage? {

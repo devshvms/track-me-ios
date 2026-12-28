@@ -11,6 +11,20 @@ nonisolated enum WorldFallbackPolicy {
         return nil
     }
 
+    /// As above, unless the rider chose "Show 3D" for this screen (Product 28 Dec, as Android #118).
+    static func hostReason(reduceMotion: Bool, lowPower: Bool, forceLive3D: Bool) -> String? {
+        forceLive3D ? nil : hostReason(reduceMotion: reduceMotion, lowPower: lowPower)
+    }
+
+    /// The string key of the line over a World a setting paused, with its "Show 3D"; nil otherwise.
+    static func pausedLineKey(host: String?) -> String? {
+        switch host {
+        case "battery": return "worldPausedBattery"
+        case "reduce_motion": return "worldPausedMotion"
+        default: return nil
+        }
+    }
+
     /// The reason the World shows the frame now, or nil while the 3D world is up or loading.
     static func shownReason(host: String?, phase: WorldHostPhase) -> String? {
         if let host { return host }
