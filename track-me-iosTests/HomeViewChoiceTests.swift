@@ -228,13 +228,18 @@ final class HomeViewChoiceTests: XCTestCase {
         let actions = WorldHudActions.home(openProgress: { opened.append("progress") },
                                            openHistory: { opened.append("history") },
                                            openSettings: { opened.append("settings") },
-                                           openWeek: { opened.append("week") })
+                                           openWeek: { opened.append("week") },
+                                           openTopCard: { opened.append("recap") },
+                                           closeTopCard: { opened.append("close recap") })
         actions.openProgress()
         actions.openWeek()
         actions.openHistory()
         actions.openSettings()
-        XCTAssertEqual(opened, ["progress", "week", "history", "settings"],
-                       "level → progress, This week → the This week sheet (build 142), Last trip → History, gear → Settings")
+        actions.openTopCard()
+        actions.closeTopCard()
+        XCTAssertEqual(opened, ["progress", "week", "history", "settings", "recap", "close recap"],
+                       "level → progress, This week → the This week sheet (build 142), Last trip → History, "
+                       + "gear → Settings, the recap card and its X (Product 28 Dec)")
     }
 
     /// §6: existing users on Classic get "Try the 2027 home" once; Android #84's rule.

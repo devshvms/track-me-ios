@@ -14,6 +14,7 @@ struct WorldHudActions {
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     var openTopCard: () -> Void = {}
+    var closeTopCard: () -> Void = {}
 }
 
 extension WorldHudActions {
@@ -22,9 +23,9 @@ extension WorldHudActions {
     /// No visible button is left without a destination.
     static func home(openProgress: @escaping () -> Void, openHistory: @escaping () -> Void,
                      openSettings: @escaping () -> Void, openWeek: @escaping () -> Void,
-                     openTopCard: @escaping () -> Void = {}) -> WorldHudActions {
+                     openTopCard: @escaping () -> Void = {}, closeTopCard: @escaping () -> Void = {}) -> WorldHudActions {
         WorldHudActions(openProgress: openProgress, openWeek: openWeek, openSettings: openSettings,
-                        openHistory: openHistory, openTopCard: openTopCard)
+                        openHistory: openHistory, openTopCard: openTopCard, closeTopCard: closeTopCard)
     }
 }
 
@@ -41,6 +42,22 @@ struct WorldTopCard: Equatable {
     let detail: String
     let actionTitle: String
     let accessibilityLabel: String
+    /// The X's label; nil shows no X.
+    var closeLabel: String? = nil
+}
+
+extension WorldTopCard {
+    /// 2027 Home's recap card (Product 28 Dec, as Android's and `Gamified.jpg`): the same words as
+    /// Classic Home's recap card, shown only while that recap is new, with an X that closes it
+    /// for that recap.
+    static func recap(localeCode: String? = nil) -> WorldTopCard {
+        let title = LocalizationHelper.localized("Recap ready", localeCode: localeCode)
+        let detail = LocalizationHelper.localized("Preview and share your trips as a short video", localeCode: localeCode)
+        return WorldTopCard(title: title, detail: detail,
+                            actionTitle: LocalizationHelper.localized("classicRecapWatch", localeCode: localeCode),
+                            accessibilityLabel: "\(title), \(detail)",
+                            closeLabel: LocalizationHelper.localized("Close", localeCode: localeCode))
+    }
 }
 
 enum WorldHudStyle {
@@ -216,28 +233,50 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
     }
 
     private func topCardView(_ card: WorldTopCard) -> some View {
-        Button(action: actions.openTopCard) {
-            HStack(spacing: 10) {
-                Image(systemName: "play.rectangle")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(WorldHudStyle.cyan)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: card.title).font(.system(size: 14, weight: .bold))
-                    Text(verbatim: card.detail).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
+        // The open button and the X side by side over one card: the X can't sit inside the button.
+        HStack(spacing: 0) {
+            Button(action: actions.openTopCard) {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.rectangle")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(WorldHudStyle.cyan)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: card.title).font(.system(size: 14, weight: .bold))
+                        Text(verbatim: card.detail).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(verbatim: card.actionTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(WorldHudStyle.cyan)
                 }
-                Spacer(minLength: 0)
-                Text(verbatim: card.actionTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(WorldHudStyle.cyan)
+                .padding(.leading, 12)
+                .padding(.trailing, card.closeLabel == nil ? 12 : 4)
+                .frame(minHeight: 44)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WorldHudStyle.glass))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(WorldHudStyle.cyan.opacity(0.45), lineWidth: 1))
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(card.accessibilityLabel)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("world_top_card")
+
+            if let closeLabel = card.closeLabel {
+                Button(action: actions.closeTopCard) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 2)
+                .accessibilityLabel(closeLabel)
+                .accessibilityIdentifier("world_recap_close")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(card.accessibilityLabel)
-        .accessibilityAddTraits(.isButton)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WorldHudStyle.glass))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(WorldHudStyle.cyan.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
     }
 
     // MARK: Next checkpoint (docked until the bridge carries the flag's screen position)

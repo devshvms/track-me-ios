@@ -78,6 +78,9 @@ struct HistoryView: View {
     var popToRootRequest: Int = 0
     /// Set when 2027 Home opens History full screen (no tab bar): a back arrow closes it.
     var onBack: (() -> Void)? = nil
+    /// 2027 Home's recap card opens History full screen with the recap sheet on this period, once.
+    var openRecapOnAppear: RecapPeriod? = nil
+    @State private var openedRecapOnAppear = false
     @State private var navigationPath: [UUID] = []
     @State private var searchExpanded = false
     @FocusState private var searchFieldFocused: Bool
@@ -383,6 +386,12 @@ struct HistoryView: View {
         }
         .onChange(of: recapOpen.pendingPeriod, initial: true) { _, _ in
             guard let requested = recapOpen.consume(), recapEnabled else { return }
+            recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
+            showRecap = true
+        }
+        .task {
+            guard let requested = openRecapOnAppear, !openedRecapOnAppear, recapEnabled else { return }
+            openedRecapOnAppear = true
             recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
             showRecap = true
         }

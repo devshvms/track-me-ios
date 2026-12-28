@@ -59,6 +59,7 @@ extension WorldHomeModel {
     static func make(gamificationMillis: Int64, week: WorldWeekNumbers, weekGoal: Int? = nil,
                      lastTrip: WorldLastTrip?,
                      unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
+                     topCard: WorldTopCard? = nil,
                      localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {
         let minutes = Int(max(0, gamificationMillis) / 60_000)
         let resolvedGoal = min(
@@ -77,7 +78,7 @@ extension WorldHomeModel {
                 WorldTripPostcard.make(trip, kickerFormat: $0, unit: unit, localeCode: localeCode, calendar: calendar)
             }
         }
-        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: nil)
+        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: topCard)
     }
 }
 
