@@ -38,8 +38,8 @@ final class PostcardRenderTests: XCTestCase {
                                       seenIds: store.seenIds(), unlockDates: store.unlockDates())
         XCTAssertEqual(Postcards.unlockedCount(states), 5)
         XCTAssertEqual(states[5].minutesToGo, 16)
-        let fallbackURL = try XCTUnwrap(WorldFallbackFrame.url(now: gateDate, region: "IN"))
-        let fallback = try XCTUnwrap(UIImage(contentsOfFile: fallbackURL.path))
+        // The gate's own bundled picture (Web #35), as a postcard the live world hasn't drawn shows.
+        let gatePicture = try XCTUnwrap(PostcardStore.bundledPicture("gate"))
 
         let previousLang = UserDefaults.standard.string(forKey: "appLanguage")
         defer {
@@ -50,7 +50,7 @@ final class PostcardRenderTests: XCTestCase {
         for (name, scheme, code) in [("dark_en", ColorScheme.dark, "en"), ("light_en", .light, "en"),
                                      ("dark_hi", .dark, "hi"), ("light_de", .light, "de")] {
             UserDefaults.standard.set(code, forKey: "appLanguage")
-            let album = PostcardAlbumSection(states: states, store: store, fallback: fallback) { _ in }
+            let album = PostcardAlbumSection(states: states, store: store) { _ in }
                 .padding(16)
                 .frame(width: 402)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -60,7 +60,7 @@ final class PostcardRenderTests: XCTestCase {
 
             let gate = states[4]
             let framed = PostcardRenderer.render(
-                picture: fallback, title: Postcards.name(gate.id),
+                picture: gatePicture, title: Postcards.name(gate.id),
                 countText: Postcards.countText(gate, total: states.count),
                 dateText: gate.unlockDate.map { Postcards.dateText($0, locale: Locale(identifier: code)) },
                 line: Postcards.line(gate.id),
@@ -69,7 +69,7 @@ final class PostcardRenderTests: XCTestCase {
             if let outDir, let png = framed.pngData() {
                 try png.write(to: outDir.appendingPathComponent("ios_postcard_framed_\(code).png"))
             }
-            let open = PostcardDetailView(state: gate, total: states.count, store: store, fallback: fallback,
+            let open = PostcardDetailView(state: gate, total: states.count, store: store,
                                           persona: .walk, track: { _ in }, preRendered: framed) {}
                 .frame(width: 402, height: 874)
                 .environment(\.locale, Locale(identifier: code))
