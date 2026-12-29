@@ -176,15 +176,22 @@ final class LiveRideSharePresentationTests: XCTestCase {
         let en = LiveRideSharePresentation(state: LiveRideState(), activity: .walk, isAuthenticated: true,
                                            isRecordingActive: true, offersRideWithoutLive: false,
                                            shareLiveEnabled: true, localeCode: "en")
-        XCTAssertEqual(en.durationChips.map(\.minutes), [30, 60, 120, 240])
-        XCTAssertEqual(en.durationChips.map(\.label), ["30 min", "1 hr", "2 hr", "4 hr"])
-        XCTAssertEqual(LiveRideSharePresentation.defaultDurationMinutes, 60)
-        XCTAssertEqual(en.durationNote, "Live ride links stay active for up to 4 hours.")
+        XCTAssertEqual(en.durationChips.map(\.minutes), [240, 30, 60, 120])
+        XCTAssertEqual(en.durationChips.map(\.label), ["Until ride stops", "30 min", "1 hr", "2 hr"])
+        XCTAssertEqual(LiveRideSharePresentation.defaultDurationMinutes, 240)
+        XCTAssertEqual(en.durationNote, "Sharing stops when your ride ends, or after 4 hours.")
+        XCTAssertEqual(en.note(forDurationMinutes: 60), "Live ride links stay active for up to 4 hours.")
+
+        let timed = LiveRideSharePresentation(state: LiveRideState(), activity: .walk, isAuthenticated: true,
+                                              isRecordingActive: true, offersRideWithoutLive: false,
+                                              shareLiveEnabled: true, selectedDurationMinutes: 60, localeCode: "en")
+        XCTAssertEqual(timed.durationNote, "Live ride links stay active for up to 4 hours.")
 
         let hi = LiveRideSharePresentation(state: LiveRideState(), activity: .walk, isAuthenticated: true,
                                            isRecordingActive: true, offersRideWithoutLive: false,
                                            shareLiveEnabled: true, localeCode: "hi")
-        XCTAssertNotEqual(hi.durationChips[0].label, "30 min")
+        XCTAssertNotEqual(hi.durationChips[0].label, "Until ride stops")
+        XCTAssertNotEqual(hi.durationChips[1].label, "30 min")
         XCTAssertNotEqual(hi.title, en.title)
         XCTAssertNotEqual(hi.watchersTitle, en.watchersTitle)
     }

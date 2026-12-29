@@ -43,7 +43,8 @@ struct LiveRideShareSheet: View {
                     shareLiveEnabled: shareLiveEnabled,
                     linkToShare: linkToShare,
                     // The notice at stop reaches the watchers the server took at start.
-                    autoNotifyWatchers: liveRideState.notifiedWatchersCount
+                    autoNotifyWatchers: liveRideState.notifiedWatchersCount,
+                    selectedDurationMinutes: durationMinutes
                 ),
                 trustedWatchers: trustedWatchers,
                 durationMinutes: $durationMinutes,
@@ -117,6 +118,7 @@ struct LiveRideShareSheetContent: View {
     var notifyWatchersOnEnd: Binding<Bool> = .constant(true)
     var onClose: () -> Void = {}
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsWatcherList = false
 
     var body: some View {
@@ -329,12 +331,23 @@ struct LiveRideShareSheetContent: View {
         if showsDuration {
             Text(state.durationTitle)
                 .font(.subheadline.weight(.semibold))
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(state.durationChips, id: \.minutes) { chip in
-                    durationChip(chip)
+            let primaryChip = state.durationChips.first { LiveShareDurations.isLiveRideUntilRideStops($0.minutes) }
+            let timeChips = state.durationChips.filter { !LiveShareDurations.isLiveRideUntilRideStops($0.minutes) }
+            VStack(alignment: .leading, spacing: 8) {
+                if let primaryChip {
+                    durationChip(primaryChip, fullWidth: true)
+                }
+                let timeColumns = Array(
+                    repeating: GridItem(.flexible(), spacing: 8),
+                    count: dynamicTypeSize >= .accessibility1 ? 2 : 3
+                )
+                LazyVGrid(columns: timeColumns, alignment: .leading, spacing: 8) {
+                    ForEach(timeChips, id: \.minutes) { chip in
+                        durationChip(chip, fullWidth: false)
+                    }
                 }
             }
-            Text(state.durationNote)
+            Text(state.note(forDurationMinutes: durationMinutes))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -366,15 +379,18 @@ struct LiveRideShareSheetContent: View {
         .disabled(!isEnabled)
     }
 
-    private func durationChip(_ chip: LiveRideSharePresentation.DurationChip) -> some View {
+    private func durationChip(_ chip: LiveRideSharePresentation.DurationChip, fullWidth: Bool) -> some View {
         let selected = chip.minutes == durationMinutes
         return Button { durationMinutes = chip.minutes } label: {
             Text(chip.label)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .lineLimit(fullWidth ? nil : 1)
+                .minimumScaleFactor(fullWidth ? 1.0 : 0.8)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, fullWidth ? 8 : 0)
                 .foregroundStyle(selected ? BrandColor.onPrimary : Color.primary)
                 .background(Capsule().fill(selected ? BrandColor.primaryFill : Color(UIColor.secondarySystemBackground)))
         }

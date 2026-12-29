@@ -18,22 +18,49 @@ enum HomeLiveSharingTapAction: Equatable {
 
 struct LiveShareSetupFlowState: Equatable {
     var isSheetPresented: Bool = false
-    var selectedDurationMinutes: Int = 30
+    var stopsWithRide: Bool = true
+    var selectedDurationMinutes: Int = LiveShareDurations.plainShareDefaultMinutes(stopsWithRide: true)
     var isEditingDuration: Bool = false
     var notifyWatchersOnEnd: Bool = true
 
+    init(
+        isSheetPresented: Bool = false,
+        stopsWithRide: Bool = true,
+        selectedDurationMinutes: Int? = nil,
+        isEditingDuration: Bool = false,
+        notifyWatchersOnEnd: Bool = true
+    ) {
+        self.isSheetPresented = isSheetPresented
+        self.stopsWithRide = stopsWithRide
+        self.selectedDurationMinutes = selectedDurationMinutes ?? LiveShareDurations.plainShareDefaultMinutes(stopsWithRide: stopsWithRide)
+        self.isEditingDuration = isEditingDuration
+        self.notifyWatchersOnEnd = notifyWatchersOnEnd
+    }
+
     var timeLimitSummaryText: String {
-        LocalizationHelper.formatted(
+        if LiveShareDurations.isPlainShareUntilRideStops(selectedDurationMinutes, stopsWithRide: stopsWithRide) {
+            return "\(LocalizationHelper.localized("Share duration")) · \(LocalizationHelper.localized("Until ride stops"))"
+        }
+        return LocalizationHelper.formatted(
             "Sharing time limit · %@",
             LiveShareSetupSheet.formatDuration(selectedDurationMinutes)
         )
+    }
+
+    func timeLimitSummaryText(localeCode: String?) -> String {
+        if LiveShareDurations.isPlainShareUntilRideStops(selectedDurationMinutes, stopsWithRide: stopsWithRide) {
+            return "\(LocalizationHelper.localized("Share duration", localeCode: localeCode)) · \(LocalizationHelper.localized("Until ride stops", localeCode: localeCode))"
+        }
+        let formatted = LiveShareSetupSheet.formatDuration(selectedDurationMinutes, localeCode: localeCode)
+        return String(format: LocalizationHelper.localized("Sharing time limit · %@", localeCode: localeCode), formatted)
     }
 
     @discardableResult
     mutating func handleHomeTap(
         liveSharingActive: Bool,
         groupActive: Bool,
-        isAuthenticated: Bool
+        isAuthenticated: Bool,
+        stopsWithRide: Bool = true
     ) -> HomeLiveSharingTapAction {
         let action = HomeLiveSharingTapAction.resolve(
             liveSharingActive: liveSharingActive,
@@ -42,7 +69,8 @@ struct LiveShareSetupFlowState: Equatable {
         )
         if action == .openSetupSheet {
             isSheetPresented = true
-            selectedDurationMinutes = 30
+            self.stopsWithRide = stopsWithRide
+            selectedDurationMinutes = LiveShareDurations.plainShareDefaultMinutes(stopsWithRide: stopsWithRide)
             isEditingDuration = false
             notifyWatchersOnEnd = true
         }
@@ -54,7 +82,7 @@ struct LiveShareSetupFlowState: Equatable {
     }
 
     mutating func selectDuration(minutes: Int) {
-        guard LiveShareSetupSheet.durationOptions.contains(minutes) else { return }
+        guard LiveShareSetupSheet.durationOptions(stopsWithRide: stopsWithRide).contains(minutes) else { return }
         selectedDurationMinutes = minutes
     }
 
@@ -92,17 +120,73 @@ struct LiveShareSetupSheet: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var flowState = LiveShareSetupFlowState(isSheetPresented: true)
+    @State private var flowState: LiveShareSetupFlowState
     @State private var watcherToRemove: TrustedWatcher? = nil
     @State private var showRemoveConfirmation: Bool = false
+    var localeCode: String? = nil
 
-    static let durationOptions: [Int] = [30, 60, 120, 1440]
+    static let durationOptions: [Int] = LiveShareDurations.plainShareOptions(stopsWithRide: true)
 
-    static func formatDuration(_ minutes: Int) -> String {
+    static func durationOptions(stopsWithRide: Bool) -> [Int] {
+        LiveShareDurations.plainShareOptions(stopsWithRide: stopsWithRide)
+    }
+
+    static func formatDuration(_ minutes: Int, localeCode: String? = nil) -> String {
         if minutes >= 60 && minutes % 60 == 0 {
-            return LocalizationHelper.formatted("%@ hr", String(minutes / 60))
+            let fmt = LocalizationHelper.localized("%@ hr", localeCode: localeCode)
+            return String(format: fmt, String(minutes / 60))
         }
-        return LocalizationHelper.formatted("%@ min", String(minutes))
+        let fmt = LocalizationHelper.localized("%@ min", localeCode: localeCode)
+        return String(format: fmt, String(minutes))
+    }
+
+    static func formatDurationOption(_ minutes: Int, stopsWithRide: Bool, localeCode: String? = nil) -> String {
+        if LiveShareDurations.isPlainShareUntilRideStops(minutes, stopsWithRide: stopsWithRide) {
+            return LocalizationHelper.localized("Until ride stops", localeCode: localeCode)
+        }
+        return formatDuration(minutes, localeCode: localeCode)
+    }
+
+    init(
+        liveSharingManager: LiveSharingManager,
+        trustedWatchers: [TrustedWatcher],
+        isAuthenticated: Bool,
+        groupActive: Bool,
+        onDismiss: @escaping () -> Void,
+        onStartDirectShare: @escaping (Int) -> Void,
+        onStopShare: @escaping () -> Void,
+        onShareLink: @escaping () -> Void,
+        onCopyLink: @escaping () -> Void,
+        onInviteWatcher: @escaping () -> Void,
+        onToggleWatcherAutoNotify: @escaping (String, Bool) -> Void,
+        onRemoveWatcher: @escaping (String) -> Void,
+        stopsWithRide: Bool = true,
+        onStartDirectShareWithAssurance: ((Int, Bool) -> Void)? = nil,
+        isEditingDuration: Bool = false,
+        localeCode: String? = nil
+    ) {
+        self.liveSharingManager = liveSharingManager
+        self.trustedWatchers = trustedWatchers
+        self.isAuthenticated = isAuthenticated
+        self.groupActive = groupActive
+        self.onDismiss = onDismiss
+        self.onStartDirectShare = onStartDirectShare
+        self.onStopShare = onStopShare
+        self.onShareLink = onShareLink
+        self.onCopyLink = onCopyLink
+        self.onInviteWatcher = onInviteWatcher
+        self.onToggleWatcherAutoNotify = onToggleWatcherAutoNotify
+        self.onRemoveWatcher = onRemoveWatcher
+        self.stopsWithRide = stopsWithRide
+        self.onStartDirectShareWithAssurance = onStartDirectShareWithAssurance
+        self.localeCode = localeCode
+        _flowState = State(
+            initialValue: LiveShareSetupFlowState(
+                isSheetPresented: true,
+                stopsWithRide: stopsWithRide,
+                isEditingDuration: isEditingDuration
+            )
+        )
     }
 
     var body: some View {
@@ -133,7 +217,7 @@ struct LiveShareSetupSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(alignment: .center, spacing: 12) {
-                                    Text(flowState.timeLimitSummaryText)
+                                    Text(flowState.timeLimitSummaryText(localeCode: localeCode))
                                     .font(.subheadline.weight(.semibold))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,7 +231,7 @@ struct LiveShareSetupSheet: View {
                                             }
                                         }
                                     } label: {
-                                        Text(LocalizationHelper.localized(flowState.isEditingDuration ? "Done" : "Change"))
+                                        Text(LocalizationHelper.localized(flowState.isEditingDuration ? "Done" : "Change", localeCode: localeCode))
                                             .font(.subheadline.weight(.semibold))
                                             .frame(minHeight: 44)
                                     }
@@ -156,31 +240,31 @@ struct LiveShareSetupSheet: View {
                                 }
 
                                 if flowState.isEditingDuration {
-                                    let columns = Array(
-                                        repeating: GridItem(.flexible(), spacing: 8),
-                                        count: dynamicTypeSize >= .accessibility1 ? 2 : 4
-                                    )
-                                    LazyVGrid(columns: columns, spacing: 8) {
-                                        ForEach(Self.durationOptions, id: \.self) { minutes in
-                                            let isSelected = flowState.selectedDurationMinutes == minutes
-                                            Button {
-                                                flowState.selectDuration(minutes: minutes)
-                                                Haptics.selection()
-                                            } label: {
-                                                Text(Self.formatDuration(minutes))
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.8)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(minHeight: 44)
-                                                    .background(
-                                                        isSelected ? BrandColor.primaryFill : Color(uiColor: .tertiarySystemGroupedBackground),
-                                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    )
-                                                    .foregroundStyle(isSelected ? BrandColor.onPrimary : .primary)
+                                    let options = Self.durationOptions(stopsWithRide: stopsWithRide)
+                                    if stopsWithRide {
+                                        let primaryMinutes = LiveShareDurations.plainShareUntilRideStopsMinutes
+                                        let timeOptions = options.filter { $0 != primaryMinutes }
+                                        VStack(spacing: 8) {
+                                            durationChipButton(minutes: primaryMinutes, fullWidth: true)
+                                            let columns = Array(
+                                                repeating: GridItem(.flexible(), spacing: 8),
+                                                count: dynamicTypeSize >= .accessibility1 ? 2 : 3
+                                            )
+                                            LazyVGrid(columns: columns, spacing: 8) {
+                                                ForEach(timeOptions, id: \.self) { minutes in
+                                                    durationChipButton(minutes: minutes, fullWidth: false)
+                                                }
                                             }
-                                            .buttonStyle(.plain)
-                                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                        }
+                                    } else {
+                                        let columns = Array(
+                                            repeating: GridItem(.flexible(), spacing: 8),
+                                            count: dynamicTypeSize >= .accessibility1 ? 2 : 4
+                                        )
+                                        LazyVGrid(columns: columns, spacing: 8) {
+                                            ForEach(options, id: \.self) { minutes in
+                                                durationChipButton(minutes: minutes, fullWidth: false)
+                                            }
                                         }
                                     }
                                 }
@@ -192,10 +276,15 @@ struct LiveShareSetupSheet: View {
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                             )
 
-                            let expiryBase = LocalizationHelper.localized("Sharing stops automatically at this limit. You can stop it sooner.")
-                            let expiryCopy = stopsWithRide
-                                ? "\(expiryBase) \(LocalizationHelper.localized("Ending your ride also stops sharing."))"
-                                : expiryBase
+                            let expiryCopy: String = {
+                                if LiveShareDurations.isPlainShareUntilRideStops(flowState.selectedDurationMinutes, stopsWithRide: stopsWithRide) {
+                                    return LocalizationHelper.localized("Sharing stops when your ride ends, or after 24 hours.", localeCode: localeCode)
+                                }
+                                let expiryBase = LocalizationHelper.localized("Sharing stops automatically at this limit. You can stop it sooner.", localeCode: localeCode)
+                                return stopsWithRide
+                                    ? "\(expiryBase) \(LocalizationHelper.localized("Ending your ride also stops sharing.", localeCode: localeCode))"
+                                    : expiryBase
+                            }()
                             Text(expiryCopy)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -405,6 +494,32 @@ struct LiveShareSetupSheet: View {
         } message: { watcher in
             Text(LocalizationHelper.formatted("Remove %@ from trusted watchers? They will no longer receive live ride alerts automatically.", watcher.displayName))
         }
+    }
+
+    private func durationChipButton(minutes: Int, fullWidth: Bool) -> some View {
+        let isSelected = flowState.selectedDurationMinutes == minutes
+        return Button {
+            flowState.selectDuration(minutes: minutes)
+            Haptics.selection()
+        } label: {
+            Text(Self.formatDurationOption(minutes, stopsWithRide: stopsWithRide, localeCode: localeCode))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(fullWidth ? nil : 1)
+                .minimumScaleFactor(fullWidth ? 1.0 : 0.8)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .padding(.horizontal, fullWidth ? 12 : 4)
+                .padding(.vertical, fullWidth ? 8 : 0)
+                .background(
+                    isSelected ? BrandColor.primaryFill : Color(uiColor: .tertiarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .foregroundStyle(isSelected ? BrandColor.onPrimary : .primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func noticeCard(text: String, background: Color, foreground: Color) -> some View {
