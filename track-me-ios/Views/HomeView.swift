@@ -3348,17 +3348,20 @@ private struct CenteredFlowLayout: Layout {
     }
 }
 
+/// The v1.9.3 stop slider (shvm, 29 Dec 18:14: "same old slider ... will slide till left end of the
+/// button in pause also"). Equal halves; the whole red capsule slides over the pause half to the
+/// left end; it commits at 75% of that travel. The 1.9.8 safety rules stay: touch lock, the pending
+/// stop that cancels on lock, reset, background or leaving the screen, and "Stopping..." until the
+/// stop is real.
 internal enum RideStopSliderPolicy {
     static let completionFraction: CGFloat = 0.75
-    static let thumbFrameWidth: CGFloat = 50
-    static let stopCircleDiameter: CGFloat = 46
+    static let stopCircleDiameter: CGFloat = 40
+    /// A tap on the red half nudges it this far left, then it springs back.
+    static let tapNudgeFraction: CGFloat = 0.35
 
     static func layout(availableWidth: CGFloat) -> (redWidth: CGFloat, pauseWidth: CGFloat, maxSlide: CGFloat) {
-        let totalWidth = max(0, availableWidth)
-        let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
-        let pauseWidth = max(56, totalWidth - redWidth)
-        let maxSlide = max(1, redWidth - thumbFrameWidth)
-        return (redWidth, pauseWidth, maxSlide)
+        let half = max(0, availableWidth) / 2
+        return (half, half, max(1, half))
     }
 
     static func stopDragDistance(availableWidth: CGFloat) -> CGFloat {
@@ -3369,6 +3372,12 @@ internal enum RideStopSliderPolicy {
         guard maxSlide > 0 else { return false }
         return -translation >= maxSlide * completionFraction
     }
+
+    /// Where the red capsule's leading edge sits: the middle at rest, the left end when fully slid.
+    static func redLeadingX(availableWidth: CGFloat, dragOffset: CGFloat) -> CGFloat {
+        let sizing = layout(availableWidth: availableWidth)
+        return sizing.pauseWidth + min(0, max(-sizing.maxSlide, dragOffset))
+    }
 }
 
 struct UnifiedPauseStopSlider: View {
@@ -3377,22 +3386,28 @@ struct UnifiedPauseStopSlider: View {
     var stopResetToken: Int = 0
     let onPauseToggle: () -> Void
     let onStop: () -> Void
+    /// Previews and render tests only: draws the slider slid this far left.
+    var previewDragOffset: CGFloat? = nil
+    var previewStopping: Bool = false
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffset: CGFloat = 0
     @State private var stopState = RideStopControlState()
     @State private var stopTask: Task<Void, Never>? = nil
+    @State private var showsStopCover = false
 
     private var controlsEnabled: Bool {
         stopState.isInteractive(isTouchLocked: isDisabled)
     }
 
+    private var shownOffset: CGFloat { previewDragOffset ?? dragOffset }
+    private var showsStopped: Bool { previewStopping || (stopState.isPendingStop && showsStopCover) }
+
     var body: some View {
         GeometryReader { proxy in
             let sizing = RideStopSliderPolicy.layout(availableWidth: proxy.size.width)
             let totalWidth = max(0, proxy.size.width)
-            let redWidth = sizing.redWidth
-            let pauseWidth = sizing.pauseWidth
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -3406,17 +3421,31 @@ struct UnifiedPauseStopSlider: View {
                     Image(systemName: isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(Color(hex: 0x0A1924))
-                        .frame(width: pauseWidth, height: 56)
+                        .frame(width: sizing.pauseWidth, height: 56)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!controlsEnabled)
                 .accessibilityLabel(LocalizationHelper.localized(isPaused ? "Resume tracking" : "Pause tracking"))
 
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    stopTrack(trackWidth: redWidth)
-                        .frame(width: redWidth, height: 56)
+                stopCapsule(maxSlide: sizing.maxSlide)
+                    .frame(width: sizing.redWidth, height: 56)
+                    .offset(x: RideStopSliderPolicy.redLeadingX(availableWidth: totalWidth, dragOffset: shownOffset))
+
+                if showsStopped {
+                    // After the commit the whole button turns red with the stop message.
+                    ZStack {
+                        Capsule().fill(BrandColor.destructiveDeep)
+                        Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(.horizontal, 12)
+                    }
+                    .frame(width: totalWidth, height: 56)
+                    .transition(.opacity)
+                    .accessibilityElement(children: .combine)
                 }
             }
             .frame(width: totalWidth, height: 56)
@@ -3436,68 +3465,49 @@ struct UnifiedPauseStopSlider: View {
         .onDisappear { cancelPendingStop() }
     }
 
-    private func stopTrack(trackWidth: CGFloat) -> some View {
-        let thumbWidth = RideStopSliderPolicy.thumbFrameWidth
-        let circleSize = RideStopSliderPolicy.stopCircleDiameter
-        let maxSlide = max(1, trackWidth - thumbWidth)
-
-        return ZStack(alignment: .trailing) {
-            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : Color(hex: 0xE53935))
-
-            if stopState.isPendingStop {
-                Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                // Directional chevron hint sits behind the thumb so the thumb's frame matches
-                // only the 46 pt stop circle, preserving full slide travel (~56 pt at 402 pt, ~45 pt at 375 pt).
+    /// The whole red half: chevrons and the white stop circle move together.
+    private func stopCapsule(maxSlide: CGFloat) -> some View {
+        ZStack {
+            Capsule().fill(Color(hex: 0xE53935))
+            HStack(spacing: 7) {
                 Image(systemName: "chevron.left.2")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white.opacity(dragOffset < -8 ? 0 : 1))
-                    .padding(.trailing, thumbWidth + 9)
-                    .allowsHitTesting(false)
-
+                    .foregroundStyle(.white)
                 Image(systemName: "stop.fill")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Color(hex: 0xE53935))
-                    .frame(width: circleSize, height: circleSize)
+                    .frame(width: RideStopSliderPolicy.stopCircleDiameter, height: RideStopSliderPolicy.stopCircleDiameter)
                     .background(.white, in: Circle())
-                    .frame(width: thumbWidth, height: 56)
-                    .offset(x: dragOffset)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 4)
-                            .onChanged { value in
-                                guard controlsEnabled else { return }
-                                dragOffset = min(0, max(-maxSlide, value.translation.width))
-                                if RideStopSliderPolicy.shouldStop(
-                                    translation: dragOffset,
-                                    maxSlide: maxSlide
-                                ) {
-                                    requestStop(maxSlide: maxSlide)
-                                }
-                            }
-                            .onEnded { _ in
-                                guard controlsEnabled else { return }
-                                withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
-                            }
-                    )
-                    .onTapGesture {
-                        guard controlsEnabled else { return }
-                        Haptics.selection()
-                        withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            guard controlsEnabled else { return }
-                            withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
-                        }
-                    }
             }
         }
-        .clipShape(Capsule())
+        .contentShape(Capsule())
+        .gesture(
+            // Global space: the capsule moves under the finger, so local translation would drift.
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    guard controlsEnabled else { return }
+                    dragOffset = min(0, max(-maxSlide, value.translation.width))
+                    if RideStopSliderPolicy.shouldStop(translation: dragOffset, maxSlide: maxSlide) {
+                        requestStop(maxSlide: maxSlide)
+                    }
+                }
+                .onEnded { _ in
+                    guard controlsEnabled else { return }
+                    // Released before 75%: always springs back.
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { dragOffset = 0 }
+                }
+        )
+        .onTapGesture {
+            guard controlsEnabled else { return }
+            Haptics.selection()
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * RideStopSliderPolicy.tapNudgeFraction }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard controlsEnabled else { return }
+                withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
+            }
+        }
         .disabled(!controlsEnabled)
         .allowsHitTesting(controlsEnabled)
         .accessibilityElement(children: .ignore)
@@ -3513,13 +3523,16 @@ struct UnifiedPauseStopSlider: View {
     private func requestStop(maxSlide: CGFloat) {
         guard stopState.beginPendingStop(isTouchLocked: isDisabled) else { return }
         Haptics.notify(.warning)
-        withAnimation(.easeOut(duration: 0.15)) { dragOffset = -maxSlide }
+        // Glide to the left end, then the whole button turns red.
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { dragOffset = -maxSlide }
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12).delay(0.15)) { showsStopCover = true }
         stopTask?.cancel()
         stopTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             stopTask = nil
             guard stopState.completePendingStop(isTouchLocked: isDisabled) else {
+                showsStopCover = false
                 withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
                 return
             }
@@ -3531,6 +3544,7 @@ struct UnifiedPauseStopSlider: View {
         stopTask?.cancel()
         stopTask = nil
         stopState.cancelPending()
+        showsStopCover = false
         withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
     }
 }
