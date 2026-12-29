@@ -261,11 +261,14 @@ struct RideBoundedInspectionChart: View {
                         }
                     }
 
-                    // Plot-width-bounded metric curves (altitude preserves min/max peak envelope)
+                    // Plot-width-bounded metric curves (altitude preserves min/max peak envelope).
+                    // The lines break at each strip instead of running through it (spec item 4);
+                    // a hidden auto-pause has no width, so the lines close up across it.
                     if buckets.count >= 2 {
                         var speedPath = Path()
                         var altPath = Path()
-                        for (i, b) in buckets.enumerated() {
+                        var penDown = false
+                        for b in buckets where b.pauseKind == .none {
                             let x = CGFloat(min(max((b.visualX - domainLo) / domainSpan, 0), 1)) * size.width
                             let sKmh = min(max(b.speedMps * 3.6, minSpeed), maxSpeed)
                             let sY = topPad + usableH - CGFloat((sKmh - minSpeed) / speedRange) * usableH
@@ -278,13 +281,14 @@ struct RideBoundedInspectionChart: View {
                                 env.addLine(to: CGPoint(x: x, y: aMinY))
                                 ctx.stroke(env, with: .color(BrandColor.chartAltitude.opacity(0.55)), lineWidth: 1.5)
                             }
-                            if i == 0 {
+                            if !penDown || b.startsNewSegment {
                                 speedPath.move(to: CGPoint(x: x, y: sY))
                                 altPath.move(to: CGPoint(x: x, y: aY))
                             } else {
                                 speedPath.addLine(to: CGPoint(x: x, y: sY))
                                 altPath.addLine(to: CGPoint(x: x, y: aY))
                             }
+                            penDown = true
                         }
                         ctx.stroke(speedPath, with: .color(BrandColor.chartSpeed), lineWidth: 2.2)
                         if showAltitude {
@@ -342,7 +346,9 @@ struct RideBoundedInspectionChart: View {
                     SpatialTapGesture().onEnded { value in
                         let frac = Double(min(max(value.location.x / width, 0), 1))
                         let targetX = domainLo + frac * domainSpan
-                        let hitPause = visiblePauses.first(where: { targetX >= $0.startVisualX && targetX <= max($0.endVisualX, $0.startVisualX + domainSpan * 0.02) })
+                        // Strips are thin now; keep a 44 pt tap target around each (spec item 5).
+                        let minHalf = RideChartReadModel.pauseStripMinTapTarget * 0.5 / Double(width) * domainSpan
+                        let hitPause = RideChartReadModel.pauseStrip(at: targetX, in: visiblePauses, minHalfWidth: minHalf)
                         let now = Date()
                         let isDoubleTap = now.timeIntervalSince(lastTapTime) < 0.32 && abs(value.location.x - lastTapX) < 36
                         lastTapTime = now

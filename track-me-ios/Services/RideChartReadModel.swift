@@ -22,6 +22,10 @@ nonisolated struct RideChartSample: Equatable, Sendable {
 }
 
 /// One contiguous pause interval (even a 25-minute stop collapses into exactly one strip).
+///
+/// The strip spans from the last fix before the pause to the first fix after it, so the lines end
+/// and resume at its edges. Every strip has the same width whatever the pause's length or sample
+/// count (pause strip spec, 29 Dec); with auto-pauses hidden an auto strip has no width at all.
 nonisolated struct RideChartPauseInterval: Identifiable, Equatable, Sendable {
     let kind: RidePauseKind
     let startRawIndex: Int
@@ -58,6 +62,8 @@ nonisolated struct RideChartBucket: Equatable, Sendable {
     let maxAltitude: Double
     let altitude: Double
     let pauseKind: RidePauseKind
+    /// True for the first moving bucket after a visible pause strip or a GPS gap: lift the pen.
+    var startsNewSegment: Bool = false
 }
 
 /// Immutable viewport window shared between compact and full-screen Ride Details charts.
@@ -115,7 +121,14 @@ nonisolated struct RideChartViewport: Equatable, Sendable {
 /// Time-indexed read model built once off the main thread per changed point array.
 nonisolated struct RideChartReadModel: Sendable {
     static let gapThresholdMs: Int64 = 25_000
-    static let visualPauseCapMs: Int64 = 12_000
+    /// Each pause or GPS gap strip is this share of the ride's moving time (spec item 1).
+    static let stripShareOfMovingTime: Double = 0.012
+    /// All strips together take at most this share of the chart; past it they shrink equally.
+    static let maxTotalStripShare: Double = 0.15
+    /// Strip width when the ride has no moving time, so the chart stays plottable.
+    static let noMovingTimeStripWidthMs: Double = 1_000
+    /// Smallest tap target around a pause strip, however thin it is drawn (spec item 5).
+    static let pauseStripMinTapTarget: Double = 44
     static let minPlotBuckets: Int = 64
     static let maxPlotBuckets: Int = 480
     private static let maxSampleDtMs: Int64 = 25_000
@@ -134,6 +147,12 @@ nonisolated struct RideChartReadModel: Sendable {
     let maxSpeedKmh: Double
     let minAltitude: Double
     let maxAltitude: Double
+    /// Width on the visual axis of each visible strip (pause or GPS gap); 0 when there are none.
+    var stripWidth: Double = 0
+    /// True when this axis gives auto-pauses no width ("Show auto-pauses" off).
+    var autoPausesHidden: Bool = false
+    /// Per sample: the lines lift before it (first fix after a visible strip or a GPS gap).
+    var breakBefore: [Bool] = []
 
     var speedRangeKmh: Double { max(1.0, maxSpeedKmh - minSpeedKmh) }
     var altitudeRange: Double { max(1.0, maxAltitude - minAltitude) }
@@ -204,6 +223,41 @@ nonisolated struct RideChartReadModel: Sendable {
         return visualX[lo - 1] + frac * (visualX[lo] - visualX[lo - 1])
     }
 
+    /// Width of each strip: 1.2% of moving time, shrunk equally so all of them stay within 15%.
+    static func stripWidth(movingMillis: Int64, stripCount: Int) -> Double {
+        guard stripCount > 0 else { return 0 }
+        guard movingMillis > 0 else { return noMovingTimeStripWidthMs }
+        let moving = Double(movingMillis)
+        return min(stripShareOfMovingTime * moving,
+                   maxTotalStripShare / (1 - maxTotalStripShare) * moving / Double(stripCount))
+    }
+
+    /// The visible pause strip a tap at `targetVisualX` lands on: within half a strip, or within
+    /// `minHalfWidth` (half the minimum tap target, in visual-axis units) of its centre. When two
+    /// targets overlap, the nearer centre wins.
+    static func pauseStrip(
+        at targetVisualX: Double,
+        in pauses: [RideChartPauseInterval],
+        minHalfWidth: Double
+    ) -> RideChartPauseInterval? {
+        var best: RideChartPauseInterval?
+        var bestDistance = Double.greatestFiniteMagnitude
+        for p in pauses {
+            let center = (p.startVisualX + p.endVisualX) * 0.5
+            let half = max((p.endVisualX - p.startVisualX) * 0.5, minHalfWidth)
+            let distance = abs(targetVisualX - center)
+            if distance <= half && distance < bestDistance {
+                best = p
+                bestDistance = distance
+            }
+        }
+        return best
+    }
+
+    private func breaks(before position: Int) -> Bool {
+        position >= 0 && position < breakBefore.count && breakBefore[position]
+    }
+
     func pauseInterval(containing rawIndex: Int) -> RideChartPauseInterval? {
         pauseIntervals.first { rawIndex >= $0.startRawIndex && rawIndex <= $0.endRawIndex }
     }
@@ -241,7 +295,8 @@ nonisolated struct RideChartReadModel: Sendable {
                     minAltitude: s.altitudeMeters,
                     maxAltitude: s.altitudeMeters,
                     altitude: s.altitudeMeters,
-                    pauseKind: s.pauseKind
+                    pauseKind: s.pauseKind,
+                    startsNewSegment: breaks(before: i)
                 ))
             }
             return direct
@@ -263,6 +318,7 @@ nonisolated struct RideChartReadModel: Sendable {
         var bFirstDist: Double? = nil
         var bLastDist: Double? = nil
         var bPauseKind: RidePauseKind = .none
+        var bStartsNewSegment = false
         var bRepRawIndex = samples[startPos].rawIndex
 
         func flush(endInclusive: Int) {
@@ -291,7 +347,8 @@ nonisolated struct RideChartReadModel: Sendable {
                 minAltitude: bMinAlt,
                 maxAltitude: bMaxAlt,
                 altitude: bAltSum / Double(bCount),
-                pauseKind: bPauseKind
+                pauseKind: bPauseKind,
+                startsNewSegment: bStartsNewSegment
             ))
         }
 
@@ -299,7 +356,8 @@ nonisolated struct RideChartReadModel: Sendable {
             let s = samples[i]
             let scaled = ((visualX[i] - domainLo) / domainSpan) * Double(maxBuckets - 1)
             let rawBucket = min(max(Int(scaled.rounded()), 0), maxBuckets - 1)
-            let forceNew = bucketIdx != -1 && (rawBucket != bucketIdx || s.pauseKind != bPauseKind)
+            let forceNew = bucketIdx != -1 &&
+                (rawBucket != bucketIdx || s.pauseKind != bPauseKind || breaks(before: i))
             if forceNew {
                 flush(endInclusive: i - 1)
                 bCount = 0
@@ -317,6 +375,7 @@ nonisolated struct RideChartReadModel: Sendable {
             if bCount == 0 {
                 bStartPos = i
                 bPauseKind = s.pauseKind
+                bStartsNewSegment = breaks(before: i)
                 bRepRawIndex = s.rawIndex
             }
             bucketIdx = rawBucket
@@ -399,9 +458,12 @@ nonisolated struct RideChartReadModel: Sendable {
         maxAltitude: 1
     )
 
+    /// - Parameter hideAutoPauses: "Show auto-pauses" off: auto strips take no width and the
+    ///   lines close up across them (spec item 3).
     static func build(
         samples rawSamples: [RideChartSample],
-        rideStartMillis: Int64? = nil
+        rideStartMillis: Int64? = nil,
+        hideAutoPauses: Bool = false
     ) -> RideChartReadModel {
         guard !rawSamples.isEmpty else { return .empty }
         let n = rawSamples.count
@@ -411,14 +473,36 @@ nonisolated struct RideChartReadModel: Sendable {
         var elapsedMillis = [Int64](repeating: 0, count: n)
         var gaps: [RideChartGapInterval] = []
 
+        // Contiguous runs of one pause kind: each is exactly one strip.
+        var runOfSample = [Int](repeating: -1, count: n)
+        var runStarts: [Int] = []
+        var runEnds: [Int] = []
+        for i in 0..<n {
+            let kind = rawSamples[i].pauseKind
+            guard kind != .none else { continue }
+            if i == 0 || rawSamples[i - 1].pauseKind != kind {
+                runStarts.append(i)
+                runEnds.append(i)
+            } else {
+                runEnds[runEnds.count - 1] = i
+            }
+            runOfSample[i] = runStarts.count - 1
+        }
+        let runCount = runStarts.count
+
         var rawMinSpeed = rawSamples[0].speedMps * 3.6
         var rawMaxSpeed = rawMinSpeed
         var rawMinAlt = rawSamples[0].altitudeMeters
         var rawMaxAlt = rawMinAlt
         elapsedMillis[0] = max(0, rawSamples[0].timestampMillis - originTs)
 
-        var curVisualX = 0.0
+        // Pass 1: moving time, GPS gaps, and which strip owns each step between two fixes.
+        // A step into a paused fix belongs to that fix's run; a step out of a pause to its run.
+        var pairOwner = [Int](repeating: -1, count: n)
+        var isGapStep = [Bool](repeating: false, count: n)
+        var runSteps = [Int](repeating: 0, count: runCount)
         var curMovingMs: Int64 = 0
+        var gapCount = 0
         for i in 1..<n {
             let prev = rawSamples[i - 1]
             let curr = rawSamples[i]
@@ -431,59 +515,75 @@ nonisolated struct RideChartReadModel: Sendable {
             if curr.altitudeMeters < rawMinAlt { rawMinAlt = curr.altitudeMeters }
             if curr.altitudeMeters > rawMaxAlt { rawMaxAlt = curr.altitudeMeters }
 
-            if prev.isPaused || curr.isPaused {
-                curVisualX += Double(min(dt, Self.visualPauseCapMs))
+            let owner = runOfSample[i] >= 0 ? runOfSample[i] : runOfSample[i - 1]
+            if owner >= 0 {
+                pairOwner[i] = owner
+                runSteps[owner] += 1
             } else if dt > Self.gapThresholdMs {
-                let xStart = curVisualX
-                curVisualX += Double(Self.visualPauseCapMs)
-                gaps.append(RideChartGapInterval(
-                    startRawIndex: prev.rawIndex,
-                    endRawIndex: curr.rawIndex,
-                    startTimestampMillis: prev.timestampMillis,
-                    endTimestampMillis: curr.timestampMillis,
-                    startVisualX: xStart,
-                    endVisualX: curVisualX
-                ))
+                isGapStep[i] = true
+                gapCount += 1
             } else {
-                curVisualX += Double(dt)
                 curMovingMs += dt
             }
-            visualX[i] = curVisualX
             movingMillis[i] = curMovingMs
         }
 
-        var pauses: [RideChartPauseInterval] = []
-        var runStart = -1
-        var runKind: RidePauseKind = .none
-        func flushPause(endPos: Int) {
-            guard runStart >= 0, runKind != .none else { return }
-            let endSample = rawSamples[endPos]
-            let endTs = (endPos + 1 < n) ? rawSamples[endPos + 1].timestampMillis : endSample.timestampMillis
-            let endX = (endPos + 1 < n) ? visualX[endPos + 1] : visualX[endPos]
-            pauses.append(RideChartPauseInterval(
-                kind: runKind,
-                startRawIndex: rawSamples[runStart].rawIndex,
-                endRawIndex: endSample.rawIndex,
-                startTimestampMillis: rawSamples[runStart].timestampMillis,
-                endTimestampMillis: endTs,
-                startVisualX: visualX[runStart],
-                endVisualX: max(endX, visualX[runStart])
-            ))
-            runStart = -1
-            runKind = .none
+        let runVisible = (0..<runCount).map { r in
+            runSteps[r] > 0 && !(hideAutoPauses && rawSamples[runStarts[r]].pauseKind == .auto)
+        }
+        let stripCount = runVisible.filter { $0 }.count + gapCount
+        let stripWidth = Self.stripWidth(movingMillis: curMovingMs, stripCount: stripCount)
+
+        // Pass 2: the axis. Moving steps keep their real length; a strip's steps share its fixed
+        // width evenly, so scrubbing and timestamp lookups stay monotonic inside it.
+        var breakBefore = [Bool](repeating: false, count: n)
+        var x = 0.0
+        for i in 1..<n {
+            let owner = pairOwner[i]
+            let xStart = x
+            if owner >= 0 {
+                if runVisible[owner] {
+                    x += stripWidth / Double(runSteps[owner])
+                    // Leaving a visible strip: the lines resume at its far edge.
+                    if runOfSample[i] < 0 { breakBefore[i] = true }
+                }
+            } else if isGapStep[i] {
+                x += stripWidth
+                breakBefore[i] = true
+                gaps.append(RideChartGapInterval(
+                    startRawIndex: rawSamples[i - 1].rawIndex,
+                    endRawIndex: rawSamples[i].rawIndex,
+                    startTimestampMillis: rawSamples[i - 1].timestampMillis,
+                    endTimestampMillis: rawSamples[i].timestampMillis,
+                    startVisualX: xStart,
+                    endVisualX: x
+                ))
+            } else {
+                x += Double(max(0, rawSamples[i].timestampMillis - rawSamples[i - 1].timestampMillis))
+            }
+            visualX[i] = x
         }
 
-        for i in 0..<n {
-            let kind = rawSamples[i].pauseKind
-            if kind != runKind {
-                flushPause(endPos: i - 1)
-                if kind != .none {
-                    runStart = i
-                    runKind = kind
-                }
-            }
+        var pauses: [RideChartPauseInterval] = []
+        pauses.reserveCapacity(runCount)
+        for r in 0..<runCount {
+            let a = runStarts[r]
+            let b = runEnds[r]
+            let startX = (a > 0 && pairOwner[a] == r) ? visualX[a - 1] : visualX[a]
+            let endX = (b + 1 < n && pairOwner[b + 1] == r) ? visualX[b + 1] : visualX[b]
+            // The end timestamp is the next fix when there is one, so a 25-min stop reports its
+            // full elapsed duration rather than stopping at the final paused fix.
+            let endTs = (b + 1 < n) ? rawSamples[b + 1].timestampMillis : rawSamples[b].timestampMillis
+            pauses.append(RideChartPauseInterval(
+                kind: rawSamples[a].pauseKind,
+                startRawIndex: rawSamples[a].rawIndex,
+                endRawIndex: rawSamples[b].rawIndex,
+                startTimestampMillis: rawSamples[a].timestampMillis,
+                endTimestampMillis: endTs,
+                startVisualX: startX,
+                endVisualX: max(endX, startX)
+            ))
         }
-        flushPause(endPos: n - 1)
 
         let speedPad = max(rawMaxSpeed - rawMinSpeed, 1.0) * 0.1
         let altPad = max(rawMaxAlt - rawMinAlt, 1.0) * 0.1
@@ -493,7 +593,7 @@ nonisolated struct RideChartReadModel: Sendable {
             visualX: visualX,
             movingMillis: movingMillis,
             elapsedMillis: elapsedMillis,
-            maxVisualX: max(1.0, curVisualX),
+            maxVisualX: max(1.0, x),
             pauseIntervals: pauses,
             gapIntervals: gaps,
             totalMovingMillis: curMovingMs,
@@ -501,7 +601,10 @@ nonisolated struct RideChartReadModel: Sendable {
             minSpeedKmh: rawMinSpeed - speedPad,
             maxSpeedKmh: rawMaxSpeed + speedPad,
             minAltitude: rawMinAlt - altPad,
-            maxAltitude: rawMaxAlt + altPad
+            maxAltitude: rawMaxAlt + altPad,
+            stripWidth: stripWidth,
+            autoPausesHidden: hideAutoPauses,
+            breakBefore: breakBefore
         )
     }
 
