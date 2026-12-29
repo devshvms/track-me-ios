@@ -36485,6 +36485,53 @@
         }
       }
     },
+    "Sharing time limit reached. The ride may still be going." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Zeitlimit für die Freigabe ist erreicht. Die Fahrt läuft möglicherweise noch."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sharing time limit reached. The ride may still be going."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se alcanzó el límite de tiempo para compartir. Puede que la ruta siga en curso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La durée de partage est écoulée. La sortie est peut-être encore en cours."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "शेयर करने की समय सीमा पूरी हो गई। राइड अभी भी चल रही हो सकती है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有の制限時間に達しました。ライドはまだ続いている可能性があります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享时间已到。骑行可能仍在继续。"
+          }
+        }
+      }
+    },
     "Sharing time limit · %@" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -96,6 +96,8 @@ struct LiveSessionSnapshot: Equatable {
     let pauseReason: String?
     /// TASK-468 (§14): the session's Live ride block (activity and counts), when the backend sends one.
     let liveRide: LiveRideMetadata?
+    /// Why the share stopped (`rider_confirmed`, `auto_dwell_ended`, `expired`); nil on older servers.
+    let stopKind: String?
 
     init(
         sessionId: String,
@@ -111,7 +113,8 @@ struct LiveSessionSnapshot: Equatable {
         path: [LiveViewerPoint],
         isPaused: Bool = false,
         pauseReason: String? = nil,
-        liveRide: LiveRideMetadata? = nil
+        liveRide: LiveRideMetadata? = nil,
+        stopKind: String? = nil
     ) {
         self.sessionId = sessionId
         self.username = username
@@ -127,11 +130,17 @@ struct LiveSessionSnapshot: Equatable {
         self.isPaused = isPaused
         self.pauseReason = pauseReason
         self.liveRide = liveRide
+        self.stopKind = stopKind
     }
 
     var isActive: Bool {
         status.caseInsensitiveCompare("active") == .orderedSame
             || status.caseInsensitiveCompare("paused") == .orderedSame
+    }
+
+    /// Sharing ended at its time limit; the ride itself may still be going.
+    var isTimeLimitReached: Bool {
+        !isActive && stopKind?.caseInsensitiveCompare("expired") == .orderedSame
     }
 
     var isRiderPaused: Bool {
@@ -750,7 +759,8 @@ final class LiveSessionViewerRepository {
         stopReason: String?,
         totalDistanceMeters: Double,
         durationSeconds: Double,
-        useMiles: Bool = false
+        useMiles: Bool = false,
+        sharingEnded: Bool = false
     ) -> ConcludedSummary {
         let cleanStop = stopReason?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStop = (cleanStop?.isEmpty == false) ? cleanStop! : LocalizationHelper.localized("The rider has ended this live trip.")
@@ -787,7 +797,8 @@ final class LiveSessionViewerRepository {
 
         let detailsText = parts.joined(separator: " · ")
         let a11yAvgPart = avgSpeedStr != nil ? ", \(LocalizationHelper.localized("Average Speed")) \(avgSpeedStr!)" : ""
-        let a11yText = "Trip ended. \(resolvedStop) \(LocalizationHelper.formatted("Distance: %@", distanceStr)). \(LocalizationHelper.formatted("Duration: %@", durationStr))\(a11yAvgPart)."
+        // A time limit ends the sharing, not the ride (Product, 29 Dec).
+        let a11yText = "\(sharingEnded ? "Live sharing ended." : "Trip ended.") \(resolvedStop) \(LocalizationHelper.formatted("Distance: %@", distanceStr)). \(LocalizationHelper.formatted("Duration: %@", durationStr))\(a11yAvgPart)."
 
         return ConcludedSummary(
             statusText: LocalizationHelper.localized("ENDED"),
@@ -1135,6 +1146,7 @@ final class LiveSessionViewerRepository {
         let stopReason = (root["stopReason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let endReason = (root["endReason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let endedAt = (root["endedAt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let stopKind = (root["stopKind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().nilIfEmpty
         let startedAt = (root["startedAt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             ?? (root["startedAt"] as? NSNumber).map { "\($0.int64Value)" }
         let destination = (root["destination"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -1218,8 +1230,50 @@ final class LiveSessionViewerRepository {
             path: pathPoints,
             isPaused: snapshotPaused,
             pauseReason: snapshotPauseReason,
-            liveRide: parseLiveRide(root["liveRide"])
+            liveRide: parseLiveRide(root["liveRide"]),
+            stopKind: stopKind
         )
+    }
+
+    /// shvm's ride, 29 Dec: a 404 after an active snapshot left "Live now", "Signal paused" and a
+    /// running duration under the ended notice. A share that is gone has ended, so the viewer shows
+    /// it ended at its last update. Every pill, the marker and the duration read this state.
+    static func endedWhenMissing(_ snapshot: LiveSessionSnapshot?, now: Date) -> LiveSessionSnapshot? {
+        guard let snapshot, snapshot.isActive else { return snapshot }
+        let lastUpdate = snapshot.lastLocation?.timestampIso.flatMap { parseTimestamp($0) != nil ? $0 : nil }
+        let endedAt = snapshot.endedAt.flatMap { parseTimestamp($0) != nil ? $0 : nil }
+            ?? lastUpdate
+            ?? ISO8601DateFormatter().string(from: now)
+        return LiveSessionSnapshot(
+            sessionId: snapshot.sessionId,
+            username: snapshot.username,
+            status: "stopped",
+            startedAt: snapshot.startedAt,
+            stopReason: snapshot.stopReason,
+            endReason: snapshot.endReason,
+            endedAt: endedAt,
+            destination: snapshot.destination,
+            deadlineAt: snapshot.deadlineAt,
+            lastLocation: snapshot.lastLocation,
+            path: snapshot.path,
+            isPaused: false,
+            pauseReason: nil,
+            liveRide: snapshot.liveRide,
+            stopKind: snapshot.stopKind
+        )
+    }
+
+    /// The reason shown for an ended share. A time limit reads the localized line, not the server's
+    /// English; a share that went missing never claims the rider ended it.
+    static func endedNotice(snapshot: LiveSessionSnapshot?, isExpiredOrMissing: Bool) -> String {
+        if snapshot?.isTimeLimitReached == true {
+            return LocalizationHelper.localized("Sharing time limit reached. The ride may still be going.")
+        }
+        return snapshot?.stopReason
+            ?? snapshot?.endReason
+            ?? (isExpiredOrMissing
+                ? LocalizationHelper.localized("This live sharing session has ended or expired.")
+                : LocalizationHelper.localized("The rider has ended this live trip."))
     }
 
     static let delayedUpdateThresholdSeconds = 45
