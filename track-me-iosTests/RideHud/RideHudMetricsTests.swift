@@ -163,7 +163,8 @@ final class RideHudMetricsTests: XCTestCase {
         XCTAssertFalse(RideStopSliderPolicy.shouldStop(translation: -(compactDrag - 1), maxSlide: compactLayout.maxSlide))
         XCTAssertTrue(RideStopSliderPolicy.shouldStop(translation: -compactDrag, maxSlide: compactLayout.maxSlide))
 
-        // 402 pt screen (iPhone 17 Pro): 232 pt slider -> ~56.5 pt required drag.
+        // 402 pt screen (iPhone 17 Pro): 232 pt slider. Since the v1.9.3 slider came back, the red
+        // half travels the whole pause half: 116 pt, commit at 87 pt.
         let regularWidth: CGFloat = 402 - 24 - 32 - 104 - 10
         let regularDrag = RideStopSliderPolicy.stopDragDistance(availableWidth: regularWidth)
         XCTAssertGreaterThanOrEqual(regularDrag, 55, "Stop drag must be >= 55 pt at 402 pt width with Live pill shown")
