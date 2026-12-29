@@ -1,5 +1,6 @@
 TrackMe 1.9.8
 • Neuer Start 2027: Deine Fahrten führen dich durch eine Fantasiewelt, vom Hafen bis zum Gipfel. Lieber klassisch? Wechsle jederzeit.
 • Rückblick-Videos für Woche, Monat und Jahr, zum Speichern oder Teilen.
+• Live-Fahrt: Teile einen Link. Freunde sehen zu oder machen mit.
 • Postkarten von Orten, die du in TrackMe World passierst.
 • Übersichtlicherer Fahrtbildschirm mit größeren Zahlen.
