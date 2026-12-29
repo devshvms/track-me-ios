@@ -1,5 +1,6 @@
 TrackMe 1.9.8
 • Nouvel accueil 2027 : vos trajets vous font avancer dans un monde imaginaire, du port au sommet. L’accueil classique reste disponible.
 • Vidéos récap de votre semaine, mois et année, à enregistrer ou partager.
+• Sortie en direct : partagez un lien. Vos amis vous suivent ou vous rejoignent.
 • Des cartes postales des lieux traversés dans TrackMe World.
 • Écran de trajet plus clair, chiffres plus grands.
