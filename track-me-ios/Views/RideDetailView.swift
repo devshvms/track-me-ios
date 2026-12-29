@@ -40,6 +40,9 @@ struct RideDetailView: View {
     @State private var earnedAwards: [EarnedAchievement] = []
     @State private var activePassCluster: RouteMarkerCluster? = nil
     @State private var chartReadModel: RideChartReadModel = .empty
+    /// The same ride's axis with "Show auto-pauses" off: auto strips take no width, so the lines
+    /// close up. Built with `chartReadModel`, off the main thread for long rides.
+    @State private var chartReadModelAutoPausesHidden: RideChartReadModel = .empty
     @State private var cachedCumDistances: [Double] = []
     /// TASK-444: whether any point has altitude; nil until the points are read.
     @State private var rideHasAltitudeData: Bool? = nil
@@ -244,10 +247,10 @@ struct RideDetailView: View {
                                 .overlay(ProgressView())
                                 .padding(.horizontal)
                                 .padding(.top, 12)
-                        } else if rideInspectionEnabled, chartReadModel.isPlottable {
+                        } else if rideInspectionEnabled, activeChartModel.isPlottable {
                             // The expand icon lives on the chart's legend row; this bar only appears
                             // when it has a chip or a zoom to reset, so no empty row sits under the map.
-                            let hasAutoPauses = !chartReadModel.autoPauseIntervals.isEmpty
+                            let hasAutoPauses = !activeChartModel.autoPauseIntervals.isEmpty
                             if hasAutoPauses || chartViewport.isZoomed {
                                 RideChartControlsBar(
                                     viewport: chartViewport,
@@ -266,7 +269,7 @@ struct RideDetailView: View {
 
                             RideBoundedInspectionChart(
                                 points: sortedPoints,
-                                readModel: chartReadModel,
+                                readModel: activeChartModel,
                                 viewport: $chartViewport,
                                 showAutoPauses: showAutoPauses,
                                 scrubIndex: index,
@@ -282,17 +285,17 @@ struct RideDetailView: View {
                             .padding(.top, hasAutoPauses || chartViewport.isZoomed ? 0 : 12)
 
                             RideInspectorSummaryRow(
-                                readModel: chartReadModel,
+                                readModel: activeChartModel,
                                 scrubIndex: index,
                                 distanceText: distAtIndex(index),
                                 isLiveWindow: inLiveWindow,
                                 showAutoPauses: showAutoPauses,
                                 onFocusPause: { pause in
-                                    if chartReadModel.maxVisualX > 0 {
-                                        let pad = max(pause.endVisualX - pause.startVisualX, chartReadModel.maxVisualX * 0.01) * 0.5
+                                    if activeChartModel.maxVisualX > 0 {
+                                        let pad = max(pause.endVisualX - pause.startVisualX, activeChartModel.maxVisualX * 0.01) * 0.5
                                         chartViewport = chartViewport.focusInterval(
-                                            start: (pause.startVisualX - pad) / chartReadModel.maxVisualX,
-                                            end: (pause.endVisualX + pad) / chartReadModel.maxVisualX
+                                            start: (pause.startVisualX - pad) / activeChartModel.maxVisualX,
+                                            end: (pause.endVisualX + pad) / activeChartModel.maxVisualX
                                         )
                                     }
                                 }
@@ -728,7 +731,7 @@ struct RideDetailView: View {
                     rideStartDate: ride.startTime,
                     unit: unitSettings.unit,
                     points: sortedPoints,
-                    readModel: chartReadModel,
+                    readModel: activeChartModel,
                     viewport: $chartViewport,
                     showAutoPauses: $showAutoPauses,
                     scrubIndex: $scrubIndex,
@@ -1024,6 +1027,20 @@ struct RideDetailView: View {
     /// Up to this many samples the chart model is built inline; above it, in the background.
     static let syncChartModelLimit = 512
 
+    /// The axis the chart draws for the "Show auto-pauses" toggle.
+    private var activeChartModel: RideChartReadModel {
+        showAutoPauses ? chartReadModel : chartReadModelAutoPausesHidden
+    }
+
+    /// The ride's chart model and its twin with auto-pauses hidden (the same model when it has none).
+    nonisolated private static func buildChartModels(
+        samples: [RideChartSample], rideStartMillis: Int64
+    ) -> (shown: RideChartReadModel, hidden: RideChartReadModel) {
+        let shown = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMillis)
+        guard !shown.autoPauseIntervals.isEmpty else { return (shown, shown) }
+        return (shown, RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMillis, hideAutoPauses: true))
+    }
+
     private func rebuildChartReadModel() {
         chartBuildTask?.cancel()
         chartBuildTask = nil
@@ -1033,20 +1050,24 @@ struct RideDetailView: View {
         rebuildRunWalkCache(pts: pts)
         guard rideInspectionEnabled else {
             chartReadModel = .empty
+            chartReadModelAutoPausesHidden = .empty
             chartModelPending = false
             return
         }
         let rideStartMs = Int64((ride.startTime.timeIntervalSince1970 * 1_000.0).rounded())
         let samples = RideChartReadModel.snapshotSamples(from: pts)
         if samples.count <= Self.syncChartModelLimit {
-            chartReadModel = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+            let built = Self.buildChartModels(samples: samples, rideStartMillis: rideStartMs)
+            chartReadModel = built.shown
+            chartReadModelAutoPausesHidden = built.hidden
             chartModelPending = false
         } else {
             chartBuildTask = Task.detached(priority: .userInitiated) {
-                let built = RideChartReadModel.build(samples: samples, rideStartMillis: rideStartMs)
+                let built = Self.buildChartModels(samples: samples, rideStartMillis: rideStartMs)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    chartReadModel = built
+                    chartReadModel = built.shown
+                    chartReadModelAutoPausesHidden = built.hidden
                     chartModelPending = false
                 }
             }
