@@ -759,7 +759,8 @@ final class LiveSessionViewerRepository {
         stopReason: String?,
         totalDistanceMeters: Double,
         durationSeconds: Double,
-        useMiles: Bool = false
+        useMiles: Bool = false,
+        sharingEnded: Bool = false
     ) -> ConcludedSummary {
         let cleanStop = stopReason?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStop = (cleanStop?.isEmpty == false) ? cleanStop! : LocalizationHelper.localized("The rider has ended this live trip.")
@@ -796,7 +797,8 @@ final class LiveSessionViewerRepository {
 
         let detailsText = parts.joined(separator: " · ")
         let a11yAvgPart = avgSpeedStr != nil ? ", \(LocalizationHelper.localized("Average Speed")) \(avgSpeedStr!)" : ""
-        let a11yText = "Trip ended. \(resolvedStop) \(LocalizationHelper.formatted("Distance: %@", distanceStr)). \(LocalizationHelper.formatted("Duration: %@", durationStr))\(a11yAvgPart)."
+        // A time limit ends the sharing, not the ride (Product, 29 Dec).
+        let a11yText = "\(sharingEnded ? "Live sharing ended." : "Trip ended.") \(resolvedStop) \(LocalizationHelper.formatted("Distance: %@", distanceStr)). \(LocalizationHelper.formatted("Duration: %@", durationStr))\(a11yAvgPart)."
 
         return ConcludedSummary(
             statusText: LocalizationHelper.localized("ENDED"),

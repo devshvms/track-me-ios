@@ -1150,7 +1150,8 @@ struct LiveSessionViewerView: View {
                                 : fetched.stopReason ?? fetched.endReason,
                             totalDistanceMeters: fetched.totalDistanceMeters,
                             durationSeconds: Double(elapsedSec),
-                            useMiles: useMiles
+                            useMiles: useMiles,
+                            sharingEnded: fetched.isTimeLimitReached
                         )
                         UIAccessibility.post(
                             notification: .announcement,

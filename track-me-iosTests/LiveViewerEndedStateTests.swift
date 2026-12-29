@@ -122,6 +122,19 @@ final class LiveViewerEndedStateTests: XCTestCase {
         }
     }
 
+    func testTheSpokenSummaryOfATimeLimitSaysSharingEndedNotTheTrip() {
+        let line = LocalizationHelper.localized(limitLine)
+        let spoken = LiveSessionViewerRepository.formatConcludedSummary(
+            stopReason: line, totalDistanceMeters: 1900, durationSeconds: 3600, sharingEnded: true
+        ).a11yText
+        XCTAssertTrue(spoken.hasPrefix("Live sharing ended. \(line)"), spoken)
+        XCTAssertFalse(spoken.contains("Trip ended"), spoken)
+        let manual = LiveSessionViewerRepository.formatConcludedSummary(
+            stopReason: "Arrived home", totalDistanceMeters: 1900, durationSeconds: 3600
+        ).a11yText
+        XCTAssertTrue(manual.hasPrefix("Trip ended. Arrived home"), manual)
+    }
+
     func testStopKindIsParsedAndAbsentOnOlderServers() {
         XCTAssertEqual(ended(stopKind: "EXPIRED", stopReason: "x").stopKind, "expired")
         XCTAssertNil(active().stopKind)
