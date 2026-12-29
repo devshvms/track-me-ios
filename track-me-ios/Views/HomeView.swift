@@ -2190,7 +2190,8 @@ struct HomeView: View {
                     let selection = autoNotifyWatchersSelection()
                     pendingAutoShareOnLinkReady = selection.uids.isEmpty
                     liveSharingManager.startSession(
-                        durationMinutes: nil,
+                        durationMinutes: LiveShareDurations.plainShareUntilRideStopsMinutes,
+                        stopOnRideEnd: true,
                         watcherUids: selection.uids,
                         sharedWatcherNames: selection.names
                     )

@@ -7,8 +7,8 @@ final class LiveRideStringsTests: XCTestCase {
     private let languages = ["en", "de", "es", "fr", "hi", "ja", "zh-Hans"]
 
     func testEveryAndroidLiveRideIdHasAKey() {
-        XCTAssertEqual(LiveRideStrings.keys.count, 32, "Android #90's 32 liveRide* strings")
-        XCTAssertTrue(LiveRideStrings.keys.keys.allSatisfy { $0.hasPrefix("liveRide") })
+        XCTAssertEqual(LiveRideStrings.keys.count, 35, "Android #90's 32 liveRide* strings + 3 Until ride stops strings (#129)")
+        XCTAssertTrue(LiveRideStrings.keys.keys.allSatisfy { $0.hasPrefix("liveRide") || $0.hasPrefix("liveShareUntilRideStops") })
     }
 
     func testEveryStringIsTranslatedInEveryLanguage() {
