@@ -59,6 +59,7 @@ extension WorldHomeModel {
     static func make(gamificationMillis: Int64, week: WorldWeekNumbers, weekGoal: Int? = nil,
                      lastTrip: WorldLastTrip?,
                      unit: UnitSystem, catalog: WorldCatalog, lastTripKickerFormat: String? = nil,
+                     topCard: WorldTopCard? = nil,
                      localeCode: String? = nil, calendar: Calendar = .current) -> WorldHomeModel {
         let minutes = Int(max(0, gamificationMillis) / 60_000)
         let resolvedGoal = min(
@@ -77,7 +78,7 @@ extension WorldHomeModel {
                 WorldTripPostcard.make(trip, kickerFormat: $0, unit: unit, localeCode: localeCode, calendar: calendar)
             }
         }
-        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: nil)
+        return WorldHomeModel(content: content, minutes: minutes, lastTrip: postcard, weekLines: weekLines, topCard: topCard)
     }
 }
 
@@ -121,6 +122,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// "Show 3D" over a World Low Power Mode or Reduce Motion paused: on for this screen only.
+    @State private var forceLive3D = false
 
     let model: WorldHomeModel
     var actions: WorldHudActions
@@ -160,10 +163,20 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
     var body: some View {
         ZStack {
             // Reduce Motion and Low Power Mode show the 2.5D frame and never start the 3D world.
+            // The still World is the rider's own: the frame kept at the last pause, else the
+            // picture of the checkpoint they last reached (Product 28 Dec, as Android #118).
             if hostFallback != nil {
-                WorldFallbackImage()
+                if let frame = controller.cachedFrame {
+                    Image(uiImage: frame)
+                        .resizable()
+                        .scaledToFill()
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                } else {
+                    WorldFallbackImage(placeId: stillPlaceId)
+                }
             } else {
-                WorldHostView(controller: controller) { WorldFallbackImage() }
+                WorldHostView(controller: controller) { WorldFallbackImage(placeId: stillPlaceId) }
                     .ignoresSafeArea()
             }
             WorldHudView(
@@ -175,6 +188,8 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
                 hasNewPostcard: hasNewPostcard,
                 liveInvite: liveInvite,
                 onWatchLiveInvite: onWatchLiveInvite,
+                pausedNotice: pausedNotice,
+                onShow3D: { forceLive3D = true },
                 toggle: toggle,
                 activityChip: activityChip,
                 startControl: startControl
@@ -228,7 +243,15 @@ struct WorldHomeScreen<Toggle: View, ActivityChip: View, StartControl: View>: Vi
     }
 
     private var hostFallback: String? {
-        WorldFallbackPolicy.hostReason(reduceMotion: reduceMotion, lowPower: lowPower)
+        WorldFallbackPolicy.hostReason(reduceMotion: reduceMotion, lowPower: lowPower, forceLive3D: forceLive3D)
+    }
+
+    private var stillPlaceId: String? { WorldStill.placeId(minutes: model.minutes) }
+
+    private var pausedNotice: WorldPausedNotice? {
+        WorldFallbackPolicy.pausedLineKey(host: hostFallback).map {
+            WorldPausedNotice(line: LocalizationHelper.localized($0), action: LocalizationHelper.localized("worldShow3d"))
+        }
     }
 
     /// `world_fallback_shown` goes out each time the World appears on the frame, and again if

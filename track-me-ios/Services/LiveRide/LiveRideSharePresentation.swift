@@ -60,9 +60,9 @@ struct LiveRideSharePresentation: Equatable {
         let label: String
     }
 
-    /// Android's `LIVE_RIDE_DURATION_OPTIONS`; a coupled session lasts at most 4 hours.
-    static let durationOptions = [30, 60, 120, LiveRideStrings.maxCoupledDurationMinutes]
-    static let defaultDurationMinutes = 60
+    /// Android's `LiveShareDurations.LIVE_RIDE_OPTIONS`; a coupled session lasts at most 4 hours.
+    static let durationOptions = LiveShareDurations.liveRideOptions
+    static let defaultDurationMinutes = LiveShareDurations.liveRideDefaultMinutes
 
     let title: String
     let noun: String
@@ -74,6 +74,8 @@ struct LiveRideSharePresentation: Equatable {
     let isStarting: Bool
     let durationTitle: String
     let durationNote: String
+    let durationUntilRideStopsNote: String
+    let durationLimitNote: String
     let durationChips: [DurationChip]
     let shareLiveLabel: String
     /// "Let friends join" before the start, as on Android: shown whenever the start goes live.
@@ -97,6 +99,7 @@ struct LiveRideSharePresentation: Equatable {
         shareLiveEnabled: Bool,
         linkToShare: String? = nil,
         autoNotifyWatchers: Int = 0,
+        selectedDurationMinutes: Int = defaultDurationMinutes,
         localeCode: String? = nil
     ) {
         func text(_ id: String) -> String { LiveRideStrings.text(id, localeCode: localeCode) ?? "" }
@@ -173,9 +176,16 @@ struct LiveRideSharePresentation: Equatable {
         }
 
         durationTitle = app("Share duration")
-        durationNote = text("liveRideDurationLimitNote")
+        durationUntilRideStopsNote = text("liveRideUntilRideStopsNote")
+        durationLimitNote = text("liveRideDurationLimitNote")
+        durationNote = LiveShareDurations.isLiveRideUntilRideStops(selectedDurationMinutes)
+            ? durationUntilRideStopsNote
+            : durationLimitNote
         let code = localeCode ?? LocalizationHelper.selectedLanguageCode
         durationChips = Self.durationOptions.map { minutes in
+            if LiveShareDurations.isLiveRideUntilRideStops(minutes) {
+                return DurationChip(minutes: minutes, label: text("liveShareUntilRideStops"))
+            }
             let hours = minutes >= 60 && minutes % 60 == 0
             let format = app(hours ? "%@ hr" : "%@ min")
             return DurationChip(
@@ -193,5 +203,11 @@ struct LiveRideSharePresentation: Equatable {
         isInviteEnabled = isAuthenticated
         watchersEmpty = app("No trusted watchers yet. Invite friends or family via link.")
         autoNotifyLabel = app("Auto-notify")
+    }
+
+    func note(forDurationMinutes minutes: Int) -> String {
+        LiveShareDurations.isLiveRideUntilRideStops(minutes)
+            ? durationUntilRideStopsNote
+            : durationLimitNote
     }
 }

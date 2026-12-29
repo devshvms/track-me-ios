@@ -91,6 +91,29 @@ final class WorldHomeScreenTests: XCTestCase {
     }
 
 
+    /// Product 28 Dec 08:06: 2027 Home gets the recap card, as Android's and `Gamified.jpg`: Classic's
+    /// words, an X, and none unless Home passes one (only while the recap is new).
+    func testTheRecapCardHasClassicsWordsAndAnXAndShowsOnlyWhenGiven() throws {
+        let card = WorldTopCard.recap(localeCode: "en")
+        XCTAssertEqual(card.title, LocalizationHelper.localized("Recap ready", localeCode: "en"))
+        XCTAssertEqual(card.detail, "Preview and share your trips as a short video")
+        XCTAssertEqual(card.actionTitle, LocalizationHelper.localized("classicRecapWatch", localeCode: "en"))
+        XCTAssertEqual(card.closeLabel, "Close")
+        XCTAssertEqual(card.accessibilityLabel, "\(card.title), \(card.detail)")
+        for code in ["es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let local = WorldTopCard.recap(localeCode: code)
+            XCTAssertNotEqual(local.detail, card.detail, "detail in \(code)")
+            XCTAssertNotEqual(local.closeLabel, "Close", "Close in \(code)")
+        }
+
+        let catalog = try WorldCatalog.bundled()
+        let week = WorldWeekNumbers(trips: 0, distanceMeters: 0, activeMillis: 0)
+        XCTAssertNil(WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: nil, unit: .metric,
+                                         catalog: catalog).topCard)
+        XCTAssertEqual(WorldHomeModel.make(gamificationMillis: 0, week: week, lastTrip: nil, unit: .metric,
+                                           catalog: catalog, topCard: card).topCard, card)
+    }
+
     func testLastTripPostcardShowsOnlyOnceItsKickerStringExists() throws {
         let catalog = try WorldCatalog.bundled()
         var calendar = Calendar(identifier: .gregorian)
@@ -110,6 +133,35 @@ final class WorldHomeScreenTests: XCTestCase {
         XCTAssertEqual(card.accessibilityLabel, "Walk, \(distance), Sunday")
         let german = WorldTripPostcard.make(trip, kickerFormat: "Letzte Fahrt · %1$@", unit: .metric, localeCode: "de", calendar: calendar)
         XCTAssertTrue(german.kicker.hasPrefix("Letzte Fahrt · So"), "the weekday in the app language, \(german.kicker)")
+    }
+
+    func testTheStillWorldIsTheRidersLastCheckpointOncePastTheStart() throws {
+        let checkpoints = try WorldCatalog.bundled().checkpoints
+        XCTAssertNil(WorldStill.placeId(minutes: 0, checkpoints: checkpoints), "at the start: the city's frame")
+        XCTAssertNil(WorldStill.placeId(minutes: -5, checkpoints: checkpoints))
+        let third = Int(checkpoints[2].minutes.rounded(.up))
+        XCTAssertEqual(WorldStill.placeId(minutes: third, checkpoints: checkpoints), checkpoints[2].id)
+        XCTAssertEqual(WorldStill.placeId(minutes: 1_000_000, checkpoints: checkpoints), checkpoints.last?.id)
+        for checkpoint in checkpoints.dropFirst() {
+            XCTAssertNotNil(PostcardStore.bundledPictureURL(checkpoint.id, bundle: Bundle(for: WorldHostController.self)),
+                            checkpoint.id)
+        }
+    }
+
+    func testThe3DPausedLineAndShow3DShipInEveryLanguage() throws {
+        let app = Bundle(for: WorldHostController.self)
+        for code in ["en", "es", "fr", "de", "hi", "ja", "zh-Hans"] {
+            let path = try XCTUnwrap(app.path(forResource: code, ofType: "lproj"), code)
+            let bundle = try XCTUnwrap(Bundle(path: path), code)
+            for key in ["worldPausedBattery", "worldPausedMotion", "worldShow3d"] {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertFalse(value == "MISSING" || value == key || value.isEmpty, "\(code) \(key)")
+            }
+        }
+        let en = try XCTUnwrap(app.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)))
+        XCTAssertEqual(en.localizedString(forKey: "worldPausedBattery", value: nil, table: nil),
+                       "3D is paused while power saving is on")
+        XCTAssertEqual(en.localizedString(forKey: "worldShow3d", value: nil, table: nil), "Show 3D")
     }
 
     func testTheLastTripKickerShipsInEveryLanguageWithTheWeekday() throws {

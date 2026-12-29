@@ -10,6 +10,7 @@ import Foundation
 /// Keys are recap-only; nothing here is read by onboarding or any other gate.
 nonisolated struct RecapPreferences {
     static let remindersEnabledKey = "recap_reminders_enabled"
+    static let homeCardClosedKey = "recap_home_card_closed"
 
     private let defaults: UserDefaults
 
@@ -33,6 +34,14 @@ nonisolated struct RecapPreferences {
     /// A delivered reminder carries only its period and key, not its dates.
     func recordNotified(_ period: RecapPeriod, key: String) {
         defaults.set(key, forKey: "recap_last_notified_\(period.rawValue)")
+    }
+
+    /// The recap whose Home card the rider opened or closed (`ClassicRecapAvailability.homeCardKey`):
+    /// Home no longer shows that one (Product 28 Dec, as Android #121). A later recap shows again.
+    var homeCardClosed: String? { defaults.string(forKey: Self.homeCardClosedKey) }
+
+    func closeHomeCard(_ key: String) {
+        defaults.set(key, forKey: Self.homeCardClosedKey)
     }
 
     func lastReadyKey(_ period: RecapPeriod) -> String? {

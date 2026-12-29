@@ -39,6 +39,7 @@ struct HomeDashboardDeck: View {
     var topBarClearance: CGFloat = 0
     var onSelectWeekGoal: ((Int) -> Void)? = nil
     var onOpenRecap: (() -> Void)? = nil
+    var onCloseRecap: (() -> Void)? = nil
 
     private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
 
@@ -48,6 +49,7 @@ struct HomeDashboardDeck: View {
     @State private var showHowItWorks = false
     @State private var showLiveSharingInfo = false
     @State private var showGoalSheet = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var classicCardsModel: ClassicHomeCards? {
         guard classicLayoutOn, let summary, let catalog = Self.worldCatalog else { return nil }
@@ -244,18 +246,16 @@ struct HomeDashboardDeck: View {
         .scrollIndicators(.hidden)
         .allowsHitTesting(isVisible)
         .accessibilityHidden(!isVisible)
-        .confirmationDialog(
-            LocalizationHelper.localized("Weekly goal"),
+        // Build 142: the This week sheet replaces the 1 to 7 popup (Product 28 Dec, as Android #122).
+        .weekSummarySheet(
             isPresented: $showGoalSheet,
-            titleVisibility: .visible
-        ) {
-            ForEach(ClassicHomeLayout.weeklyGoalRange, id: \.self) { goal in
-                Button("\(goal)") {
-                    onSelectWeekGoal?(goal)
-                }
-            }
-            Button(LocalizationHelper.localized("Cancel"), role: .cancel) {}
-        }
+            dark: colorScheme == .dark,
+            model: {
+                WeekSheetModel.make(currentWeek: summary?.currentWeek, goal: classicWeekGoal,
+                                    unit: unitSettings.unit)
+            },
+            onSelectGoal: { onSelectWeekGoal?($0) }
+        )
     }
 
     @ViewBuilder
@@ -293,7 +293,7 @@ struct HomeDashboardDeck: View {
             }
         case .recap:
             if let onOpenRecap, classicRecapReady {
-                ClassicRecapCard(onOpenRecap: onOpenRecap)
+                ClassicRecapCard(onOpenRecap: onOpenRecap, onClose: onCloseRecap)
             }
         case .liveRide:
             ClassicLiveRideCard(

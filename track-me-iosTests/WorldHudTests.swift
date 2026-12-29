@@ -120,7 +120,7 @@ final class WorldHudTests: XCTestCase {
                                      riderName: "Asha", startedAt: nil, expiresAt: nil)
                 : nil
             // The cards come from the app's own code in each language; the recap card (English
-            // sample text, not wired on Home yet) shows only in the English render.
+            // sample text) shows only in the English render, with its X (Product 28 Dec).
             let cards = try homeCards(lang)
             let view = WorldHudView(
                 content: content(minutes, week: (1, 3), lang: lang),
@@ -128,7 +128,8 @@ final class WorldHudTests: XCTestCase {
                 weekLines: cards.weekLines,
                 topCard: lang == "en" && liveInvite == nil
                     ? WorldTopCard(title: "Your December recap is ready", detail: "1,243 km · 8 trips · 2 countries",
-                                   actionTitle: "Watch", accessibilityLabel: "Your December recap is ready")
+                                   actionTitle: "Watch", accessibilityLabel: "Your December recap is ready",
+                                   closeLabel: "Close")
                     : nil,
                 hasNewPostcard: newPostcard,
                 liveInvite: liveInvite,

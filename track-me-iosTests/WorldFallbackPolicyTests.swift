@@ -9,6 +9,16 @@ final class WorldFallbackPolicyTests: XCTestCase {
         XCTAssertNil(WorldFallbackPolicy.hostReason(reduceMotion: false, lowPower: false))
     }
 
+    func testShow3DLiftsReduceMotionAndLowPowerAndOnlyThoseGetThePausedLine() {
+        XCTAssertNil(WorldFallbackPolicy.hostReason(reduceMotion: true, lowPower: true, forceLive3D: true))
+        XCTAssertEqual(WorldFallbackPolicy.hostReason(reduceMotion: true, lowPower: false, forceLive3D: false), "reduce_motion")
+        XCTAssertEqual(WorldFallbackPolicy.hostReason(reduceMotion: false, lowPower: true, forceLive3D: false), "battery")
+        XCTAssertEqual(WorldFallbackPolicy.pausedLineKey(host: "battery"), "worldPausedBattery")
+        XCTAssertEqual(WorldFallbackPolicy.pausedLineKey(host: "reduce_motion"), "worldPausedMotion")
+        XCTAssertNil(WorldFallbackPolicy.pausedLineKey(host: "no_webgl"), "a failure has no Show 3D")
+        XCTAssertNil(WorldFallbackPolicy.pausedLineKey(host: nil))
+    }
+
     func testHostFailuresReportTheSpecsReasons() {
         XCTAssertEqual(WorldFallbackReason.contextNotRestored.telemetryReason, "context_lost")
         for reason: WorldFallbackReason in [.worldError(code: "no_webgl"), .worldError(code: "other"), .loadFailed,

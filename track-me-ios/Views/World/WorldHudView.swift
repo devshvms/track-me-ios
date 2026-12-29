@@ -14,16 +14,18 @@ struct WorldHudActions {
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     var openTopCard: () -> Void = {}
+    var closeTopCard: () -> Void = {}
 }
 
 extension WorldHudActions {
-    /// Home's wiring, as Android #84's: the level badge opens the progress collection, the gear
-    /// Settings, and both postcards (Last trip, This week) History. No visible button is left
-    /// without a destination.
+    /// Home's wiring, as Android's: the level badge opens the progress collection, the gear
+    /// Settings, Last trip History, and This week the This week sheet (build 142, as Android #122).
+    /// No visible button is left without a destination.
     static func home(openProgress: @escaping () -> Void, openHistory: @escaping () -> Void,
-                     openSettings: @escaping () -> Void, openTopCard: @escaping () -> Void = {}) -> WorldHudActions {
-        WorldHudActions(openProgress: openProgress, openWeek: openHistory, openSettings: openSettings,
-                        openHistory: openHistory, openTopCard: openTopCard)
+                     openSettings: @escaping () -> Void, openWeek: @escaping () -> Void,
+                     openTopCard: @escaping () -> Void = {}, closeTopCard: @escaping () -> Void = {}) -> WorldHudActions {
+        WorldHudActions(openProgress: openProgress, openWeek: openWeek, openSettings: openSettings,
+                        openHistory: openHistory, openTopCard: openTopCard, closeTopCard: closeTopCard)
     }
 }
 
@@ -40,6 +42,22 @@ struct WorldTopCard: Equatable {
     let detail: String
     let actionTitle: String
     let accessibilityLabel: String
+    /// The X's label; nil shows no X.
+    var closeLabel: String? = nil
+}
+
+extension WorldTopCard {
+    /// 2027 Home's recap card (Product 28 Dec, as Android's and `Gamified.jpg`): the same words as
+    /// Classic Home's recap card, shown only while that recap is new, with an X that closes it
+    /// for that recap.
+    static func recap(localeCode: String? = nil) -> WorldTopCard {
+        let title = LocalizationHelper.localized("Recap ready", localeCode: localeCode)
+        let detail = LocalizationHelper.localized("Preview and share your trips as a short video", localeCode: localeCode)
+        return WorldTopCard(title: title, detail: detail,
+                            actionTitle: LocalizationHelper.localized("classicRecapWatch", localeCode: localeCode),
+                            accessibilityLabel: "\(title), \(detail)",
+                            closeLabel: LocalizationHelper.localized("Close", localeCode: localeCode))
+    }
 }
 
 enum WorldHudStyle {
@@ -60,6 +78,13 @@ enum WorldHudStyle {
     }
 }
 
+/// "3D is paused while power saving is on · Show 3D" (Product 28 Dec, as Android #118): Low Power
+/// Mode or Reduce Motion keeps the still World, and the rider may turn the 3D World on here.
+struct WorldPausedNotice: Equatable {
+    var line: String
+    var action: String
+}
+
 struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View {
     let content: WorldHudContent
     var lastTrip: WorldTripPostcard?
@@ -74,6 +99,8 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
     /// (the host passes nil otherwise). GamifiedLive.jpg.
     var liveInvite: WatcherInboxInvite?
     var onWatchLiveInvite: (WatcherInboxInvite) -> Void
+    var pausedNotice: WorldPausedNotice?
+    var onShow3D: () -> Void
     let toggle: () -> Toggle
     let activityChip: () -> ActivityChip
     let startControl: () -> StartControl
@@ -86,10 +113,14 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
          hasNewPostcard: Bool = false,
          liveInvite: WatcherInboxInvite? = nil,
          onWatchLiveInvite: @escaping (WatcherInboxInvite) -> Void = { _ in },
+         pausedNotice: WorldPausedNotice? = nil,
+         onShow3D: @escaping () -> Void = {},
          @ViewBuilder toggle: @escaping () -> Toggle,
          @ViewBuilder activityChip: @escaping () -> ActivityChip,
          @ViewBuilder startControl: @escaping () -> StartControl) {
         self.content = content
+        self.pausedNotice = pausedNotice
+        self.onShow3D = onShow3D
         self.lastTrip = lastTrip
         self.weekLines = weekLines
         self.topCard = topCard
@@ -109,6 +140,7 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
                 .accessibilityLabel(content.accessibilitySummary)
                 .accessibilitySortPriority(100)
             topRow
+            if let pausedNotice { pausedNoticeView(pausedNotice) }
             // 12 pt under the top row, the stack's spacing. The HUD's dark scheme darkens the card.
             if let liveInvite {
                 LiveRideInviteCard(invite: liveInvite) { onWatchLiveInvite(liveInvite) }
@@ -175,29 +207,76 @@ struct WorldHudView<Toggle: View, ActivityChip: View, StartControl: View>: View 
         }
     }
 
-    private func topCardView(_ card: WorldTopCard) -> some View {
-        Button(action: actions.openTopCard) {
-            HStack(spacing: 10) {
-                Image(systemName: "play.rectangle")
-                    .font(.system(size: 22, weight: .regular))
+    private func pausedNoticeView(_ notice: WorldPausedNotice) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: notice.line)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: onShow3D) {
+                Text(verbatim: notice.action)
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(WorldHudStyle.cyan)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: card.title).font(.system(size: 14, weight: .bold))
-                    Text(verbatim: card.detail).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
-                }
-                Spacer(minLength: 0)
-                Text(verbatim: card.actionTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(WorldHudStyle.cyan)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WorldHudStyle.glass))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(WorldHudStyle.cyan.opacity(0.45), lineWidth: 1))
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world_show_3d")
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(card.accessibilityLabel)
-        .accessibilityAddTraits(.isButton)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(WorldHudStyle.glass))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("world_paused_notice")
+    }
+
+    private func topCardView(_ card: WorldTopCard) -> some View {
+        // The open button and the X side by side over one card: the X can't sit inside the button.
+        HStack(spacing: 0) {
+            Button(action: actions.openTopCard) {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.rectangle")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(WorldHudStyle.cyan)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: card.title).font(.system(size: 14, weight: .bold))
+                        Text(verbatim: card.detail).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(verbatim: card.actionTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(WorldHudStyle.cyan)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, card.closeLabel == nil ? 12 : 4)
+                .frame(minHeight: 44)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(card.accessibilityLabel)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("world_top_card")
+
+            if let closeLabel = card.closeLabel {
+                Button(action: actions.closeTopCard) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 2)
+                .accessibilityLabel(closeLabel)
+                .accessibilityIdentifier("world_recap_close")
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(WorldHudStyle.glass))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(WorldHudStyle.cyan.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
     }
 
     // MARK: Next checkpoint (docked until the bridge carries the flag's screen position)

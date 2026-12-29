@@ -5,6 +5,7 @@ import UIKit
 // Unlocks themselves are derived from progress (`Postcards.derive`), never stored.
 struct PostcardStore {
     static let seenKey = "postcards.seen_ids"
+    static let seenSeededKey = "postcards.seen_seeded"
     static let datePrefix = "postcards.date."
     static let didChangeNotification = Notification.Name("in.shvms.trackme.postcardsDidChange")
 
@@ -22,6 +23,23 @@ struct PostcardStore {
 
     func seenIds() -> Set<String> {
         Set(defaults.stringArray(forKey: Self.seenKey) ?? [])
+    }
+
+    /// The first time postcards show, every postcard already unlocked except the newest is marked
+    /// seen, so a rider who rode before postcards existed gets one "New", not a backlog (Product
+    /// 28 Dec, as Android #118). Runs once; true if it marked any.
+    @discardableResult
+    func seedSeenIfNeeded(checkpoints: [WorldCatalog.Checkpoint], progressMinutes: Double) -> Bool {
+        guard !defaults.bool(forKey: Self.seenSeededKey) else { return false }
+        defaults.set(true, forKey: Self.seenSeededKey)
+        let minutes = progressMinutes.isFinite && progressMinutes > 0 ? progressMinutes : 0
+        let older = checkpoints.filter { $0.minutes <= minutes }.map(\.id).dropLast()
+        var seen = seenIds()
+        let before = seen.count
+        seen.formUnion(older)
+        guard seen.count != before else { return false }
+        defaults.set(seen.sorted(), forKey: Self.seenKey)
+        return true
     }
 
     func markSeen(_ id: String) {
@@ -97,6 +115,24 @@ struct PostcardStore {
         } catch {
             return false
         }
+    }
+
+    /// The picture the live world drew for `id`, else its bundled picture; never another place's
+    /// frame (Product 28 Dec: a postcard showed the starting city).
+    func pictureOrBundled(_ id: String) -> UIImage? {
+        picture(id) ?? Self.bundledPicture(id)
+    }
+
+    /// The checkpoint's pre-rendered picture (track-me-web `world/fallback/checkpoints/`, Web #35;
+    /// the same files as Android's). The app bundles resources flat, so look in both places.
+    static func bundledPicture(_ id: String, bundle: Bundle = .main) -> UIImage? {
+        bundledPictureURL(id, bundle: bundle).flatMap { UIImage(contentsOfFile: $0.path) }
+    }
+
+    static func bundledPictureURL(_ id: String, bundle: Bundle = .main) -> URL? {
+        guard !id.isEmpty, !id.contains("/"), !id.contains("..") else { return nil }
+        return bundle.url(forResource: id, withExtension: "webp", subdirectory: "checkpoints")
+            ?? bundle.url(forResource: id, withExtension: "webp")
     }
 
     func picture(_ id: String) -> UIImage? {

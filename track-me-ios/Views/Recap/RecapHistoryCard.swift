@@ -1,41 +1,6 @@
 import SwiftUI
 
-/// The "Recap video" card at the top of History (§13), behind `rx_recap`.
-struct RecapHistoryCard: View {
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                Image(systemName: "film.stack")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                    .frame(width: 36)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(RecapStrings.text("recapVideoTitle") ?? "Recap video")
-                        .font(.headline)
-                    Text(RecapStrings.text("recapVideoCardSubtitle") ?? "Preview and share your trips as a short video")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("recap_history_card")
-    }
-}
-
-/// What History's recap card opens: the period picker, the live preview of the chosen recap,
+/// What History's recap icon opens (the film icon in its top bar; no card since build 142): the period picker, the live preview of the chosen recap,
 /// the place-name and country switches, Save and Share, and "Trips included". With Reduce Motion
 /// on, and while the trips are being prepared, it shows the still summary card instead; the saved
 /// or shared video still animates (§13 Acceptance).

@@ -15,19 +15,22 @@ struct WorldHostView<Fallback: View>: View {
 
     var body: some View {
         ZStack {
-            // First paint: the frame cached at the last pause, else the 2.5D world.
-            if controller.state.isShowingFallback || controller.cachedFrame == nil {
-                fallback()
-            } else if let frame = controller.cachedFrame {
+            // First paint: the frame cached at the last pause, also under a fallback (as Android
+            // #118: the rider's own World, not the city), else the 2.5D world.
+            if let frame = controller.cachedFrame {
                 Image(uiImage: frame)
                     .resizable()
                     .scaledToFill()
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
+            } else {
+                fallback()
             }
             if !controller.state.isShowingFallback {
                 // Loads underneath and crossfades in only once `ready` says `init` arrived.
                 WorldWebView(controller: controller)
+                    // A rebuilt web view (World after sleep, build 142) replaces the old one.
+                    .id(controller.generation)
                     .ignoresSafeArea()
                     .opacity(controller.showsLiveWorld ? 1 : 0)
                     .animation(.easeOut(duration: 0.3), value: controller.showsLiveWorld)

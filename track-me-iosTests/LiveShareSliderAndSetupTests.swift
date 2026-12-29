@@ -72,9 +72,10 @@ final class LiveShareSliderAndSetupTests: XCTestCase {
         XCTAssertFalse(SettingsView.formatLiveShareInterval(15).contains("%@"))
         XCTAssertFalse(SettingsView.formatLiveShareInterval(5).contains("%@"))
 
-        XCTAssertEqual(LiveShareSetupSheet.durationOptions, [30, 60, 120, 1440])
+        XCTAssertEqual(LiveShareSetupSheet.durationOptions, [1440, 30, 60, 120])
+        XCTAssertEqual(LiveShareSetupSheet.durationOptions(stopsWithRide: false), [30, 60, 120, 1440])
         for minutes in LiveShareSetupSheet.durationOptions {
-            let formatted = LiveShareSetupSheet.formatDuration(minutes)
+            let formatted = LiveShareSetupSheet.formatDurationOption(minutes, stopsWithRide: true)
             XCTAssertFalse(formatted.isEmpty)
             XCTAssertFalse(formatted.contains("%@"))
         }
@@ -137,9 +138,9 @@ final class LiveShareSliderAndSetupTests: XCTestCase {
         XCTAssertEqual(tapAction, .openSetupSheet)
         XCTAssertTrue(flow.isSheetPresented, "Tapping Share Live Location on Home must present LiveShareSetupSheet")
         XCTAssertTrue(startedDurations.isEmpty, "Opening the setup sheet must start no session")
-        XCTAssertEqual(flow.selectedDurationMinutes, 30)
+        XCTAssertEqual(flow.selectedDurationMinutes, 1440)
         XCTAssertFalse(flow.isEditingDuration)
-        XCTAssertTrue(flow.timeLimitSummaryText.contains(LiveShareSetupSheet.formatDuration(30)))
+        XCTAssertEqual(flow.timeLimitSummaryText, "Share duration · Until ride stops")
 
         // 2. Tap Change, select 1 hour (60 min), confirm summary updates before Start.
         flow.toggleDurationEditor()
@@ -249,7 +250,7 @@ final class LiveShareSliderAndSetupTests: XCTestCase {
             started.append((duration, notifyOnEnd))
         }
         XCTAssertEqual(started.count, 1)
-        XCTAssertEqual(started[0].0, 30)
+        XCTAssertEqual(started[0].0, 1440)
         XCTAssertFalse(started[0].1)
 
         let testFileURL = URL(fileURLWithPath: #filePath)

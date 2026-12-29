@@ -1,5 +1,6 @@
 TrackMe 1.9.8
 • A new 2027 Home: your trips move you through an imaginary world, from the marina to the summit. Prefer the classic Home? Switch any time.
 • Recap videos of your week, month and year, ready to save or share.
+• Live ride: share one link. Friends can watch, or join and ride with you.
 • Postcards for the places you pass in TrackMe World.
 • A cleaner ride screen with bigger numbers.

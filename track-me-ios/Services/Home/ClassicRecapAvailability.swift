@@ -150,6 +150,22 @@ nonisolated enum ClassicRecapAvailability {
         ) != nil
     }
 
+    /// Names one recap: its period and the start of its window, in milliseconds, as Android's
+    /// `ClassicRecapAvailability.homeCardKey` ("month:1764547200000").
+    static func homeCardKey(period: ClassicRecapPeriod, now: Date = Date(), timeZone: TimeZone = .current) -> String? {
+        guard let bounds = latestReadyBounds(period: period, now: now, timeZone: timeZone) else { return nil }
+        return "\(period.rawValue):\(Int64((bounds.lowerBound.timeIntervalSince1970 * 1000).rounded()))"
+    }
+
+    /// The ready recap Home's one card shows: none once the rider opened it or closed it with its X
+    /// (Product 28 Dec, as Android #121); the next recap shows again.
+    static func visibleOnHome(_ period: ClassicRecapPeriod?, closedKey: String?, now: Date = Date(),
+                              timeZone: TimeZone = .current) -> ClassicRecapPeriod? {
+        guard let period else { return nil }
+        guard let closedKey else { return period }
+        return homeCardKey(period: period, now: now, timeZone: timeZone) == closedKey ? nil : period
+    }
+
     /// Earliest future local boundary where recap readiness can change without a ride write
     /// (Monday 09:00, 1st of month, or Dec 31 — matching Android #91).
     static func nextRefreshBoundary(

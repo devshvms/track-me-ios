@@ -318,13 +318,7 @@ struct LiveSessionViewerView: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             } else if isExpiredOrMissing || (snapshot != nil && snapshot?.isActive == false) {
                 VStack {
-                    Text(
-                        snapshot?.stopReason
-                            ?? snapshot?.endReason
-                            ?? (snapshot?.isActive == false
-                                ? LocalizationHelper.localized("The rider has ended this live trip.")
-                                : LocalizationHelper.localized("This live sharing session has ended or expired."))
-                    )
+                    Text(LiveSessionViewerRepository.endedNotice(snapshot: snapshot, isExpiredOrMissing: isExpiredOrMissing))
                     .font(.subheadline.weight(.medium))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 14)
@@ -566,7 +560,7 @@ struct LiveSessionViewerView: View {
                 Spacer(minLength: 8)
 
                 if isEnded {
-                    let stopReasonText = snapshot?.stopReason ?? snapshot?.endReason ?? LocalizationHelper.localized("The rider has ended this live trip.")
+                    let stopReasonText = LiveSessionViewerRepository.endedNotice(snapshot: snapshot, isExpiredOrMissing: isExpiredOrMissing)
                     HStack(spacing: 4) {
                         Image(systemName: "flag.checkered")
                             .font(.caption2)
@@ -1151,10 +1145,13 @@ struct LiveSessionViewerView: View {
                         hasAnnouncedEnded = true
                         let elapsedSec = LiveSessionViewerRepository.computeElapsedSeconds(startedAt: fetched.startedAt, endedAt: fetched.endedAt, now: nowDate) ?? 0
                         let summary = LiveSessionViewerRepository.formatConcludedSummary(
-                            stopReason: fetched.stopReason ?? fetched.endReason,
+                            stopReason: fetched.isTimeLimitReached
+                                ? LiveSessionViewerRepository.endedNotice(snapshot: fetched, isExpiredOrMissing: false)
+                                : fetched.stopReason ?? fetched.endReason,
                             totalDistanceMeters: fetched.totalDistanceMeters,
                             durationSeconds: Double(elapsedSec),
-                            useMiles: useMiles
+                            useMiles: useMiles,
+                            sharingEnded: fetched.isTimeLimitReached
                         )
                         UIAccessibility.post(
                             notification: .announcement,
@@ -1173,6 +1170,11 @@ struct LiveSessionViewerView: View {
                     )
                 }
                 isExpiredOrMissing = true
+                // One state from here on: ended at the last update, never "Live now".
+                if let ended = LiveSessionViewerRepository.endedWhenMissing(snapshot, now: Date()) {
+                    snapshot = ended
+                    LiveSessionViewerRepository.cacheSnapshot(sessionId: sessionId, snapshot: ended)
+                }
                 isLoading = false
                 if !hasAnnouncedEnded {
                     hasAnnouncedEnded = true

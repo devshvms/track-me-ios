@@ -78,6 +78,9 @@ struct HistoryView: View {
     var popToRootRequest: Int = 0
     /// Set when 2027 Home opens History full screen (no tab bar): a back arrow closes it.
     var onBack: (() -> Void)? = nil
+    /// 2027 Home's recap card opens History full screen with the recap sheet on this period, once.
+    var openRecapOnAppear: RecapPeriod? = nil
+    @State private var openedRecapOnAppear = false
     @State private var navigationPath: [UUID] = []
     @State private var searchExpanded = false
     @FocusState private var searchFieldFocused: Bool
@@ -214,17 +217,6 @@ struct HistoryView: View {
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
 
                 List {
-                    if RecapHistoryEntry.showsCard(flagOn: recapEnabled, selecting: selecting,
-                                                   hasTrips: !filteredSummaries.isEmpty) {
-                        Section {
-                            RecapHistoryCard {
-                                TelemetryManager.shared.trackRecap(
-                                    RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
-                                recapPeriod = RecapHistoryEntry.openingPeriod
-                                showRecap = true
-                            }
-                        }
-                    }
                     ForEach(DateBucket.allCases, id: \.self) { bucket in
                         if let bucketSummaries = groupedSummaries[bucket], !bucketSummaries.isEmpty {
                             Section {
@@ -296,6 +288,22 @@ struct HistoryView: View {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button(action: onBack) { Image(systemName: "chevron.backward") }
                             .accessibilityLabel(LocalizationHelper.localized("Back"))
+                    }
+                }
+                // Past recaps: a film icon, no banner in the list (Product 28 Dec, as Android #121).
+                if RecapHistoryEntry.showsCard(flagOn: recapEnabled, selecting: selecting,
+                                               hasTrips: !filteredSummaries.isEmpty) {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            TelemetryManager.shared.trackRecap(
+                                RecapTelemetry.opened(RecapHistoryEntry.openingPeriod, source: .history))
+                            recapPeriod = RecapHistoryEntry.openingPeriod
+                            showRecap = true
+                        } label: {
+                            Image(systemName: "film")
+                        }
+                        .accessibilityLabel(RecapStrings.text("recapVideoTitle") ?? "Recap video")
+                        .accessibilityIdentifier("history_recap_button")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -378,6 +386,12 @@ struct HistoryView: View {
         }
         .onChange(of: recapOpen.pendingPeriod, initial: true) { _, _ in
             guard let requested = recapOpen.consume(), recapEnabled else { return }
+            recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
+            showRecap = true
+        }
+        .task {
+            guard let requested = openRecapOnAppear, !openedRecapOnAppear, recapEnabled else { return }
+            openedRecapOnAppear = true
             recapPeriod = RecapOpenRequest.openingPeriod(requested: requested, now: Date())
             showRecap = true
         }

@@ -42,7 +42,6 @@ struct GamificationCollectionScreen: View {
     @State private var postcardsOn = FeatureFlagsManager.shared.isEnabled(.rxHomeWorld)
     @State private var postcardRefresh = 0
     @State private var openPostcard: PostcardState?
-    @State private var postcardFallback: UIImage?
     private static let postcardCatalog: WorldCatalog? = try? WorldCatalog.bundled()
     private let postcardStore = PostcardStore()
 
@@ -117,12 +116,15 @@ struct GamificationCollectionScreen: View {
             postcardRefresh += 1
         }
         .task(id: postcardsOn) {
-            guard postcardsOn, postcardFallback == nil else { return }
-            postcardFallback = await PostcardFallbackPicture.load()
+            // Only the newest already-unlocked postcard starts as New (as Android #118).
+            guard postcardsOn, let worldMinutes, let catalog = Self.postcardCatalog else { return }
+            if postcardStore.seedSeenIfNeeded(checkpoints: catalog.checkpoints, progressMinutes: worldMinutes) {
+                postcardRefresh += 1
+            }
         }
         .fullScreenCover(item: $openPostcard) { card in
             PostcardDetailView(state: card, total: postcardStates.count, store: postcardStore,
-                               fallback: postcardFallback, persona: latestPersona) {
+                               persona: latestPersona) {
                 openPostcard = nil
             }
         }
@@ -160,7 +162,7 @@ struct GamificationCollectionScreen: View {
         if showsAlbum {
             let states = postcardStates
             if !states.isEmpty {
-                PostcardAlbumSection(states: states, store: postcardStore, fallback: postcardFallback,
+                PostcardAlbumSection(states: states, store: postcardStore,
                                      refreshToken: postcardRefresh) { openPostcard = $0 }
                     .padding(.top, 16)
                     .padding(.bottom, 8)

@@ -37,6 +37,13 @@ final class WorldHostController: NSObject {
     @ObservationIgnored private var visibility = WorldVisibility()
     @ObservationIgnored private let frameCache: WorldFrameCache
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
+    /// Bumps each time a fresh web view replaces the old one, so `WorldHostView` swaps it in.
+    private(set) var generation = 0
+    /// Fresh web views tried since the app last came to the front (`deadlines.maxRebuilds`).
+    @ObservationIgnored private var rebuilds = 0
+    @ObservationIgnored private var wakeDeadline: Task<Void, Never>?
+    /// Home's latest world state, replayed into a rebuilt page after `init`.
+    @ObservationIgnored private var latestState: [String: WorldCommand] = [:]
 
     init(initOptions: WorldInitOptions, pageURL: URL? = WorldAssets.pageURL(), deadlines: WorldHostDeadlines = .init(),
          frameCache: WorldFrameCache = WorldFrameCache()) {
@@ -91,6 +98,10 @@ final class WorldHostController: NSObject {
 
     /// Sends a host → world call. Calls made before the page loads wait and go out after `init`.
     func send(_ command: WorldCommand) {
+        switch command {
+        case .setProgress, .setSeason, .setTime: latestState[command.functionName] = command
+        default: break
+        }
         guard !state.isShowingFallback else { return }
         guard pageLoaded, let webView else {
             pending.append(command)
@@ -105,8 +116,10 @@ final class WorldHostController: NSObject {
         }
         // An async body that returns null: a call that returns a Promise or an object isn't an
         // error, but one that throws (module missing or broken) is.
-        webView.callAsyncJavaScript("\(script); return null;", arguments: [:], in: nil, in: .page) { [weak self] result in
-            if case .failure = result { self?.state.fail(.bridgeCallFailed) }
+        // A call into a page whose process died (the phone slept) fails too: try a fresh one.
+        webView.callAsyncJavaScript("\(script); return null;", arguments: [:], in: nil, in: .page) { [weak self, weak webView] result in
+            guard case .failure = result, let self, let webView, webView === self.webView else { return }
+            self.recover(.bridgeCallFailed)
         }
     }
 
@@ -114,7 +127,20 @@ final class WorldHostController: NSObject {
     func setVisible(sceneActive: Bool, onScreen: Bool) {
         guard let command = visibility.update(sceneActive: sceneActive, onScreen: onScreen) else { return }
         pauseTask?.cancel()
-        guard command == .pause, showsLiveWorld, let webView else {
+        wakeDeadline?.cancel()
+        if command == .resume {
+            // Back in front (Product 28 Dec, build 142): a fresh budget, as Android's ON_START, a
+            // fallback tries the 3D world again, and a live page must prove it still draws.
+            rebuilds = 0
+            if state.isShowingFallback {
+                rebuild()
+            } else {
+                send(.resume)
+                confirmFrame()
+            }
+            return
+        }
+        guard showsLiveWorld, let webView else {
             send(command)
             return
         }
@@ -198,6 +224,8 @@ final class WorldHostController: NSObject {
             armRestoreDeadline()
         case (.contextRestored, .ready):
             restoreDeadline?.cancel()
+        case (.hostFrame, _):
+            wakeDeadline?.cancel()
         case (.checkpointTap, _), (.crossed, _):
             onWorldEvent?(event)
         default:
@@ -223,8 +251,7 @@ final class WorldHostController: NSObject {
         loadDeadline = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled, let self, !self.pageLoaded else { return }
-            self.state.fail(.loadFailed)
-            self.stopTimers()
+            self.recover(.loadFailed)
         }
     }
 
@@ -233,8 +260,8 @@ final class WorldHostController: NSObject {
         let seconds = deadlines.ready
         readyDeadline = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.state.readyDeadlinePassed()
+            guard !Task.isCancelled, let self, case .loading = self.state.phase else { return }
+            if self.canRebuild { self.rebuildAfterFailure() } else { self.state.readyDeadlinePassed() }
         }
     }
 
@@ -243,8 +270,8 @@ final class WorldHostController: NSObject {
         let seconds = deadlines.restore
         restoreDeadline = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.state.restoreDeadlinePassed()
+            guard !Task.isCancelled, let self, case .restoring = self.state.phase else { return }
+            if self.canRebuild { self.rebuildAfterFailure() } else { self.state.restoreDeadlinePassed() }
         }
     }
 
@@ -252,27 +279,84 @@ final class WorldHostController: NSObject {
         loadDeadline?.cancel()
         readyDeadline?.cancel()
         restoreDeadline?.cancel()
+        wakeDeadline?.cancel()
+    }
+
+    // MARK: Recovery (build 142: World after sleep; Android #118/#120)
+
+    /// Asks a live page for a fresh frame. One that doesn't answer in time, because its web content
+    /// process died or froze while the phone slept, gets a fresh web view.
+    private func confirmFrame() {
+        guard pageLoaded, showsLiveWorld, let webView else { return }
+        webView.evaluateJavaScript(WorldBridge.confirmFrameSource, completionHandler: nil)
+        let seconds = deadlines.wakeFrame
+        wakeDeadline = Task { [weak self, weak webView] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, let webView, webView === self.webView else { return }
+            self.recover(.webContentTerminated)
+        }
+    }
+
+    private var canRebuild: Bool { rebuilds < deadlines.maxRebuilds }
+
+    /// A host-side failure: a fresh web view while the budget lasts, then the fallback.
+    private func recover(_ reason: WorldFallbackReason) {
+        guard !state.isShowingFallback else { return }
+        if canRebuild {
+            rebuildAfterFailure()
+        } else {
+            state.fail(reason)
+            stopTimers()
+        }
+    }
+
+    private func rebuildAfterFailure() {
+        rebuilds += 1
+        rebuild()
+    }
+
+    /// Replaces the web view with a fresh one that loads the world again: `init`, then Home's
+    /// latest progress, season and time, paused if Home is away. `WorldHostView` shows the new view
+    /// once `generation` changes; until `ready`, the cached frame or the 2.5D world shows.
+    private func rebuild() {
+        pauseTask?.cancel()
+        stopTimers()
+        if let old = webView {
+            old.configuration.userContentController.removeScriptMessageHandler(forName: WorldBridge.messageHandlerName)
+            old.navigationDelegate = nil
+            old.stopLoading()
+        }
+        webView = nil
+        pageLoaded = false
+        pending = ["setProgress", "setSeason", "setTime"].compactMap { latestState[$0] }
+        if visibility.isPaused { pending.append(.pause) }
+        state.rebuild()
+        generation += 1
+        _ = makeWebView()
     }
 }
 
 extension WorldHostController: WKNavigationDelegate {
+    // Only the current web view counts: one replaced by a rebuild may still report.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         pageDidLoad()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        state.fail(.loadFailed)
-        stopTimers()
+        guard webView === self.webView else { return }
+        recover(.loadFailed)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        state.fail(.loadFailed)
-        stopTimers()
+        guard webView === self.webView else { return }
+        recover(.loadFailed)
     }
 
+    /// iOS kills a backgrounded app's web content process to save memory: rebuild, don't fall back.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        state.fail(.webContentTerminated)
-        stopTimers()
+        guard webView === self.webView else { return }
+        recover(.webContentTerminated)
     }
 
     /// The world never navigates: only the bundled page itself may load.

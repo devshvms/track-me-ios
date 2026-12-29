@@ -118,11 +118,11 @@ struct HomeView: View {
     @State private var worldPostcards: [PostcardState] = []
     @State private var worldPostcardTargets: [String] = []
     @State private var openWorldPostcard: PostcardState?
-    @State private var worldPostcardFallback: UIImage?
     @State private var openAlbumAfterPostcard = false
     /// The one-time "Try the 2027 home" hint went away this session (§6).
     @State private var tryHintDismissed = false
     @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
+    @State private var showWorldWeekSheet = false
     @State private var classicLayoutOn: Bool = ClassicHomeLayout.isOn(
         homeWorldFlagOn: FeatureFlagsManager.shared.isEnabled(.rxHomeWorld),
         forced: HomeViewStore().forced
@@ -215,16 +215,21 @@ struct HomeView: View {
             },
             unit: UnitSettings.shared.unit,
             catalog: catalog,
-            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker")
+            lastTripKickerFormat: WorldStrings.text("hud_last_trip_kicker"),
+            // The same recap card as Classic, only while that recap is new (Product 28 Dec 08:06).
+            topCard: classicRecapPeriod.map { _ in .recap() }
         )
     }
 
     private func refreshClassicRecapReady() {
         let rxRecapEnabled = FeatureFlagsManager.shared.isEnabled(.rxRecap)
-        classicRecapPeriod = ClassicRecapAvailability.readyPeriod(
-            classicLayoutOn: classicLayoutOn,
-            rxRecapEnabled: rxRecapEnabled,
-            context: modelContext
+        classicRecapPeriod = ClassicRecapAvailability.visibleOnHome(
+            ClassicRecapAvailability.readyPeriod(
+                classicLayoutOn: classicLayoutOn,
+                rxRecapEnabled: rxRecapEnabled,
+                context: modelContext
+            ),
+            closedKey: RecapPreferences().homeCardClosed
         )
         classicRecapBoundaryTask?.cancel()
         classicRecapBoundaryTask = nil
@@ -246,6 +251,8 @@ struct HomeView: View {
     }
 
     @State private var worldScreen: WorldFullScreen?
+    /// The recap the 2027 recap card opens in full-screen History.
+    @State private var worldRecapPeriod: RecapPeriod?
 
     /// Classic's dock and the 2027 row start a ride the same way: the chosen activity, at once.
     private func startFromDock() {
@@ -317,6 +324,32 @@ struct HomeView: View {
         }
     }
 
+    /// 2027's recap card: History opens full screen (2027 has no tab bar) with the recap sheet on
+    /// that period, and the card closes for that recap, as Classic's does when opened.
+    private func openWorldRecap() {
+        guard let period = classicRecapPeriod?.toRecapPeriod,
+              FeatureFlagsManager.shared.isEnabled(.rxRecap) else { return }
+        closeClassicRecap()
+        TelemetryManager.shared.trackRecap(RecapTelemetry.opened(period, source: .history))
+        worldRecapPeriod = period
+        worldScreen = .history
+    }
+
+    /// Both Homes' This week sheet: each − or + saves the goal and sends `weekly_goal_set`.
+    private func selectWeekGoal(_ nextGoal: Int) {
+        let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
+        classicWeekGoal = saved
+        TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
+    }
+
+    /// Opened or closed with its X: Home shows this recap no more (Product 28 Dec, as Android #121).
+    private func closeClassicRecap() {
+        guard let period = classicRecapPeriod,
+              let key = ClassicRecapAvailability.homeCardKey(period: period) else { return }
+        RecapPreferences().closeHomeCard(key)
+        classicRecapPeriod = nil
+    }
+
     @ViewBuilder
     private var worldLayer: some View {
         if let model = worldModel,
@@ -328,7 +361,10 @@ struct HomeView: View {
                 // Settings open full screen with a back arrow instead of switching tabs.
                 actions: WorldHudActions.home(openProgress: openLevelBadge,
                                               openHistory: { worldScreen = .history },
-                                              openSettings: { worldScreen = .settings }),
+                                              openSettings: { worldScreen = .settings },
+                                              openWeek: { showWorldWeekSheet = true },
+                                              openTopCard: openWorldRecap,
+                                              closeTopCard: closeClassicRecap),
                 postcardTargets: worldPostcardTargets,
                 hasNewPostcard: !Postcards.unseenUnlocked(worldPostcards).isEmpty,
                 liveInvite: liveRideOn ? trustedWatchers.inboxInvite : nil,
@@ -338,6 +374,16 @@ struct HomeView: View {
                 startControl: { worldStartButton }
             )
             .transition(.opacity)
+            // The world is always dark, so its This week sheet is too (as Android #122).
+            .weekSummarySheet(
+                isPresented: $showWorldWeekSheet,
+                dark: true,
+                model: {
+                    WeekSheetModel.make(currentWeek: dashboard.summary?.currentWeek, goal: classicWeekGoal,
+                                        unit: unitSettings.unit)
+                },
+                onSelectGoal: selectWeekGoal
+            )
             .onAppear(perform: refreshWorldPostcards)
             .onReceive(NotificationCenter.default.publisher(for: PostcardStore.didChangeNotification)) { _ in
                 refreshWorldPostcards()
@@ -351,10 +397,7 @@ struct HomeView: View {
             showGamificationCollection = true
             return
         }
-        Task {
-            if worldPostcardFallback == nil { worldPostcardFallback = await PostcardFallbackPicture.load() }
-            openWorldPostcard = newest
-        }
+        openWorldPostcard = newest
     }
 
     private func refreshWorldPostcards() {
@@ -366,14 +409,19 @@ struct HomeView: View {
             return
         }
         let store = PostcardStore()
+        let progressMinutes = PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis)
+        // Only the newest already-unlocked postcard starts as New (as Android #118).
+        store.seedSeenIfNeeded(checkpoints: checkpoints, progressMinutes: progressMinutes)
         let states = Postcards.derive(
             checkpoints: checkpoints,
-            progressMinutes: PostcardStore.worldMinutes(gamificationMillis: summary.gamificationActiveDurationMillis),
+            progressMinutes: progressMinutes,
             seenIds: store.seenIds(),
             unlockDates: store.unlockDates()
         )
         worldPostcards = states
-        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.map(\.id)
+        // The bundled pictures cover every place: the live World frames only the newest one, so a
+        // returning rider's first World isn't a burst of snapshots (as Android #118).
+        worldPostcardTargets = states.filter { $0.unlocked && !store.hasPicture($0.id) }.suffix(1).map(\.id)
     }
 
     /// Height of the controls drawn over the bottom of the map, so Apple's attribution sits above it.
@@ -866,7 +914,9 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $worldScreen) { screen in
             switch screen {
-            case .history: HistoryView(onBack: { worldScreen = nil })
+            case .history:
+                HistoryView(onBack: { worldScreen = nil; worldRecapPeriod = nil },
+                            openRecapOnAppear: worldRecapPeriod)
             case .settings: SettingsView(onBack: { worldScreen = nil })
             }
         }
@@ -893,7 +943,6 @@ struct HomeView: View {
                 state: postcard,
                 total: worldPostcards.count,
                 store: PostcardStore(),
-                fallback: worldPostcardFallback,
                 persona: dashboard.summary?.latestActivity?.persona,
                 onSeeAll: {
                     openAlbumAfterPostcard = true
@@ -1230,16 +1279,14 @@ struct HomeView: View {
             // The switch's bottom edge: 8 pt from the top plus its 44 pt height (38 pt segments,
             // 3 pt padding each side), so Classic's first card sits 12 pt under it (Product 27 Dec).
             topBarClearance: showsHomeToggle ? (showsTryHint ? 52 + 38 : 52) : 0,
-            onSelectWeekGoal: { nextGoal in
-                let saved = ClassicHomeLayout.saveWeeklyGoal(nextGoal)
-                classicWeekGoal = saved
-                TelemetryManager.shared.trackWeeklyGoalSet(goal: saved)
-            },
+            onSelectWeekGoal: selectWeekGoal,
             onOpenRecap: classicRecapPeriod.map { period in
                 {
+                    closeClassicRecap()
                     RecapOpenRequest.shared.open(period.toRecapPeriod, source: .history)
                 }
-            }
+            },
+            onCloseRecap: closeClassicRecap
         )
     }
 
@@ -2143,7 +2190,8 @@ struct HomeView: View {
                     let selection = autoNotifyWatchersSelection()
                     pendingAutoShareOnLinkReady = selection.uids.isEmpty
                     liveSharingManager.startSession(
-                        durationMinutes: nil,
+                        durationMinutes: LiveShareDurations.plainShareUntilRideStopsMinutes,
+                        stopOnRideEnd: true,
                         watcherUids: selection.uids,
                         sharedWatcherNames: selection.names
                     )
@@ -3300,17 +3348,20 @@ private struct CenteredFlowLayout: Layout {
     }
 }
 
+/// The v1.9.3 stop slider (shvm, 29 Dec 18:14: "same old slider ... will slide till left end of the
+/// button in pause also"). Equal halves; the whole red capsule slides over the pause half to the
+/// left end; it commits at 75% of that travel. The 1.9.8 safety rules stay: touch lock, the pending
+/// stop that cancels on lock, reset, background or leaving the screen, and "Stopping..." until the
+/// stop is real.
 internal enum RideStopSliderPolicy {
     static let completionFraction: CGFloat = 0.75
-    static let thumbFrameWidth: CGFloat = 50
-    static let stopCircleDiameter: CGFloat = 46
+    static let stopCircleDiameter: CGFloat = 40
+    /// A tap on the red half nudges it this far left, then it springs back.
+    static let tapNudgeFraction: CGFloat = 0.35
 
     static func layout(availableWidth: CGFloat) -> (redWidth: CGFloat, pauseWidth: CGFloat, maxSlide: CGFloat) {
-        let totalWidth = max(0, availableWidth)
-        let redWidth = min(totalWidth * 0.62, max(108, totalWidth * 0.54))
-        let pauseWidth = max(56, totalWidth - redWidth)
-        let maxSlide = max(1, redWidth - thumbFrameWidth)
-        return (redWidth, pauseWidth, maxSlide)
+        let half = max(0, availableWidth) / 2
+        return (half, half, max(1, half))
     }
 
     static func stopDragDistance(availableWidth: CGFloat) -> CGFloat {
@@ -3321,6 +3372,12 @@ internal enum RideStopSliderPolicy {
         guard maxSlide > 0 else { return false }
         return -translation >= maxSlide * completionFraction
     }
+
+    /// Where the red capsule's leading edge sits: the middle at rest, the left end when fully slid.
+    static func redLeadingX(availableWidth: CGFloat, dragOffset: CGFloat) -> CGFloat {
+        let sizing = layout(availableWidth: availableWidth)
+        return sizing.pauseWidth + min(0, max(-sizing.maxSlide, dragOffset))
+    }
 }
 
 struct UnifiedPauseStopSlider: View {
@@ -3329,22 +3386,28 @@ struct UnifiedPauseStopSlider: View {
     var stopResetToken: Int = 0
     let onPauseToggle: () -> Void
     let onStop: () -> Void
+    /// Previews and render tests only: draws the slider slid this far left.
+    var previewDragOffset: CGFloat? = nil
+    var previewStopping: Bool = false
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffset: CGFloat = 0
     @State private var stopState = RideStopControlState()
     @State private var stopTask: Task<Void, Never>? = nil
+    @State private var showsStopCover = false
 
     private var controlsEnabled: Bool {
         stopState.isInteractive(isTouchLocked: isDisabled)
     }
 
+    private var shownOffset: CGFloat { previewDragOffset ?? dragOffset }
+    private var showsStopped: Bool { previewStopping || (stopState.isPendingStop && showsStopCover) }
+
     var body: some View {
         GeometryReader { proxy in
             let sizing = RideStopSliderPolicy.layout(availableWidth: proxy.size.width)
             let totalWidth = max(0, proxy.size.width)
-            let redWidth = sizing.redWidth
-            let pauseWidth = sizing.pauseWidth
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -3358,17 +3421,31 @@ struct UnifiedPauseStopSlider: View {
                     Image(systemName: isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(Color(hex: 0x0A1924))
-                        .frame(width: pauseWidth, height: 56)
+                        .frame(width: sizing.pauseWidth, height: 56)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!controlsEnabled)
                 .accessibilityLabel(LocalizationHelper.localized(isPaused ? "Resume tracking" : "Pause tracking"))
 
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    stopTrack(trackWidth: redWidth)
-                        .frame(width: redWidth, height: 56)
+                stopCapsule(maxSlide: sizing.maxSlide)
+                    .frame(width: sizing.redWidth, height: 56)
+                    .offset(x: RideStopSliderPolicy.redLeadingX(availableWidth: totalWidth, dragOffset: shownOffset))
+
+                if showsStopped {
+                    // After the commit the whole button turns red with the stop message.
+                    ZStack {
+                        Capsule().fill(BrandColor.destructiveDeep)
+                        Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(.horizontal, 12)
+                    }
+                    .frame(width: totalWidth, height: 56)
+                    .transition(.opacity)
+                    .accessibilityElement(children: .combine)
                 }
             }
             .frame(width: totalWidth, height: 56)
@@ -3388,68 +3465,49 @@ struct UnifiedPauseStopSlider: View {
         .onDisappear { cancelPendingStop() }
     }
 
-    private func stopTrack(trackWidth: CGFloat) -> some View {
-        let thumbWidth = RideStopSliderPolicy.thumbFrameWidth
-        let circleSize = RideStopSliderPolicy.stopCircleDiameter
-        let maxSlide = max(1, trackWidth - thumbWidth)
-
-        return ZStack(alignment: .trailing) {
-            Capsule().fill(stopState.isPendingStop ? BrandColor.destructiveDeep : Color(hex: 0xE53935))
-
-            if stopState.isPendingStop {
-                Label(LocalizationHelper.localized("Stopping..."), systemImage: "stop.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                // Directional chevron hint sits behind the thumb so the thumb's frame matches
-                // only the 46 pt stop circle, preserving full slide travel (~56 pt at 402 pt, ~45 pt at 375 pt).
+    /// The whole red half: chevrons and the white stop circle move together.
+    private func stopCapsule(maxSlide: CGFloat) -> some View {
+        ZStack {
+            Capsule().fill(Color(hex: 0xE53935))
+            HStack(spacing: 7) {
                 Image(systemName: "chevron.left.2")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white.opacity(dragOffset < -8 ? 0 : 1))
-                    .padding(.trailing, thumbWidth + 9)
-                    .allowsHitTesting(false)
-
+                    .foregroundStyle(.white)
                 Image(systemName: "stop.fill")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Color(hex: 0xE53935))
-                    .frame(width: circleSize, height: circleSize)
+                    .frame(width: RideStopSliderPolicy.stopCircleDiameter, height: RideStopSliderPolicy.stopCircleDiameter)
                     .background(.white, in: Circle())
-                    .frame(width: thumbWidth, height: 56)
-                    .offset(x: dragOffset)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 4)
-                            .onChanged { value in
-                                guard controlsEnabled else { return }
-                                dragOffset = min(0, max(-maxSlide, value.translation.width))
-                                if RideStopSliderPolicy.shouldStop(
-                                    translation: dragOffset,
-                                    maxSlide: maxSlide
-                                ) {
-                                    requestStop(maxSlide: maxSlide)
-                                }
-                            }
-                            .onEnded { _ in
-                                guard controlsEnabled else { return }
-                                withAnimation(.easeOut(duration: 0.24)) { dragOffset = 0 }
-                            }
-                    )
-                    .onTapGesture {
-                        guard controlsEnabled else { return }
-                        Haptics.selection()
-                        withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * 0.35 }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            guard controlsEnabled else { return }
-                            withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
-                        }
-                    }
             }
         }
-        .clipShape(Capsule())
+        .contentShape(Capsule())
+        .gesture(
+            // Global space: the capsule moves under the finger, so local translation would drift.
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    guard controlsEnabled else { return }
+                    dragOffset = min(0, max(-maxSlide, value.translation.width))
+                    if RideStopSliderPolicy.shouldStop(translation: dragOffset, maxSlide: maxSlide) {
+                        requestStop(maxSlide: maxSlide)
+                    }
+                }
+                .onEnded { _ in
+                    guard controlsEnabled else { return }
+                    // Released before 75%: always springs back.
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { dragOffset = 0 }
+                }
+        )
+        .onTapGesture {
+            guard controlsEnabled else { return }
+            Haptics.selection()
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 0.16)) { dragOffset = -maxSlide * RideStopSliderPolicy.tapNudgeFraction }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard controlsEnabled else { return }
+                withAnimation(.easeOut(duration: 0.22)) { dragOffset = 0 }
+            }
+        }
         .disabled(!controlsEnabled)
         .allowsHitTesting(controlsEnabled)
         .accessibilityElement(children: .ignore)
@@ -3465,13 +3523,16 @@ struct UnifiedPauseStopSlider: View {
     private func requestStop(maxSlide: CGFloat) {
         guard stopState.beginPendingStop(isTouchLocked: isDisabled) else { return }
         Haptics.notify(.warning)
-        withAnimation(.easeOut(duration: 0.15)) { dragOffset = -maxSlide }
+        // Glide to the left end, then the whole button turns red.
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { dragOffset = -maxSlide }
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.12).delay(0.15)) { showsStopCover = true }
         stopTask?.cancel()
         stopTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             stopTask = nil
             guard stopState.completePendingStop(isTouchLocked: isDisabled) else {
+                showsStopCover = false
                 withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
                 return
             }
@@ -3483,6 +3544,7 @@ struct UnifiedPauseStopSlider: View {
         stopTask?.cancel()
         stopTask = nil
         stopState.cancelPending()
+        showsStopCover = false
         withAnimation(.easeOut(duration: 0.2)) { dragOffset = 0 }
     }
 }

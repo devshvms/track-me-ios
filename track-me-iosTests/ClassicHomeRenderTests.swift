@@ -135,7 +135,8 @@ final class ClassicHomeRenderTests: XCTestCase {
                     ClassicRecapCard(
                         title: cfg.localeCode == "en" ? "Your December recap is ready" : nil,
                         subtitle: cfg.localeCode == "en" ? "1,243 km · 8 trips · 2 countries" : nil,
-                        onOpenRecap: {}
+                        onOpenRecap: {},
+                        onClose: {}
                     )
                     if cfg.liveRideOn {
                         ClassicLiveRideCard(liveRideActive: false, onOpenLiveRide: {})
