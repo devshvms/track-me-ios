@@ -136,6 +136,15 @@ final class LiveRideManagerTests: XCTestCase {
         XCTAssertEqual(names(), [])
     }
 
+    func testARideEndedBeforeItWasSharedIsNotAnError() async {
+        backend.startResult = .failure(LiveShareStartError.rideEnded)
+        let manager = makeManager()
+        let result = await manager.startAsHost(LiveRideHostRequest(activity: .cycle, durationMinutes: 240), source: .startSheet)
+        XCTAssertThrowsError(try result.get())
+        XCTAssertEqual(manager.state, LiveRideState())
+        XCTAssertEqual(names(), [])
+    }
+
     // MARK: Relays
 
     func testTheHostsCountsFollowTheRelays() async {

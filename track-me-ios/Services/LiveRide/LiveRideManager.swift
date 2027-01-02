@@ -133,6 +133,10 @@ final class LiveRideManager {
             setLocal(active)
             report(LiveRideTelemetry.started(source: source))
             return .success(active)
+        } catch LiveShareStartError.rideEnded {
+            // The rider ended the ride before it was shared: that is not an error to show.
+            setLocal(LiveRideState())
+            return .failure(LiveShareStartError.rideEnded)
         } catch {
             setLocal(LiveRideState(status: .error))
             return .failure(error)

@@ -1413,6 +1413,8 @@ struct HomeView: View {
                         showWatchOnlyNotice()
                     }
                 }
+            case .failure(LiveShareStartError.rideEnded):
+                break
             case .failure(let error):
                 ToastManager.shared.show(
                     message: LiveRideJoinCoordinator.message(for: error, fallbackId: "liveRideStartFailed"),

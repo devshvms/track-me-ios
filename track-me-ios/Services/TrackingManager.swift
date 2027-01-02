@@ -1160,15 +1160,13 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         GroupRideManager.shared.refreshLocationSource()
 
         // Stop live sharing when the ride ends
-        if LiveSharingManager.shared.isActive && LiveSharingManager.shared.isRideLinked {
-            let resolvedStopKind = stopKindOverride ?? .riderConfirmed
-            LiveSharingManager.shared.stopSession(
-                reason: resolvedStopKind == .autoDwellEnded ? "Ride auto-ended." : "Ride ended successfully.",
-                stopKind: resolvedStopKind,
-                notifyWatchersOnEndOverride: discard ? false : nil,
-                distanceKm: (!discard && finalDistanceMeters > 0) ? finalDistanceMeters / 1000.0 : nil
-            )
-        }
+        let resolvedStopKind = stopKindOverride ?? .riderConfirmed
+        LiveSharingManager.shared.rideEnded(
+            reason: resolvedStopKind == .autoDwellEnded ? "Ride auto-ended." : "Ride ended successfully.",
+            stopKind: resolvedStopKind,
+            notifyWatchersOnEndOverride: discard ? false : nil,
+            distanceKm: (!discard && finalDistanceMeters > 0) ? finalDistanceMeters / 1000.0 : nil
+        )
 
         // §6.1.4 #22. Evaluated after the ride state is settled, so "is a ride active" is a fact
         // rather than something read mid-teardown. A rider who finishes first and stays in the
@@ -1332,9 +1330,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         timeSinceLastGps = 0
         lastGpsTimestamp = nil
 
-        if LiveSharingManager.shared.isActive && LiveSharingManager.shared.isRideLinked {
-            LiveSharingManager.shared.stopSession(reason: "Ride start cancelled.")
-        }
+        LiveSharingManager.shared.rideEnded(reason: "Ride start cancelled.")
         return true
     }
 
@@ -1397,9 +1393,7 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         lastGpsTimestamp = nil
         GroupRideManager.shared.refreshLocationSource()
 
-        if LiveSharingManager.shared.isActive && LiveSharingManager.shared.isRideLinked {
-            LiveSharingManager.shared.stopSession(reason: "Ride test discarded; armed hands-free standby.")
-        }
+        LiveSharingManager.shared.rideEnded(reason: "Ride test discarded; armed hands-free standby.")
 
         if dwellDetector.isAutoTripChainingEnabled && !isLiveShareBlockingDwell {
             enterStandby(anchorCoordinate: anchorCoord, trigger: "indoor_test_discard")
@@ -2038,13 +2032,11 @@ class TrackingManager: NSObject, CLLocationManagerDelegate {
         lastV2DisplayCoordinate = nil
         GroupRideManager.shared.refreshLocationSource()
 
-        if LiveSharingManager.shared.isActive && LiveSharingManager.shared.isRideLinked {
-            LiveSharingManager.shared.stopSession(
-                reason: "Ride auto-ended.",
-                stopKind: .autoDwellEnded,
-                distanceKm: finalDistanceMeters > 0 ? finalDistanceMeters / 1000.0 : nil
-            )
-        }
+        LiveSharingManager.shared.rideEnded(
+            reason: "Ride auto-ended.",
+            stopKind: .autoDwellEnded,
+            distanceKm: finalDistanceMeters > 0 ? finalDistanceMeters / 1000.0 : nil
+        )
 
         let groupNow = GroupRideManager.shared.state
         Task { await GroupPresenceNotifier.notifyIfStillLive(

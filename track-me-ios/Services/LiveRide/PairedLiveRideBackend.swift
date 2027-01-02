@@ -118,22 +118,26 @@ final class PairedLiveRideBackend: LiveRideBackend {
                                   displayName: user.displayName, photoUrl: photoUrl, uid: user.uid)
         }
 
+        // One mark for every attempt below, so a retry can't start sharing after the ride has ended.
+        let rideEndMark = liveShare.rideEndMark
         var attempt = try makeAttempt()
-        var result = await start(request, minutes: minutes, attempt: attempt)
+        var result = await start(request, minutes: minutes, attempt: attempt, rideEndMark: rideEndMark)
         switch Self.retry(after: result) {
         case .freshMaterial:
             attempt = try makeAttempt()
-            result = await start(request, minutes: minutes, attempt: attempt)
+            result = await start(request, minutes: minutes, attempt: attempt, rideEndMark: rideEndMark)
         case .sameMaterial:
-            result = await start(request, minutes: minutes, attempt: attempt)
+            result = await start(request, minutes: minutes, attempt: attempt, rideEndMark: rideEndMark)
         case nil:
             break
         }
         if result == .failure(.liveRideDisabled) {
-            result = await start(request, minutes: minutes, attempt: nil)
+            result = await start(request, minutes: minutes, attempt: nil, rideEndMark: rideEndMark)
         }
 
         let sessionId = try result.get()
+        // The ride can end between the share's start and this line; a group made now would outlive it.
+        guard liveShare.rideEndMark == rideEndMark else { throw LiveShareStartError.rideEnded }
         let expiresAtMillis = liveShare.expiresAt.map { Int64($0.timeIntervalSince1970 * 1000) }
             ?? Int64(Date().timeIntervalSince1970 * 1000) + Int64(minutes) * 60_000
         guard let paired = Self.pairedGroup(liveShare.lastPairedStart, sessionId: sessionId) else {
@@ -162,7 +166,8 @@ final class PairedLiveRideBackend: LiveRideBackend {
     }
 
     /// One `POST /api/track/start`: paired with `attempt`'s material, plain without it.
-    private func start(_ request: LiveRideHostRequest, minutes: Int, attempt: Attempt?) async -> Result<String, LiveShareStartError> {
+    private func start(_ request: LiveRideHostRequest, minutes: Int, attempt: Attempt?,
+                       rideEndMark: Int) async -> Result<String, LiveShareStartError> {
         await liveShare.startSessionAndWait(
             durationMinutes: minutes,
             stopOnRideEnd: true,
@@ -170,7 +175,8 @@ final class PairedLiveRideBackend: LiveRideBackend {
             isLiveSharePrimary: request.isLiveSharePrimary,
             sharedWatcherNames: request.sharedWatcherNames,
             notifyWatchersOnEnd: request.notifyWatchersOnEnd,
-            liveRide: attempt?.pair
+            liveRide: attempt?.pair,
+            rideEndMark: rideEndMark
         )
     }
 
