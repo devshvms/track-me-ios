@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import track_me_ios
 
@@ -64,8 +65,25 @@ final class HomeViewChoiceTests: XCTestCase {
     }
 
     func testToggleTitlesFollowShvmsNaming() {
-        XCTAssertEqual(HomeViewToggle.title(for: .classic), "2026")
-        XCTAssertEqual(HomeViewToggle.title(for: .gamified), "2027")
+        XCTAssertEqual(HomeViewToggle.title(for: .classic), "📊")
+        XCTAssertEqual(HomeViewToggle.title(for: .gamified), "🌍")
+    }
+
+    func testVoiceOverStillSaysTheYears() {
+        XCTAssertEqual(HomeViewToggle.accessibilityTitle(for: .classic), "2026")
+        XCTAssertEqual(HomeViewToggle.accessibilityTitle(for: .gamified), "2027")
+    }
+
+    /// TASK-475: an emoji is narrower than "2026", and the pills are sized by their label.
+    func testEmojiKeepThePillsTheSizeTheYearsGaveThem() throws {
+        for (light, size) in [(true, CGSize(width: 162, height: 44)), (false, CGSize(width: 148, height: 50))] {
+            for view in HomeViewKind.allCases {
+                let renderer = ImageRenderer(content: HomeViewToggle(selection: .constant(view), usesLightStyle: light))
+                let drawn = try XCTUnwrap(renderer.uiImage).size
+                XCTAssertEqual(drawn.width, size.width, accuracy: 1.5)
+                XCTAssertEqual(drawn.height, size.height, accuracy: 0.5)
+            }
+        }
     }
 
     // MARK: TASK-461 cohort and assignment

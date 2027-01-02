@@ -1,7 +1,8 @@
 import SwiftUI
 
-// TASK-456/461 (1.9.8 spike): the "2026 | 2027" switch at the top centre of Home in both views
-// (SCOPE_1.9.8 §6; shvm, 24 Dec: 2026 = Classic, 2027 = Gamified). Instant, no confirmation.
+// TASK-456/461/475: the 📊 | 🌍 switch at the top centre of Home in both views (SCOPE_1.9.8 §6;
+// shvm, 2 Jan 2027: 📊 = Classic, 🌍 = Gamified). Instant, no confirmation. VoiceOver still says
+// 2026 and 2027.
 
 struct HomeViewToggle: View {
     @Binding var selection: HomeViewKind
@@ -9,7 +10,17 @@ struct HomeViewToggle: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    /// "2026" at 14 pt bold, the label before the emoji: keeps each pill as wide as it was.
+    private static let labelWidth: CGFloat = 37
+
     static func title(for view: HomeViewKind) -> String {
+        switch view {
+        case .classic: return "📊"
+        case .gamified: return "🌍"
+        }
+    }
+
+    static func accessibilityTitle(for view: HomeViewKind) -> String {
         switch view {
         case .classic: return "2026"
         case .gamified: return "2027"
@@ -31,11 +42,12 @@ struct HomeViewToggle: View {
                     selection = view
                 } label: {
                     Text(verbatim: Self.title(for: view))
-                        .font(.system(size: 14, weight: selected ? .bold : .semibold))
-                        .monospacedDigit()
+                        .font(.system(size: 18))
+                        // Emoji ignore the text colour, so the view that isn't showing is dimmed.
+                        .opacity(selected ? 1 : 0.55)
+                        .frame(minWidth: Self.labelWidth)
                         .padding(.horizontal, usesLightStyle ? 20 : 16)
                         .frame(minWidth: usesLightStyle ? 64 : 0, minHeight: usesLightStyle ? 38 : 44)
-                        .foregroundStyle(foregroundColor(selected: selected))
                         .background {
                             if selected {
                                 if usesLightStyle {
@@ -49,6 +61,7 @@ struct HomeViewToggle: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.accessibilityTitle(for: view))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
         }
@@ -60,17 +73,5 @@ struct HomeViewToggle: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: selection)
-    }
-
-    private func foregroundColor(selected: Bool) -> Color {
-        if usesLightStyle {
-            if colorScheme == .dark {
-                return selected ? .white : Color(hex: 0xCBD5E1)
-            }
-            return selected ? Color(hex: 0x0F172A) : Color(hex: 0x475569)
-        }
-        return selected
-            ? Color(red: 18 / 255, green: 22 / 255, blue: 28 / 255)
-            : Color(red: 226 / 255, green: 232 / 255, blue: 240 / 255)
     }
 }

@@ -610,22 +610,24 @@ struct HomeView: View {
             )
             }
 
-            // TASK-461 (§6): the 2026 | 2027 toggle, top centre on Classic's idle Home too.
+            // TASK-461 (§6): the 📊 | 🌍 toggle, top centre on Classic's idle Home too.
             if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
                 VStack(spacing: 6) {
                     homeViewToggle.padding(.top, 8)
                     if showsTryHint {
+                        let hint = WorldStrings.text("worldTryHome") ?? "Try the 2027 home"
                         Button {
                             homeView?.wrappedValue = .gamified
                             dismissTryHint()
                         } label: {
-                            Text(WorldStrings.text("worldTryHome") ?? "Try the 2027 home")
+                            Text(verbatim: "\(HomeViewToggle.title(for: .gamified)) \(hint)")
                                 .font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 32)
                                 .background(.thinMaterial, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(hint)
                         .accessibilityIdentifier("home_view_try_hint")
                         .transition(.opacity)
                         .task {
