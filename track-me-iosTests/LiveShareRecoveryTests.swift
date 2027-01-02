@@ -277,6 +277,68 @@ final class LiveShareRecoveryTests: XCTestCase {
         XCTAssertEqual(afterKill.pendingStops, [])
     }
 
+    // MARK: The ride ends while its share is still starting (SCOPE 1.9.9 E1)
+
+    func testAShareWhoseRideEndedWhileItWasStartingIsEndedInsteadOfGoingLive() async {
+        let store = InMemoryLiveShareSessionStore()
+        let relay = Relay([nil, 200])
+        let sharing = manager(store, relay)
+        let mark = sharing.rideEndMark
+
+        sharing.rideEnded(reason: "Ride ended successfully.")
+        XCTAssertEqual(store.pendingStops, [], "there was no session to stop yet")
+
+        XCTAssertTrue(sharing.endIfRideEnded(whileStarting: "sess_late", linkedToRide: true, startMark: mark))
+        XCTAssertFalse(sharing.isActive)
+        XCTAssertFalse(sharing.isStarting)
+        XCTAssertNil(store.active, "so a relaunch can't bring it back")
+        XCTAssertEqual(store.pendingStops.map(\.sessionId), ["sess_late"])
+        XCTAssertEqual(store.pendingStops.first?.stopKind, "rider_confirmed")
+        await sharing.stopQueue.settle()
+        XCTAssertEqual(relay.sent.map(\.sessionId), ["sess_late", "sess_late"], "offline first, then confirmed")
+        XCTAssertEqual(store.pendingStops, [])
+    }
+
+    func testOnlyAShareLinkedToAnEndedRideIsEnded() {
+        let store = InMemoryLiveShareSessionStore()
+        let sharing = manager(store, Relay([]))
+        let mark = sharing.rideEndMark
+        XCTAssertFalse(sharing.endIfRideEnded(whileStarting: "sess_1", linkedToRide: true, startMark: mark), "still riding")
+        sharing.rideEnded(reason: "Ride ended successfully.")
+        XCTAssertFalse(sharing.endIfRideEnded(whileStarting: "sess_1", linkedToRide: false, startMark: mark),
+                       "a share with its own time limit goes on")
+        XCTAssertFalse(sharing.endIfRideEnded(whileStarting: "sess_2", linkedToRide: true, startMark: sharing.rideEndMark),
+                       "the next ride shares as usual")
+        XCTAssertEqual(store.pendingStops, [])
+    }
+
+    func testAStartSentAgainAfterTheRideEndedIsRefused() {
+        let sharing = manager(InMemoryLiveShareSessionStore(), Relay([]))
+        let mark = sharing.rideEndMark
+        sharing.rideEnded(reason: "Ride ended successfully.")
+        var result: Result<String, LiveShareStartError>?
+        sharing.startSession(durationMinutes: 240, stopOnRideEnd: true, rideEndMark: mark) { result = $0 }
+        XCTAssertEqual(result, .failure(.rideEnded))
+        XCTAssertFalse(sharing.isStarting)
+        XCTAssertNil(PairedLiveRideBackend.retry(after: .failure(.rideEnded)))
+    }
+
+    func testARideEndStopsTheShareLinkedToItAndLeavesOneWithItsOwnTimeLimit() async {
+        for linked in [true, false] {
+            let store = InMemoryLiveShareSessionStore()
+            var active = stored()
+            active.isRideLinked = linked
+            store.active = active
+            let relay = Relay([200])
+            let sharing = manager(store, relay)
+            sharing.restoreAfterLaunch(rideResumed: true, now: now)
+            sharing.rideEnded(reason: "Ride auto-ended.", stopKind: .autoDwellEnded, distanceKm: 4.2)
+            await sharing.stopQueue.settle()
+            XCTAssertEqual(relay.sent.map(\.sessionId), linked ? ["sess_1"] : [])
+            XCTAssertEqual(store.active == nil, linked)
+        }
+    }
+
     func testStoppingTheShareEndsTheGroupHostedWithItButAnExpiryLeavesThatToTheRelay() async {
         var ended: [String] = []
         func sharing(_ store: InMemoryLiveShareSessionStore) -> LiveSharingManager {

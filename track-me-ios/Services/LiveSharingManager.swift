@@ -22,6 +22,8 @@ enum LiveShareStartError: Error, Equatable {
     /// TASK-468 E1: a paired start the relay refused because its Live ride switch is off
     /// (`409 LIVE_RIDE_DISABLED`). The caller starts a plain live share instead, so no error shows.
     case liveRideDisabled
+    /// The ride ended while its share was still starting, so the share was ended instead of shown.
+    case rideEnded
 }
 
 @Observable
@@ -451,9 +453,14 @@ class LiveSharingManager {
         sharedWatcherNames: [String] = [],
         notifyWatchersOnEnd: Bool = true,
         liveRide: [String: Any]? = nil,
+        rideEndMark startMark: Int? = nil,
         completion: ((Result<String, LiveShareStartError>) -> Void)? = nil
     ) {
         guard !isActive, !isStarting else { completion?(.failure(.alreadyActive)); return }
+        let linkedToRide = (durationMinutes == nil) || stopOnRideEnd
+        let startMark = startMark ?? rideEndMark
+        // A start sent again after its ride ended.
+        guard !linkedToRide || startMark == rideEndMark else { completion?(.failure(.rideEnded)); return }
         lastPairedStart = nil
         guard Auth.auth().currentUser != nil else {
             ToastManager.shared.show(
@@ -467,7 +474,7 @@ class LiveSharingManager {
 
         isStarting = true
         TrackingManager.shared.noteLiveShareWillStart()
-        self.isRideLinked = (durationMinutes == nil) || stopOnRideEnd
+        self.isRideLinked = linkedToRide
         self.isLiveSharePrimary = isLiveSharePrimary
         self.notifyWatchersOnEnd = notifyWatchersOnEnd
 
@@ -563,6 +570,11 @@ class LiveSharingManager {
                 if let parsed = Self.parseStartResponse(data: data, defaultDurationMinutes: durationMinutes) {
                     let paired = liveRide == nil ? nil : Self.parsePairedStart(data: data)
                     DispatchQueue.main.async {
+                        guard !self.endIfRideEnded(whileStarting: parsed.sessionId, linkedToRide: linkedToRide,
+                                                   startMark: startMark) else {
+                            completion?(.failure(.rideEnded))
+                            return
+                        }
                         if let paired {
                             self.lastPairedStart = PairedLiveShareStart(
                                 sessionId: parsed.sessionId, groupId: paired.groupId, joinCode: paired.joinCode)
@@ -626,12 +638,14 @@ class LiveSharingManager {
         isLiveSharePrimary: Bool = false,
         sharedWatcherNames: [String] = [],
         notifyWatchersOnEnd: Bool = true,
-        liveRide: [String: Any]? = nil
+        liveRide: [String: Any]? = nil,
+        rideEndMark: Int? = nil
     ) async -> Result<String, LiveShareStartError> {
         await withCheckedContinuation { continuation in
             startSession(durationMinutes: durationMinutes, stopOnRideEnd: stopOnRideEnd, watcherUids: watcherUids,
                          isLiveSharePrimary: isLiveSharePrimary, sharedWatcherNames: sharedWatcherNames,
-                         notifyWatchersOnEnd: notifyWatchersOnEnd, liveRide: liveRide) { continuation.resume(returning: $0) }
+                         notifyWatchersOnEnd: notifyWatchersOnEnd, liveRide: liveRide,
+                         rideEndMark: rideEndMark) { continuation.resume(returning: $0) }
         }
     }
 
@@ -647,6 +661,38 @@ class LiveSharingManager {
                           notifiedWatchersCount: notifiedWatchersCount,
                           sharedWatcherNames: sharedWatcherNames,
                           allowsJoining: allowsJoining)
+    }
+
+    /// Counts the rides that ended since launch. Taken before a share starts, it tells whether the
+    /// share's ride ended meanwhile (SCOPE 1.9.9 E1, as Android `LiveShareManager.rideEndMark`).
+    private(set) var rideEndMark = 0
+
+    /// The ride on this phone has ended, however it ended: a share linked to it ends now. One that is
+    /// still starting is ended as soon as the relay answers (`endIfRideEnded`).
+    func rideEnded(
+        reason: String,
+        stopKind: LiveShareStopKind = .riderConfirmed,
+        notifyWatchersOnEndOverride: Bool? = nil,
+        distanceKm: Double? = nil
+    ) {
+        rideEndMark += 1
+        guard isActive, isRideLinked else { return }
+        stopSession(reason: reason, stopKind: stopKind,
+                    notifyWatchersOnEndOverride: notifyWatchersOnEndOverride, distanceKm: distanceKm)
+    }
+
+    /// The relay has just created `sessionId`. If its ride ended while it was starting, it must not go
+    /// live: its stop is stored and sent, and nothing is shown. True when it was ended.
+    func endIfRideEnded(whileStarting sessionId: String, linkedToRide: Bool, startMark: Int) -> Bool {
+        guard linkedToRide, startMark != rideEndMark else { return false }
+        stopQueue.enqueue(PendingLiveShareStop(
+            sessionId: sessionId, reason: "Ride ended while sharing was starting.",
+            stopKind: LiveShareStopKind.riderConfirmed.rawValue,
+            notifyWatchersOnEnd: notifyWatchersOnEnd, distanceKm: nil, queuedAt: Date()))
+        isStarting = false
+        isLiveSharePrimary = false
+        notifyWatchersOnEnd = true
+        return true
     }
 
     /// Tells the group this phone hosts with the share that the share stopped, so it ends here
