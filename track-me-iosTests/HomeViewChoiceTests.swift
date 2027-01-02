@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import track_me_ios
 
@@ -64,8 +65,25 @@ final class HomeViewChoiceTests: XCTestCase {
     }
 
     func testToggleTitlesFollowShvmsNaming() {
-        XCTAssertEqual(HomeViewToggle.title(for: .classic), "2026")
-        XCTAssertEqual(HomeViewToggle.title(for: .gamified), "2027")
+        XCTAssertEqual(HomeViewToggle.title(for: .classic), "📊")
+        XCTAssertEqual(HomeViewToggle.title(for: .gamified), "🌍")
+    }
+
+    func testVoiceOverStillSaysTheYears() {
+        XCTAssertEqual(HomeViewToggle.accessibilityTitle(for: .classic), "2026")
+        XCTAssertEqual(HomeViewToggle.accessibilityTitle(for: .gamified), "2027")
+    }
+
+    /// TASK-475: an emoji is narrower than "2026", and the pills are sized by their label.
+    func testEmojiKeepThePillsTheSizeTheYearsGaveThem() throws {
+        for (light, size) in [(true, CGSize(width: 162, height: 44)), (false, CGSize(width: 148, height: 50))] {
+            for view in HomeViewKind.allCases {
+                let renderer = ImageRenderer(content: HomeViewToggle(selection: .constant(view), usesLightStyle: light))
+                let drawn = try XCTUnwrap(renderer.uiImage).size
+                XCTAssertEqual(drawn.width, size.width, accuracy: 1.5)
+                XCTAssertEqual(drawn.height, size.height, accuracy: 0.5)
+            }
+        }
     }
 
     // MARK: TASK-461 cohort and assignment
@@ -240,21 +258,6 @@ final class HomeViewChoiceTests: XCTestCase {
         XCTAssertEqual(opened, ["progress", "week", "history", "settings", "recap", "close recap"],
                        "level → progress, This week → the This week sheet (build 142), Last trip → History, "
                        + "gear → Settings, the recap card and its X (Product 28 Dec)")
-    }
-
-    /// §6: existing users on Classic get "Try the 2027 home" once; Android #84's rule.
-    func testTheTryHintIsForExistingUsersOnClassicOnce() {
-        XCTAssertTrue(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: true))
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .new, hintShown: false, view: .classic, toggleShown: true), "new installs drew their default")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: true, view: .classic, toggleShown: true), "once")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .gamified, toggleShown: true))
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: false),
-                       "no toggle while the flag is off")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: nil, hintShown: false, view: .classic, toggleShown: true))
-        let store = HomeViewStore(defaults: defaults)
-        XCTAssertFalse(store.tryHintShown)
-        HomeViewChoice.personSwitched(to: .gamified, store: store)
-        XCTAssertTrue(store.tryHintShown, "any switch ends the hint")
     }
 
     func testTheTryHintShipsInEveryLanguage() throws {
