@@ -28,13 +28,11 @@ final class GroupEndNoticeTests: XCTestCase {
     }
 
     func testOnAnIdleHomeTheBannerSitsBelowTheSwitch() {
-        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: true, world: false, tryHintShown: false), 62)
-        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: true, world: false, tryHintShown: true), 100,
-                       "below the Try the 2027 home bubble too")
-        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: true, world: true, tryHintShown: false), 68)
-        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: false, world: false, tryHintShown: false), 0,
+        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: true, world: false), 62)
+        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: true, world: true), 68)
+        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: true, idleHome: false, world: false), 0,
                        "during a ride the switch is gone")
-        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: false, idleHome: true, world: false, tryHintShown: false), 0,
+        XCTAssertEqual(GroupEndNoticeLayout.topClearance(toggleShown: false, idleHome: true, world: false), 0,
                        "no switch, nothing to clear")
     }
 }

@@ -59,6 +59,8 @@ struct HomeViewToggle: View {
                                 }
                             }
                         }
+                        // The whole pill takes taps; an emoji alone is a smaller target than "2026" was.
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.accessibilityTitle(for: view))

@@ -260,21 +260,6 @@ final class HomeViewChoiceTests: XCTestCase {
                        + "gear → Settings, the recap card and its X (Product 28 Dec)")
     }
 
-    /// §6: existing users on Classic get "Try the 2027 home" once; Android #84's rule.
-    func testTheTryHintIsForExistingUsersOnClassicOnce() {
-        XCTAssertTrue(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: true))
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .new, hintShown: false, view: .classic, toggleShown: true), "new installs drew their default")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: true, view: .classic, toggleShown: true), "once")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .gamified, toggleShown: true))
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: .existing, hintShown: false, view: .classic, toggleShown: false),
-                       "no toggle while the flag is off")
-        XCTAssertFalse(HomeViewChoice.showsTryHint(cohort: nil, hintShown: false, view: .classic, toggleShown: true))
-        let store = HomeViewStore(defaults: defaults)
-        XCTAssertFalse(store.tryHintShown)
-        HomeViewChoice.personSwitched(to: .gamified, store: store)
-        XCTAssertTrue(store.tryHintShown, "any switch ends the hint")
-    }
-
     func testTheTryHintShipsInEveryLanguage() throws {
         let expected = ["en": "Try the 2027 home", "es": "Prueba el inicio de 2027", "fr": "Essayez l’accueil 2027",
                         "de": "Probiere den Startbildschirm 2027 aus", "hi": "2027 की होम स्क्रीन आज़माएँ",

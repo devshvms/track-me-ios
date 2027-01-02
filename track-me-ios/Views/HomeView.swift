@@ -119,8 +119,6 @@ struct HomeView: View {
     @State private var worldPostcardTargets: [String] = []
     @State private var openWorldPostcard: PostcardState?
     @State private var openAlbumAfterPostcard = false
-    /// The one-time "Try the 2027 home" hint went away this session (§6).
-    @State private var tryHintDismissed = false
     @State private var classicWeekGoal: Int = ClassicHomeLayout.readWeeklyGoal()
     @State private var showWorldWeekSheet = false
     @State private var classicLayoutOn: Bool = ClassicHomeLayout.isOn(
@@ -177,23 +175,6 @@ struct HomeView: View {
                                   standbyActive: trackingManager.isStandbyActive,
                                   watcherInvite: trustedWatchers.inboxInvite != nil,
                                   liveRideOn: liveRideOn)
-    }
-
-    private var showsTryHint: Bool {
-        let store = HomeViewStore()
-        return !tryHintDismissed && HomeViewChoice.showsTryHint(
-            cohort: store.cohort, hintShown: store.tryHintShown,
-            view: homeView?.wrappedValue ?? .classic, toggleShown: showsHomeToggle)
-    }
-
-    private func dismissTryHint() {
-        // Animated, because the cards move up into the space the bubble kept free.
-        if reduceMotion {
-            tryHintDismissed = true
-        } else {
-            withAnimation(.easeOut(duration: 0.25)) { tryHintDismissed = true }
-        }
-        HomeViewStore().markTryHintShown()
     }
 
     private static let worldCatalog: WorldCatalog? = try? WorldCatalog.bundled()
@@ -550,8 +531,7 @@ struct HomeView: View {
                     .padding(.top, GroupEndNoticeLayout.topClearance(
                         toggleShown: showsHomeToggle,
                         idleHome: presentationMode == .idleDashboard,
-                        world: showsWorld,
-                        tryHintShown: showsTryHint))
+                        world: showsWorld))
                     .accessibilityElement(children: .combine)
                 }
 
@@ -612,29 +592,8 @@ struct HomeView: View {
 
             // TASK-461 (§6): the 📊 | 🌍 toggle, top centre on Classic's idle Home too.
             if showsHomeToggle && !showsWorld && presentationMode == .idleDashboard {
-                VStack(spacing: 6) {
+                VStack(spacing: 0) {
                     homeViewToggle.padding(.top, 8)
-                    if showsTryHint {
-                        let hint = WorldStrings.text("worldTryHome") ?? "Try the 2027 home"
-                        Button {
-                            homeView?.wrappedValue = .gamified
-                            dismissTryHint()
-                        } label: {
-                            Text(verbatim: "\(HomeViewToggle.title(for: .gamified)) \(hint)")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 32)
-                                .background(.thinMaterial, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(hint)
-                        .accessibilityIdentifier("home_view_try_hint")
-                        .transition(.opacity)
-                        .task {
-                            try? await Task.sleep(for: .seconds(HomeViewChoice.tryHintSeconds))
-                            if !Task.isCancelled { dismissTryHint() }
-                        }
-                    }
                     Spacer()
                 }
             }
@@ -1276,11 +1235,9 @@ struct HomeView: View {
             rxLiveRide: liveRideOn,
             liveRideCountsLine: liveRideOn ? LiveRideHomeCopy.homeCardCounts(LiveRideManager.shared.state) : nil,
             liveRideActive: liveRideOn ? LiveRideManager.shared.state.isActive : nil,
-            // The pill (54), plus the "Try the 2027 home" bubble (32 + 6) while it shows, so the
-            // bubble covers no card (Product 26 Dec 16:07).
             // The switch's bottom edge: 8 pt from the top plus its 44 pt height (38 pt segments,
             // 3 pt padding each side), so Classic's first card sits 12 pt under it (Product 27 Dec).
-            topBarClearance: showsHomeToggle ? (showsTryHint ? 52 + 38 : 52) : 0,
+            topBarClearance: showsHomeToggle ? 52 : 0,
             onSelectWeekGoal: selectWeekGoal,
             onOpenRecap: classicRecapPeriod.map { period in
                 {
